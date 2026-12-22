@@ -1143,27 +1143,43 @@ test('schema-invalid JSON pack returns readFailed: true without caching and fail
 test('legacy cleanup journal with empty map fails closed without deleting surviving legacy record', async () => {
   const collidingId = 'addy-spec-driven-development';
   const targetId = `custom-${collidingId}`;
-  const mock = createMockOrca();
-  mock.storage.set('atlas.customIndex', [targetId]);
-  mock.storage.set(`atlas.custom.${collidingId}`, {
-    id: collidingId,
-    title: 'Surviving Legacy',
-    prompt: 'Keep me safe',
-    category: 'plan-spec',
-    sourceId: 'custom',
-    origin: 'custom',
-  });
-  mock.storage.set('atlas.migrationPending', { map: {}, deleteOld: [collidingId] });
 
-  const worker = await startWorker(mock.orca);
-  try {
-    const page = await mock.handlers.get('atlas.listPromptsPage')({ source: 'custom', offset: 0, limit: 20 });
-    assert.equal(page.ok, false);
-    assert.equal(page.error, 'migration_recovery_failed');
-    assert.equal(mock.storage.has(`atlas.custom.${collidingId}`), true);
-    assert.equal(mock.storage.has('atlas.migrationPending'), true);
-  } finally {
-    await worker.stop();
+  for (const mode of ['cleanup-only', 'stale-index']) {
+    const mock = createMockOrca();
+    mock.storage.set('atlas.customIndex', [mode === 'stale-index' ? collidingId : targetId]);
+    mock.storage.set(`atlas.custom.${collidingId}`, {
+      id: collidingId,
+      title: 'Surviving Legacy',
+      prompt: 'Keep me safe',
+      category: 'plan-spec',
+      sourceId: 'custom',
+      origin: 'custom',
+    });
+    if (mode === 'stale-index') {
+      mock.storage.set(`atlas.custom.${targetId}`, {
+        id: targetId,
+        title: 'Existing Replacement',
+        prompt: 'Pre-existing replacement',
+        category: 'plan-spec',
+        sourceId: 'custom',
+        origin: 'custom',
+      });
+    }
+    mock.storage.set('atlas.migrationPending', { map: {}, deleteOld: [collidingId] });
+
+    const worker = await startWorker(mock.orca);
+    try {
+      const page = await mock.handlers.get('atlas.listPromptsPage')({ source: 'custom', offset: 0, limit: 20 });
+      assert.equal(page.ok, false, mode);
+      assert.equal(page.error, 'migration_recovery_failed', mode);
+      assert.equal(mock.storage.has(`atlas.custom.${collidingId}`), true, mode);
+      assert.equal(mock.storage.has('atlas.migrationPending'), true, mode);
+      if (mode === 'stale-index') {
+        assert.equal(mock.storage.get(`atlas.custom.${targetId}`).prompt, 'Pre-existing replacement');
+      }
+    } finally {
+      await worker.stop();
+    }
   }
 });
 

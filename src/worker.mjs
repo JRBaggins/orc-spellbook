@@ -331,6 +331,12 @@ export async function startWorker(
       return { ok: false, error: pendingRes.error, migrated: [], warnings: migrationWarnings };
     }
     const { map: pendingMap, deleteOld: pendingDelete, remapped: journalRemapped } = parseMigrationJournal(pendingRes.value);
+    for (const oldId of pendingDelete) {
+      if (!pendingMap.has(oldId)) {
+        publishMigrationWarning(`Cannot safely clean up legacy custom prompt "${oldId}" without a verified replacement mapping.`);
+        return { ok: false, error: 'migration_recovery_failed', migrated: [], warnings: migrationWarnings };
+      }
+    }
 
     // Phase 1: discover any remaining colliding reserved IDs in customIndex.
     const idxRes = await readCustomIndexStrict();
