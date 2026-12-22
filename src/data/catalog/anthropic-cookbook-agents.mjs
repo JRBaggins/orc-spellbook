@@ -1172,7 +1172,7 @@ Protocol:
 4. Emit a clean closing summary listing written artifacts, per-finding precondition answers, findings with all preconditions met, and unread secret-bearing files.`,
     variables: [
       { name: 'repo_context', label: 'Repository summary', placeholder: 'Multi-tenant webhook ingestion service with Postgres and admin CLI.' },
-      { name: 'owner_answers', label: 'Reach/Trust/Assets/Sources answers', placeholder: 'Leave blank to trigger the 4-question interview, or paste answers.' },
+      { name: 'owner_answers', label: 'Reach/Trust/Assets/Sources answers', placeholder: 'Leave blank to trigger the 4-question interview, or paste answers.', defaultValue: 'none (trigger 4-question interview)' },
       { name: 'existing_findings', label: 'Findings to check (optional)', placeholder: 'Paste security report finding IDs and preconditions, or write none.' },
     ],
     anatomy: [

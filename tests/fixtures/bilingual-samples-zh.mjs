@@ -15,5 +15,8 @@ export const ZH_SAMPLES = {
   queryRetroPostmortem: '复盘 故障 postmortem 盲区',
   zhRealtimeLangDefault: '简体中文',
   zhLongCtxRelianceDefault: '仅限外部文档',
+  vercelZeroHistoryGuard: '无历史部署或无法确认部署记录',
+  vercelAuthGuard: '必须停下并先取得明确的生产发布授权',
+  vercelMismatchGuard: '未关联、项目/团队身份缺失或不一致',
   legacyZhSearchTerms: ['缓存优化', '盲审循环', '提示词优化'],
 };

@@ -70,7 +70,7 @@ Workflow using GitHub CLI (gh):
 5. Apply fixes ONLY for the approved comment numbers, keep diffs surgical, run relevant checks, and report what changed for each number.`,
     variables: [
       { name: 'pr_target', label: 'PR number, URL, or branch', placeholder: 'Current branch PR (or #142)' },
-      { name: 'selected_comments', label: 'Pre-selected comment #s', placeholder: 'Leave blank to review list first, or enter: 1, 3, 4' },
+      { name: 'selected_comments', label: 'Pre-selected comment #s', placeholder: 'Leave blank to review list first, or enter: 1, 3, 4', defaultValue: 'none (inspect first)' },
     ],
     anatomy: [
       { label: 'Auth preflight gate', explanation: 'Catches missing gh scopes before making repeated failing API calls.' },
@@ -805,7 +805,7 @@ Run read-only observability triage using the \`sentry\` CLI:
    - Existing Seer analysis (read-only): \`sentry issue view <ABC-123> --json --fields shortId,seer\` — ask explicit permission before running \`explain\`/\`plan\`, which initiate new Seer work.
 4. Output ordered summary with title, short ID, counts, last seen, release, and URL. Explicitly state if empty. Redact PII (emails, IPs) and do NOT dump raw stack traces.`,
     variables: [
-      { name: 'sentry_target', label: 'Org/project or short ID', placeholder: 'auto-detect (or ABC-123)' },
+      { name: 'sentry_target', label: 'Org/project or short ID', placeholder: 'auto-detect (or ABC-123)', defaultValue: 'auto-detect' },
       { name: 'query_filter', label: 'Query filter', placeholder: 'is:unresolved environment:production', defaultValue: 'is:unresolved environment:production' },
       { name: 'period', label: 'Time window', placeholder: '24h', defaultValue: '24h' },
     ],
@@ -962,7 +962,7 @@ Target environment (default: preview; use production ONLY if explicitly requeste
 
 Deploy safely to Vercel:
 1. Check CLI availability WITHOUT elevated permissions first: \`command -v vercel\`.
-2. Respect {{target_env}}: first check existing deployment history (e.g., \`vercel ls\` or project metadata). Vercel creates a **production** deployment for a project with zero existing deployments even without \`--prod\` (or with \`--target=preview\`). If no prior deployments exist or history cannot be verified, STOP and request explicit production authorization before running deploy. Otherwise bind the project path above safely to shell variable \`project_path\` (POSIX single-quoting so spaces like \`./Demo App\` never split), then deploy as preview (\`vercel deploy "$project_path" -y\`). Add \`--prod\` ONLY if the user explicitly asked for production. Allow a generous build timeout (up to 10 minutes).
+2. Respect {{target_env}}: FIRST bind the project path above safely to shell variable \`project_path\` (POSIX single-quoting so spaces like \`./Demo App\` never split). Resolve the target project and team identity strictly from \`"$project_path/.vercel/project.json"\` (\`projectId\` and \`orgId\`) — do NOT run bare \`vercel ls\` in the caller's working directory. Query deployment history strictly against that exact target project/team (e.g., \`vercel ls --cwd "$project_path"\` confirming the linked \`projectId\`/\`orgId\` matches). Vercel creates a **production** deployment for a project with zero existing deployments even without \`--prod\` (or with \`--target=preview\`). If \`"$project_path"\` is unlinked, its project/team identity is missing or mismatched, zero prior deployments exist, or deployment history cannot be verified, STOP and request explicit production authorization before running deploy. Otherwise deploy as preview (\`vercel deploy "$project_path" -y\`). Add \`--prod\` ONLY if the user explicitly asked for production. Allow a generous build timeout (up to 10 minutes).
 3. Escalate network permissions ONLY for the deploy command itself if sandbox networking blocks outbound requests — explain clearly why escalation is needed.
 4. If Vercel CLI is missing or returns an auth error, use the no-auth fallback deploy packager if present and return both \`previewUrl\` and \`claimUrl\` so the user can claim ownership.
 5. Output the deployment URL (plus claim URL if fallback was used). Do NOT curl or fetch the deployed URL to "check" it — simply return the link.`,

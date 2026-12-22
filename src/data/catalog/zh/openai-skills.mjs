@@ -53,7 +53,7 @@ export const OPENAI_SKILLS_ZH = {
 5. 仅针对用户选定编号实施精准修复，避免无关改动，运行相关检查，并按编号汇报变更结果。`,
     variables: [
       { name: 'pr_target', label: 'PR 编号、URL 或分支', placeholder: '当前分支 PR（或 #142）' },
-      { name: 'selected_comments', label: '预选评论编号', placeholder: '留空先查看列表，或填入：1, 3, 4' },
+      { name: 'selected_comments', label: '预选评论编号', placeholder: '留空先查看列表，或填入：1, 3, 4', defaultValue: '无（先列出供挑选）' },
     ],
     anatomy: [
       { label: '认证前置门禁', explanation: '先排查 gh 登录与权限作用域，避免反复撞上 API 报错。' },
@@ -608,7 +608,7 @@ PR 编号、URL 或当前分支：{{pr_ref}}
    - 已有 Seer 分析（只读）：\`sentry issue view <ABC-123> --json --fields shortId,seer\`——未经明确授权禁止执行会触发新分析的 \`explain\`/\`plan\`。
 4. 输出按时间排序的摘要：标题、short ID、次数、最近发生、版本与 URL；无结果时明确说明。输出前脱敏 PII（邮箱、IP），禁止倾倒原始堆栈。`,
     variables: [
-      { name: 'sentry_target', label: '组织/项目或 short ID', placeholder: '自动探测（或 ABC-123）' },
+      { name: 'sentry_target', label: '组织/项目或 short ID', placeholder: '自动探测（或 ABC-123）', defaultValue: '自动探测' },
       { name: 'query_filter', label: '查询条件', placeholder: 'is:unresolved environment:production', defaultValue: 'is:unresolved environment:production' },
       { name: 'period', label: '时间窗', placeholder: '24h', defaultValue: '24h' },
     ],
@@ -725,7 +725,7 @@ PR 编号、URL 或当前分支：{{pr_ref}}
 
 安全执行 Vercel 部署：
 1. 先在不提权状态下检查 CLI 是否安装：\`command -v vercel\`。
-2. 严守 {{target_env}}：部署前必须先核实项目是否已有历史部署（如运行 \`vercel ls\` 或查询项目信息）。Vercel 官方文档明确说明：没有任何历史部署的新项目，即便省略 \`--prod\` 或传 \`--target=preview\`，首次部署也会直接发往**生产环境**。若无历史部署或无法确认部署记录，必须停下并先取得明确的生产发布授权！确认已有部署后，再将上方项目路径安全绑定为 shell 变量 \`project_path\`（用 POSIX 单引号转义，防止 \`./Demo App\` 等含空格路径拆断），默认发预览版（\`vercel deploy "$project_path" -y\`）；只有用户明确说发布生产才加 \`--prod\`。为构建预留充足超时（最长 10 分钟）。
+2. 严守 {{target_env}}：先将上方项目路径安全绑定为 shell 变量 \`project_path\`（用 POSIX 单引号转义，防止 \`./Demo App\` 等含空格路径拆断），并严格从 \`"$project_path/.vercel/project.json"\` 读取目标项目的 \`projectId\` 与 \`orgId\`（严禁在当前工作目录直接运行裸 \`vercel ls\` 以免查到错误项目）。仅针对该精确目标项目/团队核实部署历史（如 \`vercel ls --cwd "$project_path"\` 且确认关联身份一致）。Vercel 官方文档明确说明：没有任何历史部署的新项目，即便省略 \`--prod\` 或传 \`--target=preview\`，首次部署也会直接发往**生产环境**。若 \`"$project_path"\` 未关联、项目/团队身份缺失或不一致、无历史部署或无法确认部署记录，必须停下并先取得明确的生产发布授权！确认无误后再发预览版（\`vercel deploy "$project_path" -y\`）；只有用户明确说发布生产才加 \`--prod\`。为构建预留充足超时（最长 10 分钟）。
 3. 仅在沙盒网络阻止真实部署请求时，才申请网络提权并解释原因。
 4. 若未安装 CLI 或提示缺少凭据，改用无鉴权回退部署脚本（若存在），并返回 \`previewUrl\` 与 \`claimUrl\` 供用户认领管理。
 5. 输出部署链接（回退模式下附带认领链接）。不要 curl 或抓取刚部署的 URL 做“核验”，直接交付链接即可。`,

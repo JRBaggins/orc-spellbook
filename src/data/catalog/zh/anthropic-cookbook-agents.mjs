@@ -911,7 +911,7 @@ Issue 内容：{{issue_payload}}
 4. 结尾列出：产出清单、各条前置条件核查行、所有条件均满足的发现项，以及跳过的涉密文件提醒。`,
     variables: [
       { name: 'repo_context', label: '仓库概述', placeholder: '多租户 Webhook 接收服务，后端为 Postgres 与管理端 CLI。' },
-      { name: 'owner_answers', label: '四维访谈答复', placeholder: '留空以触发四维提问，或直接粘贴已确认答复。' },
+      { name: 'owner_answers', label: '四维访谈答复', placeholder: '留空以触发四维提问，或直接粘贴已确认答复。', defaultValue: '无（触发四维提问）' },
       { name: 'existing_findings', label: '待核查历史发现（可选）', placeholder: '粘贴安全报告条目 ID 及前置条件，无则填“无”。' },
     ],
     anatomy: [

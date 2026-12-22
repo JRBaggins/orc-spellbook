@@ -234,9 +234,28 @@ test('localized zh-CN catalog overlays every built-in prompt and preserves varia
     assert.equal(vcDefs.find((d) => d.name === 'target_env')?.defaultValue, 'preview');
     const vcBlank = renderPromptTemplate(vc.prompt, {}, vcDefs);
     assert.ok(!vcBlank.unfilled.includes('target_env') && vcBlank.text.includes('\npreview\n'), `${label} Vercel target_env default must resolve`);
-    assert.ok(vcBlank.text.includes('vercel ls') && vcBlank.text.includes('--target=preview'), `${label} Vercel deploy must guard first deployment to production`);
+    assert.ok(vcBlank.text.includes('.vercel/project.json') && vcBlank.text.includes('projectId') && vcBlank.text.includes('orgId'), `${label} Vercel must resolve target project/team identity`);
+    assert.ok(vcBlank.text.includes('vercel ls --cwd "$project_path"') && vcBlank.text.includes('--target=preview'), `${label} Vercel must scope history check to target project_path`);
+    if (label === 'EN') {
+      assert.ok(vcBlank.text.includes('zero prior deployments exist') && vcBlank.text.includes('cannot be verified'), 'EN Vercel must guard zero/unverifiable history');
+      assert.ok(vcBlank.text.includes('unlinked') && vcBlank.text.includes('STOP and request explicit production authorization'), 'EN Vercel must stop for explicit production authorization');
+    } else {
+      assert.ok(vcBlank.text.includes(ZH_SAMPLES.vercelZeroHistoryGuard), 'ZH Vercel must guard zero/unverifiable history');
+      assert.ok(vcBlank.text.includes(ZH_SAMPLES.vercelMismatchGuard) && vcBlank.text.includes(ZH_SAMPLES.vercelAuthGuard), 'ZH Vercel must stop for explicit production authorization');
+    }
     const vcRes = renderPromptTemplate(vc.prompt, { project_path: './Demo App', target_env: 'preview' }, vcDefs);
     assert.ok(vcRes.text.includes('vercel deploy "$project_path" -y') && !vcRes.text.includes('vercel deploy ./Demo App -y'), `${label} Vercel deploy must quote project path via $project_path`);
+
+    // Verify optional blank fields resolve cleanly without literal {{...}} tokens.
+    for (const [id, varName] of [
+      ['oai-skill-gh-address-comments', 'selected_comments'],
+      ['oai-skill-sentry-triage', 'sentry_target'],
+      ['cc-plug-security-threat-model', 'owner_answers'],
+    ]) {
+      const target = list.find((p) => p.id === id);
+      const renderedBlank = renderPromptTemplate(target.prompt, {}, resolveVariableDefs(target));
+      assert.ok(!renderedBlank.unfilled.includes(varName) && !renderedBlank.text.includes(`{{${varName}}}`), `${label} ${id}.${varName} must resolve default when blank`);
+    }
 
     const inst = list.find((p) => p.id === 'oai-skill-skill-installer');
     const instDefs = resolveVariableDefs(inst);
