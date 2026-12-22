@@ -901,7 +901,7 @@ Issue 内容：{{issue_payload}}
 </existing_findings>
 
 执行协议：
-1. **一次性四维提问**（若 \`<owner_answers>\` 为空，先提出以下 4 个问题并停下，勿擅自下结论）：
+1. **一次性四维提问**（若 \`<owner_answers>\` 为空或为“无（触发四维提问）”，先提出以下 4 个问题并停下，勿擅自下结论）：
    - **Reach（可达性）**：谁能触达部署后的系统？（未知时默认按“任何人可达”处理）
    - **Trust（信任边界）**：系统信任哪些人员或外部系统？
    - **Assets（核心资产）**：最需保护的数据或能力是什么？
@@ -912,7 +912,7 @@ Issue 内容：{{issue_payload}}
     variables: [
       { name: 'repo_context', label: '仓库概述', placeholder: '多租户 Webhook 接收服务，后端为 Postgres 与管理端 CLI。' },
       { name: 'owner_answers', label: '四维访谈答复', placeholder: '留空以触发四维提问，或直接粘贴已确认答复。', defaultValue: '无（触发四维提问）' },
-      { name: 'existing_findings', label: '待核查历史发现（可选）', placeholder: '粘贴安全报告条目 ID 及前置条件，无则填“无”。' },
+      { name: 'existing_findings', label: '待核查历史发现（可选）', placeholder: '粘贴安全报告条目 ID 及前置条件，无则填“无”。', defaultValue: '无' },
     ],
     anatomy: [
       { label: '固定四维单轮访谈', explanation: '一次问齐可达性、信任、资产与信源，不反复打扰项目方。' },

@@ -304,11 +304,11 @@ Artifact directory (default output/playwright/):
 Automate this flow via CLI-first \`playwright-cli\` commands (do NOT generate \`@playwright/test\` files unless asked):
 1. Check prerequisite: verify \`npx\` is available (\`command -v npx\`). If missing, pause and provide Node/npm install instructions.
 2. Core loop:
-   - Extract the URL from the request above, bind it safely to shell variable \`url\` (POSIX single-quoting so query chars/spaces never split), and run \`open "$url"\` (add \`--headed\` when visual inspection helps)
-   - \`snapshot\` to obtain stable element refs (e.g., \`e3\`, \`e15\`)
-   - Interact strictly via snapshot refs (\`click\`, \`fill\`, \`type\`, \`press\`) rather than \`eval\` or \`run-code\`
-3. Re-snapshot after EVERY navigation, major DOM update, modal/menu toggle, or tab switch so refs never go stale.
-4. Capture traces (\`tracing-start\` / \`tracing-stop\`) or screenshots under {{artifact_dir}} without creating new top-level folders.
+   - \`playwright-cli open "$url"\` — extract the URL from the request above, bind it safely to shell variable \`url\` (POSIX single-quoting so query chars/spaces never split), and add \`--headed\` when visual inspection helps
+   - \`playwright-cli snapshot\` to obtain stable element refs (e.g., \`e3\`, \`e15\`)
+   - Interact strictly via snapshot refs (\`playwright-cli click\`, \`fill\`, \`type\`, \`press\`) rather than \`eval\` or \`run-code\`
+3. Re-snapshot (\`playwright-cli snapshot\`) after EVERY navigation, major DOM update, modal/menu toggle, or tab switch so refs never go stale.
+4. Capture traces (\`playwright-cli tracing-start\` / \`playwright-cli tracing-stop\`) or screenshots under {{artifact_dir}} without creating new top-level folders.
 5. Report exact commands run, observed UI outcomes, and artifact paths.`,
     variables: [
       { name: 'flow_goal', label: 'URL and interaction goal', placeholder: 'https://localhost:3000/login — sign in and verify dashboard loads' },
@@ -964,8 +964,8 @@ Deploy safely to Vercel:
 1. Check CLI availability WITHOUT elevated permissions first: \`command -v vercel\`.
 2. Respect {{target_env}}: FIRST bind the project path above safely to shell variable \`project_path\` (POSIX single-quoting so spaces like \`./Demo App\` never split). Resolve the target project and team identity strictly from \`"$project_path/.vercel/project.json"\` (\`projectId\` and \`orgId\`) — do NOT run bare \`vercel ls\` in the caller's working directory. Query deployment history strictly against that exact target project/team (e.g., \`vercel ls --cwd "$project_path"\` confirming the linked \`projectId\`/\`orgId\` matches). Vercel creates a **production** deployment for a project with zero existing deployments even without \`--prod\` (or with \`--target=preview\`). If \`"$project_path"\` is unlinked, its project/team identity is missing or mismatched, zero prior deployments exist, or deployment history cannot be verified, STOP and request explicit production authorization before running deploy. Otherwise deploy as preview (\`vercel deploy "$project_path" -y\`). Add \`--prod\` ONLY if the user explicitly asked for production. Allow a generous build timeout (up to 10 minutes).
 3. Escalate network permissions ONLY for the deploy command itself if sandbox networking blocks outbound requests — explain clearly why escalation is needed.
-4. If Vercel CLI is missing or returns an auth error, use the no-auth fallback deploy packager if present and return both \`previewUrl\` and \`claimUrl\` so the user can claim ownership.
-5. Output the deployment URL (plus claim URL if fallback was used). Do NOT curl or fetch the deployed URL to "check" it — simply return the link.`,
+4. If Vercel CLI is missing or returns an auth error (so Step 2 target verification cannot run), do NOT bypass Step 2 automatically: STOP and obtain explicit user authorization for an unlinked claimable deployment (which may land as production) before running any no-auth fallback deploy script. When authorized, return both \`previewUrl\` and \`claimUrl\` so the user can claim ownership.
+5. Output the deployment URL (plus claim URL if fallback was used). Aside from any built-in status polling inside an authorized fallback script, do NOT curl or fetch the deployed URL to "check" it — simply return the link.`,
     variables: [
       { name: 'project_path', label: 'Project path', placeholder: '.' },
       { name: 'target_env', label: 'Environment', placeholder: 'preview', defaultValue: 'preview' },

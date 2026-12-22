@@ -1162,7 +1162,7 @@ Rules:
 </existing_findings>
 
 Protocol:
-1. **Ask once across four fixed axes** (if \`<owner_answers>\` is empty, ask these 4 multi-select questions and STOP before writing conclusions):
+1. **Ask once across four fixed axes** (if \`<owner_answers>\` is empty or says \`none (trigger 4-question interview)\`, ask these 4 multi-select questions and STOP before writing conclusions):
    - **Reach**: Who can reach the deployed system? (If unknown, treat reach as anyone.)
    - **Trust**: Which people or systems does it trust?
    - **Assets**: What matters most to protect?
@@ -1173,7 +1173,7 @@ Protocol:
     variables: [
       { name: 'repo_context', label: 'Repository summary', placeholder: 'Multi-tenant webhook ingestion service with Postgres and admin CLI.' },
       { name: 'owner_answers', label: 'Reach/Trust/Assets/Sources answers', placeholder: 'Leave blank to trigger the 4-question interview, or paste answers.', defaultValue: 'none (trigger 4-question interview)' },
-      { name: 'existing_findings', label: 'Findings to check (optional)', placeholder: 'Paste security report finding IDs and preconditions, or write none.' },
+      { name: 'existing_findings', label: 'Findings to check (optional)', placeholder: 'Paste security report finding IDs and preconditions, or write none.', defaultValue: 'none' },
     ],
     anatomy: [
       { label: 'Four fixed interview axes', explanation: 'Captures Reach, Trust, Assets, and Sources once without nagging owners repeatedly.' },

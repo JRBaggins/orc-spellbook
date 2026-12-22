@@ -227,7 +227,7 @@ test('localized zh-CN catalog overlays every built-in prompt and preserves varia
     const pwBlank = renderPromptTemplate(pw.prompt, {}, pwDefs);
     assert.ok(!pwBlank.unfilled.includes('artifact_dir') && pwBlank.text.includes('\noutput/playwright/\n'), `${label} Playwright artifact_dir default must resolve`);
     const pwRes = renderPromptTemplate(pw.prompt, { flow_goal: 'https://localhost:3000/login — sign in and verify dashboard' }, pwDefs);
-    assert.ok(pwRes.text.includes('open "$url"') && !pwRes.text.includes('open https://localhost:3000/login'), `${label} Playwright must separate URL via $url`);
+    assert.ok(pwRes.text.includes('playwright-cli open "$url"') && !pwRes.text.includes('open https://localhost:3000/login'), `${label} Playwright must invoke playwright-cli open "$url"`);
 
     const vc = list.find((p) => p.id === 'oai-skill-vercel-deploy');
     const vcDefs = resolveVariableDefs(vc);
@@ -238,10 +238,13 @@ test('localized zh-CN catalog overlays every built-in prompt and preserves varia
     assert.ok(vcBlank.text.includes('vercel ls --cwd "$project_path"') && vcBlank.text.includes('--target=preview'), `${label} Vercel must scope history check to target project_path`);
     if (label === 'EN') {
       assert.ok(vcBlank.text.includes('zero prior deployments exist') && vcBlank.text.includes('cannot be verified'), 'EN Vercel must guard zero/unverifiable history');
+      assert.ok(vcBlank.text.includes('project/team identity is missing or mismatched'), 'EN Vercel must guard identity mismatch');
       assert.ok(vcBlank.text.includes('unlinked') && vcBlank.text.includes('STOP and request explicit production authorization'), 'EN Vercel must stop for explicit production authorization');
+      assert.ok(vcBlank.text.includes('do NOT bypass Step 2 automatically'), 'EN Vercel fallback must remain gated by Step 2');
     } else {
       assert.ok(vcBlank.text.includes(ZH_SAMPLES.vercelZeroHistoryGuard), 'ZH Vercel must guard zero/unverifiable history');
       assert.ok(vcBlank.text.includes(ZH_SAMPLES.vercelMismatchGuard) && vcBlank.text.includes(ZH_SAMPLES.vercelAuthGuard), 'ZH Vercel must stop for explicit production authorization');
+      assert.ok(vcBlank.text.includes(ZH_SAMPLES.vercelFallbackGate), 'ZH Vercel fallback must remain gated by Step 2');
     }
     const vcRes = renderPromptTemplate(vc.prompt, { project_path: './Demo App', target_env: 'preview' }, vcDefs);
     assert.ok(vcRes.text.includes('vercel deploy "$project_path" -y') && !vcRes.text.includes('vercel deploy ./Demo App -y'), `${label} Vercel deploy must quote project path via $project_path`);
@@ -251,6 +254,7 @@ test('localized zh-CN catalog overlays every built-in prompt and preserves varia
       ['oai-skill-gh-address-comments', 'selected_comments'],
       ['oai-skill-sentry-triage', 'sentry_target'],
       ['cc-plug-security-threat-model', 'owner_answers'],
+      ['cc-plug-security-threat-model', 'existing_findings'],
     ]) {
       const target = list.find((p) => p.id === id);
       const renderedBlank = renderPromptTemplate(target.prompt, {}, resolveVariableDefs(target));

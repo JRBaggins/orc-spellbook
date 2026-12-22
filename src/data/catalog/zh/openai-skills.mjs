@@ -49,7 +49,7 @@ export const OPENAI_SKILLS_ZH = {
 1. 前置检查：运行 \`gh auth status\` 确认已登录且具备 repo + workflow 权限。若未认证，停下来提示用户执行 \`gh auth login\`；若触发 API 限流，停下来汇报重置/重试时间（重新登录不会重置配额）。
 2. 拉取待处理评论：定位 {{pr_target}} 对应的开放 PR，获取全部未解决评审线程与顶层评论。
 3. 编号汇总：为每条评论/线程标注文件与行号、评审诉求，以及所需最小修复的简短摘要。
-4. 若 {{selected_comments}} 为空，在此停下等待用户指定要处理的编号。
+4. 若 {{selected_comments}} 为空或为“无（先列出供挑选）”，在此停下等待用户指定要处理的编号。
 5. 仅针对用户选定编号实施精准修复，避免无关改动，运行相关检查，并按编号汇报变更结果。`,
     variables: [
       { name: 'pr_target', label: 'PR 编号、URL 或分支', placeholder: '当前分支 PR（或 #142）' },
@@ -227,11 +227,11 @@ PR 编号、URL 或当前分支：{{pr_ref}}
 使用 CLI 优先的 \`playwright-cli\` 命令完成自动化（除非明确要求，否则不要改写成 \`@playwright/test\` 文件）：
 1. 前置检查：先确认 \`npx\` 可用（\`command -v npx\`）；若缺失则暂停并提供 Node/npm 安装步骤。
 2. 最小闭环：
-   - 从上方请求中单独提取 URL，安全绑定为 shell 变量 \`url\`（用 POSIX 单引号转义，防止查询参数或空格拆断），再执行 \`open "$url"\`（需要肉眼观察时加 \`--headed\`）
-   - \`snapshot\` 获取稳定的元素引用（如 \`e3\`、\`e15\`）
-   - 严格通过最新快照 ref 执行 \`click\`、\`fill\`、\`type\`、\`press\`，优先于 \`eval\` 或 \`run-code\`
-3. 每次页面跳转、大幅 DOM 变化、弹窗/菜单开合或标签页切换后，必须重新执行 \`snapshot\` 防止 ref 失效。
-4. 按需使用 \`tracing-start\` / \`tracing-stop\` 或截图并保存到 {{artifact_dir}}，不要在仓库根目录新建杂乱文件夹。
+   - \`playwright-cli open "$url"\`——从上方请求中单独提取 URL，安全绑定为 shell 变量 \`url\`（用 POSIX 单引号转义，防止查询参数或空格拆断；需要肉眼观察时加 \`--headed\`）
+   - \`playwright-cli snapshot\` 获取稳定的元素引用（如 \`e3\`、\`e15\`）
+   - 严格通过最新快照 ref 执行 \`playwright-cli click\`、\`fill\`、\`type\`、\`press\`，优先于 \`eval\` 或 \`run-code\`
+3. 每次页面跳转、大幅 DOM 变化、弹窗/菜单开合或标签页切换后，必须重新执行 \`playwright-cli snapshot\` 防止 ref 失效。
+4. 按需使用 \`playwright-cli tracing-start\` / \`playwright-cli tracing-stop\` 或截图并保存到 {{artifact_dir}}，不要在仓库根目录新建杂乱文件夹。
 5. 汇报实际命令、观察到的页面结果及产物路径。`,
     variables: [
       { name: 'flow_goal', label: 'URL 与流程目标', placeholder: 'https://localhost:3000/login — 登录并确认控制台加载成功' },
@@ -727,8 +727,8 @@ PR 编号、URL 或当前分支：{{pr_ref}}
 1. 先在不提权状态下检查 CLI 是否安装：\`command -v vercel\`。
 2. 严守 {{target_env}}：先将上方项目路径安全绑定为 shell 变量 \`project_path\`（用 POSIX 单引号转义，防止 \`./Demo App\` 等含空格路径拆断），并严格从 \`"$project_path/.vercel/project.json"\` 读取目标项目的 \`projectId\` 与 \`orgId\`（严禁在当前工作目录直接运行裸 \`vercel ls\` 以免查到错误项目）。仅针对该精确目标项目/团队核实部署历史（如 \`vercel ls --cwd "$project_path"\` 且确认关联身份一致）。Vercel 官方文档明确说明：没有任何历史部署的新项目，即便省略 \`--prod\` 或传 \`--target=preview\`，首次部署也会直接发往**生产环境**。若 \`"$project_path"\` 未关联、项目/团队身份缺失或不一致、无历史部署或无法确认部署记录，必须停下并先取得明确的生产发布授权！确认无误后再发预览版（\`vercel deploy "$project_path" -y\`）；只有用户明确说发布生产才加 \`--prod\`。为构建预留充足超时（最长 10 分钟）。
 3. 仅在沙盒网络阻止真实部署请求时，才申请网络提权并解释原因。
-4. 若未安装 CLI 或提示缺少凭据，改用无鉴权回退部署脚本（若存在），并返回 \`previewUrl\` 与 \`claimUrl\` 供用户认领管理。
-5. 输出部署链接（回退模式下附带认领链接）。不要 curl 或抓取刚部署的 URL 做“核验”，直接交付链接即可。`,
+4. 若未安装 CLI 或提示缺少凭据（导致第 2 步无法核验目标项目），严禁自动绕过第 2 步：必须先停下并取得用户对“未关联可认领部署（可能直接落入生产环境）”的明确授权，才可执行无鉴权回退部署脚本；获得授权并执行后返回 \`previewUrl\` 与 \`claimUrl\` 供用户认领管理。
+5. 输出部署链接（回退模式下附带认领链接）。除已授权回退脚本自身的状态轮询外，不要额外 curl 或抓取刚部署的 URL 做“核验”，直接交付链接即可。`,
     variables: [
       { name: 'project_path', label: '项目路径', placeholder: '.' },
       { name: 'target_env', label: '目标环境', placeholder: 'preview', defaultValue: 'preview' },
