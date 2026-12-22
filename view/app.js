@@ -2405,6 +2405,11 @@ document.addEventListener('click', async (ev) => {
               } else if (!res.reloadRequired) {
                 state.customTotal = Math.max(0, state.customTotal - 1);
               }
+              if (state.pinnedDockedPromptId === prompt.id) state.pinnedDockedPromptId = null;
+              if (state.selectedPromptId === prompt.id) state.selectedPromptId = null;
+              state.favorites = Array.isArray(res.favorites) ? res.favorites : state.favorites.filter((x) => x !== prompt.id);
+              // Reconcile open palette immediately after confirmed deletion, before awaiting refresh.
+              reconcileOpenPalette();
               let refreshFailed = false;
               if (res.reloadRequired && !Array.isArray(res.customPrompts)) {
                 let refOk = false;
@@ -2419,11 +2424,8 @@ document.addEventListener('click', async (ev) => {
                   state.customListStale = true;
                 }
               }
-              state.favorites = Array.isArray(res.favorites) ? res.favorites : state.favorites.filter((x) => x !== prompt.id);
               closeLayer('confirm');
               if (state.drawerOpen) closeLayer('drawer');
-              if (state.pinnedDockedPromptId === prompt.id) state.pinnedDockedPromptId = null;
-              state.selectedPromptId = null;
               reconcileOpenPalette();
               showToast(refreshFailed ? t.errDeleteRefreshFailed : t.toastDeleted, refreshFailed ? 'neutral' : 'success', refreshFailed ? { ms: 5000 } : undefined);
               renderApp({ preserveOverlays: true });

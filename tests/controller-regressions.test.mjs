@@ -222,7 +222,19 @@ for (const mode of ['panel', 'tab']) {
       // P2-B: evicted long54 must be removed from both library AND open palette immediately
       assert.equal(ctx.document.querySelector('[data-open-prompt="long54"]'), null);
       assert.equal(ctx.document.querySelector('#palette-list [data-palette-pick="long54"]'), null);
-      assert.notEqual(ctx.document.activeElement?.dataset?.palettePick, 'long54');
+      const ae = ctx.document.activeElement;
+      const validFocus =
+        ae?.id === 'palette-input' ||
+        Boolean(ae?.classList?.contains('palette-item') && ae.dataset?.palettePick && ae.dataset.palettePick !== 'long54');
+      assert.equal(validFocus, true, `unexpected focus after eviction: ${ae?.id || ae?.dataset?.palettePick || ae?.tagName}`);
+
+      // Verify stale-click guard ignores a removed palette option without closing palette
+      const staleBtn = ctx.document.createElement('button');
+      staleBtn.dataset.palettePick = 'long54';
+      ctx.document.getElementById('palette-list').appendChild(staleBtn);
+      staleBtn.click();
+      assert.ok(ctx.document.getElementById('palette-input'), 'palette must remain open after stale click');
+      assert.equal(ctx.document.querySelector('#palette-list [data-palette-pick="long54"]'), null);
 
       // Close palette & Packs; verify Load more (1 left) is shown and long56 keeps unsaved var
       ctx.keydown(ctx.document.activeElement, 'Escape');
@@ -320,3 +332,75 @@ test('#21/#7/#6/#9/#10 palette focus preservation, Packs draft isolation, dock p
     ctx.cleanup();
   }
 });
+
+// Gate 3 Cycle 3 P2-B: deletion confirmed with reloadRequired reconciles open palette BEFORE refresh settles
+for (const mode of ['panel', 'tab']) {
+  test(`P2-B confirmed delete removes option from open palette before pending refresh settles (${mode})`, async () => {
+    const mock = createMemoryOrca();
+    const worker = await startWorker(mock.orca);
+    const items = Array.from({ length: 60 }, (_, i) =>
+      makeCustom(`long${i}`, `${'A'.repeat(17_000)}-${i} {{slot}}`, i === 54 ? 'unicornquartz54' : `Long ${i}`)
+    );
+    mock.storage.set('atlas.customIndex', items.map((p) => p.id));
+    for (const p of items) mock.storage.set(`atlas.custom.${p.id}`, p);
+
+    let deleteDone = false;
+    let releaseDeleteAck = null;
+    let releasePageRefresh = null;
+    const ctx = await mountController({
+      mode,
+      handler: async (name, input) => {
+        if (name === 'atlas.deleteCustomPrompt') {
+          const res = await mock.handlers.get(name)(input);
+          deleteDone = true;
+          return new Promise((resolve) => {
+            releaseDeleteAck = () => resolve(res);
+          });
+        }
+        if (name === 'atlas.listPromptsPage' && deleteDone) {
+          return new Promise((resolve) => {
+            releasePageRefresh = async () => resolve(await mock.handlers.get(name)(input));
+          });
+        }
+        return mock.handlers.get(name)(input);
+      },
+    });
+    try {
+      ctx.click('[data-tab="library"]');
+      let guard = 0;
+      while (ctx.document.querySelector('[data-load-more="custom"]') && guard++ < 6) {
+        ctx.click('[data-load-more="custom"]');
+        await ctx.flush();
+      }
+      ctx.click('[data-open-prompt="long54"]');
+      ctx.click('[data-drawer-action="delete"]');
+      ctx.click('[data-action="accept-confirm"]');
+      await ctx.flush();
+
+      // Open palette & focus long54 while delete ack is still pending
+      assert.equal(typeof releaseDeleteAck, 'function');
+      ctx.keydown(ctx.document, 'k', { metaKey: true });
+      ctx.input('#palette-input', 'unicornquartz54');
+      const opt = ctx.document.querySelector('[data-palette-pick="long54"]');
+      assert.ok(opt);
+      opt.focus();
+
+      // Release delete ack (reloadRequired: true) while holding page 0 refresh pending
+      releaseDeleteAck();
+      await ctx.flush();
+      assert.equal(typeof releasePageRefresh, 'function');
+      assert.equal(ctx.document.querySelector('#palette-list [data-palette-pick="long54"]'), null);
+      const ae = ctx.document.activeElement;
+      const validFocus =
+        ae?.id === 'palette-input' ||
+        Boolean(ae?.classList?.contains('palette-item') && ae.dataset?.palettePick && ae.dataset.palettePick !== 'long54');
+      assert.equal(validFocus, true, `unexpected focus during pending delete refresh: ${ae?.id || ae?.dataset?.palettePick || ae?.tagName}`);
+
+      releasePageRefresh();
+      await ctx.flush(24);
+    } finally {
+      ctx.cleanup();
+      await worker.stop();
+    }
+  });
+}
