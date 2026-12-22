@@ -46,7 +46,7 @@ export const OPENAI_SKILLS_ZH = {
 {{selected_comments}}
 
 使用 GitHub CLI（gh）执行：
-1. 前置检查：运行 \`gh auth status\` 确认已登录且具备 repo + workflow 权限。若未认证或触发限流，停下来提示用户执行 \`gh auth login\`。
+1. 前置检查：运行 \`gh auth status\` 确认已登录且具备 repo + workflow 权限。若未认证，停下来提示用户执行 \`gh auth login\`；若触发 API 限流，停下来汇报重置/重试时间（重新登录不会重置配额）。
 2. 拉取待处理评论：定位 {{pr_target}} 对应的开放 PR，获取全部未解决评审线程与顶层评论。
 3. 编号汇总：为每条评论/线程标注文件与行号、评审诉求，以及所需最小修复的简短摘要。
 4. 若 {{selected_comments}} 为空，在此停下等待用户指定要处理的编号。
@@ -843,7 +843,7 @@ PR 编号、URL 或当前分支：{{pr_ref}}
 3. 核对 \`git status -sb\`，暂存改动，用简短描述提交，并运行 {{checks_cmd}}（若缺依赖失败则补装后重跑一次）。
 4. 追踪推送：\`git push -u origin $(git branch --show-current)\`。
 5. 从仓库根目录按序查找 PR 模板：\`.github/pull_request_template.md\`、\`.github/PULL_REQUEST_TEMPLATE.md\` 或同名目录下的单个 \`*.md\`；若发现多个模板则停下询问选哪个。
-6. 先确定当前推送的 \`$branch\`、\`$head_owner\`、\`$head_repo\` 与目标 \`$base_branch\`，再执行 \`gh pr list --head "$head_owner:$branch" --base "$base_branch" --state open --json number,isDraft,url,headRepository,headRepositoryOwner\`，并严格核对 \`headRepositoryOwner\`、\`headRepository\` 与目标 base 分支（若命中多个则停下询问）。先将含真实换行的 PR 标题与正文写入临时文件（若找到单个模板须提前填好全部必需章节，写清 Why / What Changed，关联相关 Issue 且不要自引用；更新既有 PR 时保留原有有效背景信息）：命中唯一 open PR 时执行 \`gh pr edit "$pr_number" --title "$title" --body-file "$body_file"\` 原地更新（保留草稿/就绪状态）；无匹配时直接用 \`GH_PROMPT_DISABLED=1 GIT_TERMINAL_PROMPT=0 gh pr create --draft --head "$head_owner:$branch" --base "$base_branch" --title "$title" --body-file "$body_file"\` 非交互创建草稿 PR（避免 \`--fill --template\` 跳过模板加载）。`,
+6. 先确定当前推送的 \`$branch\`、\`$head_owner\`、\`$head_repo\` 与目标 \`$base_branch\`，再执行 \`gh pr list --head "$branch" --base "$base_branch" --state open --limit 100 --json number,isDraft,url,headRepository,headRepositoryOwner\`（必须使用不含 owner 的 \`$branch\`，因为 \`gh pr list --head\` 不支持 \`owner:branch\`），并严格按 \`headRepositoryOwner\`、\`headRepository\` 与目标 base 分支精确过滤（若命中多个则停下询问）。先将含真实换行的 PR 标题与正文写入临时文件（若找到单个模板须提前填好全部必需章节，写清 Why / What Changed，关联相关 Issue 且不要自引用；更新既有 PR 时保留原有有效背景信息）：命中唯一 open PR 时执行 \`gh pr edit "$pr_number" --title "$title" --body-file "$body_file"\` 原地更新（保留草稿/就绪状态）；无匹配时直接用 \`GH_PROMPT_DISABLED=1 GIT_TERMINAL_PROMPT=0 gh pr create --draft --head "$head_ref" --base "$base_branch" --title "$title" --body-file "$body_file"\` 非交互创建草稿 PR（避免 \`--fill --template\` 跳过模板加载；同仓传 \`$branch\`，个人 fork 传 \`$head_owner:$branch\`，组织 fork 因 \`gh pr create --head\` 不支持组织 owner 应停下改用网页或 REST API 创建）。`,
     variables: [
       { name: 'change_summary', label: '变更摘要', placeholder: 'fix-retry-backoff-jitter' },
       { name: 'checks_cmd', label: '检查命令', placeholder: 'npm test && npm run lint' },
