@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { BUILTIN_PROMPTS, CATEGORIES, SOURCES, getLocalizedCatalog } from '../src/data/catalog.mjs';
 import { MAX_PROMPT_LENGTH, SCENARIO_IDS, SOURCE_IDS, validatePrompt, validatePromptPack } from '../src/data/schema.mjs';
 import { MAX_TERMINAL_TEXT_CHARS, formatTerminalPayload } from '../src/core/terminal-paste.mjs';
@@ -330,17 +331,27 @@ test('localized zh-CN catalog overlays every built-in prompt and preserves varia
     assert.ok(ghComments.prompt.includes(label === 'EN' ? 'do NOT require the write-capable `workflow` scope up front' : ZH_SAMPLES.ghNoWorkflowScopeGuard), `${label} gh-address-comments must explicitly avoid workflow write scope up front`);
 
     const ghCi = list.find((p) => p.id === 'oai-skill-gh-fix-ci');
+    assert.equal(ghCi.prompt.match(/\{\{repo_path\}\}/g)?.length, 1, `${label} gh-fix-ci repo_path must appear once`);
+    assert.equal(ghCi.prompt.match(/\{\{pr_ref\}\}/g)?.length, 1, `${label} gh-fix-ci pr_ref must appear once`);
     assert.equal(ghCi.prompt.includes('repo + workflow'), false, `${label} gh-fix-ci must not demand workflow write scope for read-only inspection`);
     assert.ok(ghCi.prompt.includes(label === 'EN' ? 'do NOT require the write-capable `workflow` scope for inspection' : ZH_SAMPLES.ghCiNoWorkflowScopeGuard), `${label} gh-fix-ci must explicitly avoid workflow write scope for inspection`);
     assert.ok(
-      ghCi.prompt.includes('`gh pr checks "$pr_num" --repo "$pr_repo" --json name,state,bucket,link,startedAt,completedAt,workflow`')
-        && ghCi.prompt.includes('`gh run view "$run_id" --repo "$run_repo" --log`')
-        && ghCi.prompt.includes('`gh api "/repos/$run_repo/actions/jobs/$job_id/logs"`'),
-      `${label} gh-fix-ci must preserve explicit $pr_repo/$run_repo identity across complete gh commands`
+      ghCi.prompt.includes('test -d "$repo_path"')
+        && ghCi.prompt.includes('`(cd -- "$repo_path" && gh pr view --json number,url)`')
+        && ghCi.prompt.includes('`(cd -- "$repo_path" && gh pr view -- "$pr_ref" --json number,url)`')
+        && ghCi.prompt.includes(label === 'EN' ? 'verify `$pr_repo` matches the intended target repository (stop and confirm if mismatched or ambiguous)' : ZH_SAMPLES.ghCiRepoVerifyGuard),
+      `${label} gh-fix-ci must resolve PR inside $repo_path and verify target repository identity`
     );
     assert.ok(
-      ghCi.prompt.includes(label === 'EN' ? 'Extract both `$run_repo` (`<owner>/<repo>`) and failing `$run_id` from each GitHub Actions `link`/`detailsUrl` (falling back to `$pr_repo` only if the URL omits repo)' : ZH_SAMPLES.ghCiRunRepoExtract),
-      `${label} gh-fix-ci must extract $run_repo from Actions URL and fall back to $pr_repo only when omitted`
+      ghCi.prompt.includes('`gh pr checks "$pr_num" --repo "$pr_repo" --json name,state,bucket,link,startedAt,completedAt,workflow`')
+        && ghCi.prompt.includes('`gh run view "$run_id" --repo "$run_repo" --log`')
+        && ghCi.prompt.includes('`gh run view "$run_id" --repo "$run_repo" --json jobs`')
+        && ghCi.prompt.includes('`gh api "/repos/$run_repo/actions/jobs/$job_id/logs"`'),
+      `${label} gh-fix-ci must preserve explicit $pr_repo/$run_repo identity and resolve $job_id across complete gh commands`
+    );
+    assert.ok(
+      ghCi.prompt.includes(label === 'EN' ? 'Extract `$run_repo` (`<owner>/<repo>`), failing `$run_id`, and (when present in `/job/<job_id>`) `$job_id` from each GitHub Actions `link`/`detailsUrl` (falling back to `$pr_repo` only if the URL omits repo)' : ZH_SAMPLES.ghCiRunRepoExtract),
+      `${label} gh-fix-ci must extract $run_repo/$run_id/$job_id from Actions URL and fall back to $pr_repo only when omitted`
     );
 
     const shot = list.find((p) => p.id === 'oai-skill-screenshot-verify');
@@ -390,7 +401,7 @@ test('localized zh-CN catalog overlays every built-in prompt and preserves varia
         && autoDream.prompt.includes(label === 'EN' ? 'stop and report if missing' : ZH_SAMPLES.autoDreamMissingDirGuard),
       `${label} autodream must escape ~/ in parameter expansion and verify transcript_dir exists before grep | tail`
     );
-    const testHome = process.cwd();
+    const testHome = fileURLToPath(new URL('..', import.meta.url)).replace(/\/$/, '');
     const cases = [
       ['~/src', `${testHome}/src`, 0],
       ['~', testHome, 0],
@@ -463,7 +474,16 @@ test('localized zh-CN catalog overlays every built-in prompt and preserves varia
   }
 
   // Universal raw-shell-var guard across all 528 EN & ZH prompts (negative lookahead excludes prose like "import/call site"; includes command substitutions `$(`).
-  const rawShellVarRe = /(?:^|[\s`(])(git\s+(?:diff|log|show|status|push|checkout|bisect|rev-parse)|gh\s+(?:pr|run|api|issue)|npx|grep|rg|vercel|sentry|playwright-cli|scrot|gnome-screenshot|import(?!\/))\s+[^\n`)]*\{\{\s*[a-zA-Z0-9_]+\s*\}\}/m;
+  const rawShellVarRe = /(?:^|[\s`(])(git\s+(?:diff|log|show|status|push|checkout|bisect|rev-parse)|gh\s+(?:pr|run|api|issue)|npx|grep|rg|vercel|sentry|playwright-cli|scrot|gnome-screenshot|import(?!\/))\s+[^\n`]*\{\{\s*[a-zA-Z0-9_]+\s*\}\}/m;
+  for (const sample of [
+    'git diff "$(git rev-parse HEAD)" -- "{{ path }}"',
+    'git log --format="%s (%an)" -- "{{ path }}"',
+    '$(git rev-parse --verify --end-of-options "{{ base_ref }}^{commit}")',
+    'git log --oneline {{ good_ref }}..{{ bad_ref }}',
+  ]) {
+    assert.equal(rawShellVarRe.test(sample), true, `rawShellVarRe must catch: ${sample}`);
+  }
+  assert.equal(rawShellVarRe.test('import/call site touching {{package_upgrade}}'), false, 'rawShellVarRe must ignore prose import/call site');
   for (const [label, list] of [['EN', en.prompts], ['ZH', zh.prompts]]) {
     for (const p of list) {
       assert.equal(rawShellVarRe.test(p.prompt), false, `${label} ${p.id} interpolates raw {{var}} directly inside a shell command`);

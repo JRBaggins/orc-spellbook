@@ -73,10 +73,10 @@ PR 编号、URL 或当前分支：{{pr_ref}}
 
 严格按顺序排查失败的 GitHub Actions 检查：
 1. 前置检查：检查 \`gh auth status\` 确认已登录并具备读取 PR 检查状态与 Actions 日志所需的只读权限（只读排查阶段不要索取可改写工作流的 \`workflow\` 写权限；仅在后续经明确批准的修复确需修改 \`.github/workflows/*\` 时再提示补充）。未认证或缺少读取权限时提示运行 \`gh auth login\` 并停止。
-2. 解析 PR：通过 \`gh pr view --json number,url\`（或直接使用 {{pr_ref}}）获取目标 PR，并从解析后的 PR URL 提取 \`$pr_num\` 与 \`$pr_repo\`（\`<owner>/<repo>\`）。
+2. 将上方仓库路径与 PR 引用安全绑定为 shell 变量 \`repo_path\` 与 \`pr_ref\`（POSIX 单引号转义；若 \`repo_path\` 以 \`~\` 开头，用 \`case "$repo_path" in "~/"*) repo_path="$HOME/\${repo_path#\\~/}" ;; "~") repo_path="$HOME" ;; esac\` 展开为 \`$HOME\` 并以 \`test -d "$repo_path"\` 校验目录存在，缺失即停）。在目标仓库目录内执行 \`(cd -- "$repo_path" && gh pr view --json number,url)\`（若 \`$pr_ref\` 指定了 PR 编号、分支或 URL，则执行 \`(cd -- "$repo_path" && gh pr view -- "$pr_ref" --json number,url)\`），从返回的 PR URL 提取 \`$pr_num\` 与 \`$pr_repo\`（\`<owner>/<repo>\`），并核对 \`$pr_repo\` 与目标仓库一致（不一致或有歧义即停下确认）。
 3. 列出检查状态：\`gh pr checks "$pr_num" --repo "$pr_repo" --json name,state,bucket,link,startedAt,completedAt,workflow\`（若 gh 报错某个字段不支持，剔除后重试）。
 4. 边界过滤：仅深入读取 GitHub Actions 日志。对于外部平台（如 Buildkite），标记为 external 并只输出详情 URL。
-5. 从每条 GitHub Actions 的 \`link\`/\`detailsUrl\` 同时提取 \`$run_repo\`（\`<owner>/<repo>\`）与失败 \`$run_id\`（仅当 URL 不含仓库信息时回退 \`$pr_repo\`），运行 \`gh run view "$run_id" --repo "$run_repo" --log\`（若任务仍在运行，改查 job 日志接口 \`gh api "/repos/$run_repo/actions/jobs/$job_id/logs"\`）。
+5. 从每条 GitHub Actions 的 \`link\`/\`detailsUrl\` 提取 \`$run_repo\`（\`<owner>/<repo>\`）、失败 \`$run_id\` 以及（若路径含 \`/job/<job_id>\`）\`$job_id\`（仅当 URL 不含仓库信息时回退 \`$pr_repo\`），运行 \`gh run view "$run_id" --repo "$run_repo" --log\`。若任务仍在运行，先从 URL 提取或通过 \`gh run view "$run_id" --repo "$run_repo" --json jobs\` 解析缺失的 \`$job_id\`，再查 job 日志接口 \`gh api "/repos/$run_repo/actions/jobs/$job_id/logs"\`。
 6. 汇总失败检查名、运行 URL、精简报错日志片段与缺失日志说明，给出最小修复方案，获得明确批准后再改代码。`,
     variables: [
       { name: 'repo_path', label: '仓库路径', placeholder: '.' },
