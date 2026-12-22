@@ -63,10 +63,10 @@ Selected comment numbers (leave blank to inspect first):
 {{selected_comments}}
 
 Workflow using GitHub CLI (gh):
-1. Prerequisite check: verify authentication via \`gh auth status\` (repo + workflow scopes). If unauthenticated, stop and ask the user to run \`gh auth login\`. If rate-limited, stop and report the reset/retry window (re-authenticating does not reset API quota).
+1. Prerequisite check: verify \`gh auth status\` and read access for inspecting pull request review comments (do NOT require the write-capable \`workflow\` scope up front; request extra scopes only if a later user-approved write operation requires them). If unauthenticated or lacking read access, stop and ask the user to run \`gh auth login\`. If rate-limited, stop and report the reset/retry window (re-authenticating does not reset API quota).
 2. Inspect open threads: locate the PR for {{pr_target}} and pull all unresolved review threads and top-level comments via \`gh\`.
 3. Present a numbered list: for every comment/thread, include its file/line anchor, reviewer ask, and a short summary of the minimal fix required.
-4. Wait for selection unless {{selected_comments}} already specifies which numbers to address.
+4. If {{selected_comments}} is blank or "none (inspect first)", STOP and wait for the user to select which comment numbers to address.
 5. Apply fixes ONLY for the approved comment numbers, keep diffs surgical, run relevant checks, and report what changed for each number.`,
     variables: [
       { name: 'pr_target', label: 'PR number, URL, or branch', placeholder: 'Current branch PR (or #142)' },
@@ -99,7 +99,7 @@ Workflow using GitHub CLI (gh):
 PR number, URL, or current branch: {{pr_ref}}
 
 Diagnose failing GitHub Actions checks in strict order:
-1. Verify \`gh auth status\` (repo + workflow scopes). If missing, ask the user to run \`gh auth login\` and stop.
+1. Prerequisite check: verify \`gh auth status\` and read access for PR checks and Actions logs (do NOT require the write-capable \`workflow\` scope for inspection; request \`workflow\` scope ONLY later if an explicitly approved fix must edit \`.github/workflows/*\` files). If unauthenticated or lacking read access, ask the user to run \`gh auth login\` and stop.
 2. Resolve PR via \`gh pr view --json number,url\` (or use {{pr_ref}} directly).
 3. List checks with \`gh pr checks <pr> --json name,state,bucket,link,startedAt,completedAt,workflow\` (drop any rejected field reported by gh).
 4. Scope filter: inspect logs ONLY for GitHub Actions runs. For external providers (e.g., Buildkite), label them external and report only the details URL.
@@ -350,7 +350,7 @@ Execute capture following strict tool priority and save-location rules:
    - User requested screenshot without path -> OS default screenshot location
    - Agent self-inspection -> temp directory (do not pollute repo root)
 3. On macOS, run Screen Recording permission preflight once and combine preflight + capture in a single command to avoid repeated prompts; route Swift module cache to temp.
-4. On Linux, check \`scrot\`, \`gnome-screenshot\`, or \`import\` before failing. If window capture misses, retry with \`--window-id\` and confirm visibility.
+4. On Linux, check \`scrot\`, \`gnome-screenshot\`, or \`import\` before failing. If window capture misses, confirm the window is visible and retry with the active tool's native window flag: \`scrot --window <WID> <out>\` (for \`scrot\`), \`import -window <WID> <out>\` (for ImageMagick \`import\`), or focus the target window and run \`gnome-screenshot --window -f <out>\` (for \`gnome-screenshot\`, which captures the active window rather than accepting a window ID).
 5. Always report the exact saved file path.`,
     variables: [
       { name: 'capture_target', label: 'Capture target', placeholder: 'App "Orca" window "Settings"' },

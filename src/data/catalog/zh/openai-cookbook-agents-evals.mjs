@@ -440,19 +440,19 @@ export const OPENAI_COOKBOOK_AGENTS_EVALS_ZH = {
 \`\`\`
 {{candidate_sql}}
 \`\`\`
-沙箱执行结果或报错：{{exec_result}}
+沙箱执行结果或报错（若执行；未执行时保留“未执行”）：{{exec_result}}
 
 评估维度：
 1. **格式与安全单测**：响应结构合法，只读安全（禁越权 DDL/DML）。
 2. **语法与 Schema 校验**：所有表名列名真实存在、关联键正确、无意外笛卡尔积。
 3. **G-Eval 语义相关性（1-5 分）**：查询口径是否真正回答了业务问题（过滤条件、分组聚合、空值与排序限制）？
 
-仅输出 JSON：\`{ "format_ok": true|false, "schema_ok": true|false, "exec_ok": true|false, "relevancy_score": 1-5, "error_analysis": "简明根因", "verdict": "PASS|FAIL" }\`。`,
+仅输出 JSON：\`{ "format_ok": true|false, "schema_ok": true|false, "exec_ok": true|false|null, "relevancy_score": 1-5, "error_analysis": "简明根因", "verdict": "PASS|FAIL" }\`（当执行结果为空或为“未执行”时将 \`exec_ok\` 设为 \`null\`，并在 \`error_analysis\` 中注明未经沙箱实跑验证）。`,
     variables: [
       { name: 'user_question', label: '业务问题', placeholder: '2025 年剔除退款订单后净营收前 5 的大区。' },
       { name: 'db_schema', label: '建表 DDL', placeholder: 'CREATE TABLE orders (id INT, region TEXT, status TEXT, amount REAL, created_at DATE);' },
       { name: 'candidate_sql', label: '生成 SQL', placeholder: 'SELECT region, SUM(amount) FROM orders GROUP BY region LIMIT 5;' },
-      { name: 'exec_result', label: '执行结果说明', placeholder: '执行无报错，返回 5 行。' },
+      { name: 'exec_result', label: '执行结果说明', placeholder: '执行无报错，返回 5 行。', defaultValue: '未执行' },
     ],
     anatomy: [
       { label: '三层递进防线', explanation: '结合单测校验、真实执行与语义评委，兼顾硬正确与软口径。' },

@@ -439,7 +439,7 @@ Q4: 任务结束最多能忍受多慢的检查（默认 90s，CI 不限）？
 可访问预览地址（若有）：{{target_url}}
 
 阶段 1 — 自动化审计（仅作冒烟，不等于合规证明）：
-- 运行锁定版本 \`@axe-core/cli\`（如 \`npx --yes @axe-core/cli@4.13.0 {{target_url}} --exit\`）和 \`pa11y\`（如 \`npx --yes pa11y@9.1.1 {{target_url}}\`）或项目脚本；任一工具异常必须显式失败，禁止误报干净。
+- 若上方提供了预览地址（非空且非“无（暂无可访问预览地址）”），先将其安全绑定至 shell 变量 \`target_url\`（用 POSIX 单引号转义，防止 \`?\` / \`&\` 等查询参数截断命令），再运行锁定版本 \`@axe-core/cli\`（如 \`npx --yes @axe-core/cli@4.13.0 "$target_url" --exit\`）与 \`pa11y\`（如 \`npx --yes pa11y@9.1.1 "$target_url"\`）或项目无障碍脚本；任一工具异常必须显式失败，禁止误报干净。若暂无可运行预览地址，跳过基于 URL 的 CLI 扫描，改跑可用的静态/单元测试并将在线自动审计标为 \`not run\`。
 - 分级排查：**Critical**（完全阻塞辅助技术）、**Serious**（难以/无法访问）、**Moderate**（困惑/跳级）、**Minor**，并进 DOM 核实真伪。
 
 阶段 2 — 强制人工核验：
@@ -457,7 +457,7 @@ Q4: 任务结束最多能忍受多慢的检查（默认 90s，CI 不限）？
 诚实汇报：写明实际测试过的浏览器 + 读屏器组合；未跑到的读屏项必须标为 \`manual / untested\`，绝不虚报已验。`,
     variables: [
       { name: 'target_surface', label: '目标页面或组件', placeholder: '结账表单与确认弹窗' },
-      { name: 'target_url', label: '本地预览地址', placeholder: 'http://localhost:3000/checkout' },
+      { name: 'target_url', label: '本地预览地址', placeholder: 'http://localhost:3000/checkout', defaultValue: '无（暂无可访问预览地址）' },
     ],
     anatomy: [
       { label: '自动化只是冒烟', explanation: '避免绿色 Lighthouse/axe 分数掩盖键盘陷阱与焦点丢失。' },
@@ -783,7 +783,7 @@ Q4: 任务结束最多能忍受多慢的检查（默认 90s，CI 不限）？
 反合理化：拒绝 20 个浅薄点子、无脑鼓励以及缺少“不做清单”的方案。`,
     variables: [
       { name: 'raw_idea', label: '初步想法', placeholder: '做一个面向小研发团队的协作式 Prompt 审查工具。' },
-      { name: 'context_notes', label: '约束或仓库背景', placeholder: '本地优先 Orca 插件，零后端服务器，2 人团队。' },
+      { name: 'context_notes', label: '约束或仓库背景', placeholder: '本地优先 Orca 插件，零后端服务器，2 人团队。', defaultValue: '无（无预设约束）' },
     ],
     anatomy: [
       { label: '7 视角发散控制数量', explanation: '跳出首个惯性方案，同时避免产出 20 个浅尝辄止的列表噪音。' },

@@ -577,19 +577,19 @@ Candidate output (JSON/SQL):
 \`\`\`
 {{candidate_sql}}
 \`\`\`
-Execution result or error (if run): {{exec_result}}
+Execution result or error (if run; leave as "not run" if unexecuted): {{exec_result}}
 
 Evaluate:
 1. **Format & Contract Unit Check**: valid response shape, read-only safety (no mutating DDL/DML if disallowed).
 2. **Syntactic & Schema Check**: every table/column exists in \`db_schema\`, valid joins, zero Cartesian mistakes.
 3. **G-Eval Semantic Relevancy (1-5)**: does the query actually answer \`user_question\` accurately (filters, groupings, null handling, limits)?
 
-Return JSON: \`{ "format_ok": true|false, "schema_ok": true|false, "exec_ok": true|false, "relevancy_score": 1-5, "error_analysis": "concise reason", "verdict": "PASS|FAIL" }\`.`,
+Return JSON: \`{ "format_ok": true|false, "schema_ok": true|false, "exec_ok": true|false|null, "relevancy_score": 1-5, "error_analysis": "concise reason", "verdict": "PASS|FAIL" }\` (set \`exec_ok: null\` when execution result is blank or "not run", and note execution was not verified in \`error_analysis\`).`,
     variables: [
       { name: 'user_question', label: 'Business question', placeholder: 'Top 5 regions by net revenue in 2025 excluding refunded orders.' },
       { name: 'db_schema', label: 'Schema DDL', placeholder: 'CREATE TABLE orders (id INT, region TEXT, status TEXT, amount REAL, created_at DATE);' },
       { name: 'candidate_sql', label: 'Generated SQL', placeholder: 'SELECT region, SUM(amount) FROM orders GROUP BY region LIMIT 5;' },
-      { name: 'exec_result', label: 'Sandbox execution note', placeholder: 'Ran cleanly; returned 5 rows.' },
+      { name: 'exec_result', label: 'Sandbox execution note', placeholder: 'Ran cleanly; returned 5 rows.', defaultValue: 'not run' },
     ],
     anatomy: [
       { label: 'Three-layer defense', explanation: 'Stacks JSON unit tests, real DB execution, and semantic LLM judging.' },

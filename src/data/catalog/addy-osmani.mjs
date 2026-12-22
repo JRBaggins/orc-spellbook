@@ -559,7 +559,7 @@ Verification gate: Run project checks, confirm zero console errors, Tab through 
 Preview URL (if runnable): {{target_url}}
 
 Phase 1 — Automated Audit (smoke test, NOT proof of conformance):
-- Run pinned \`@axe-core/cli\` (e.g., \`npx --yes @axe-core/cli@4.13.0 {{target_url}} --exit\`) and \`pa11y\` (e.g., \`npx --yes pa11y@9.1.1 {{target_url}}\`), or the project's a11y script. Fail loudly if either tool errors instead of reporting clean.
+- If a preview URL was supplied above (non-empty and not "none (no running preview URL)"), bind it safely to shell variable \`target_url\` (POSIX single-quoting so \`?\` / \`&\` query params never split the shell command) and run pinned \`@axe-core/cli\` (e.g., \`npx --yes @axe-core/cli@4.13.0 "$target_url" --exit\`) and \`pa11y\` (e.g., \`npx --yes pa11y@9.1.1 "$target_url"\`), or the project's a11y script. Fail loudly if either tool errors instead of reporting clean. If no preview URL is runnable, skip URL-based CLI runs, run any available static/unit a11y checks, and mark live automated checks as \`not run\`.
 - Triage findings: **Critical** (blocks AT), **Serious** (hard/impossible access), **Moderate** (confusion/skips), **Minor**. Inspect DOM to rule out false positives.
 
 Phase 2 — Mandatory Manual Checks:
@@ -577,7 +577,7 @@ Anti-rationalization: Reject "axe passed so we're done", "internal tools don't n
 Reporting honesty: Name the exact browser + AT pair verified, or mark screen-reader checks as \`manual / untested\` — never claim unrun checks passed.`,
     variables: [
       { name: 'target_surface', label: 'Page or component', placeholder: 'Checkout form and confirmation modal' },
-      { name: 'target_url', label: 'Local preview URL', placeholder: 'http://localhost:3000/checkout' },
+      { name: 'target_url', label: 'Local preview URL', placeholder: 'http://localhost:3000/checkout', defaultValue: 'none (no running preview URL)' },
     ],
     anatomy: [
       { label: 'Automated = smoke test only', explanation: 'Prevents green Lighthouse/axe runs from hiding keyboard traps and broken focus restore.' },
@@ -993,7 +993,7 @@ Produce \`Problem Statement\`, \`Recommended Direction\`, \`Key Assumptions to V
 Anti-rationalization: Reject 20 shallow ideas, polite cheerleading, and plans missing an explicit "Not Doing" list.`,
     variables: [
       { name: 'raw_idea', label: 'Raw idea', placeholder: 'Build a collaborative prompt review tool for small engineering teams.' },
-      { name: 'context_notes', label: 'Constraints or repo context', placeholder: 'Local-first Orca plugin; zero backend server; 2-person team.' },
+      { name: 'context_notes', label: 'Constraints or repo context', placeholder: 'Local-first Orca plugin; zero backend server; 2-person team.', defaultValue: 'none (greenfield)' },
     ],
     anatomy: [
       { label: '7 structured ideation lenses', explanation: 'Breaks fixation on the first obvious solution without spraying 20 shallow ideas.' },

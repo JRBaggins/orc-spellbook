@@ -624,14 +624,14 @@ Few-shot examples (optional):
 
 Checker outputs (return each explicitly, using empty string if clean):
 1. **contradiction_issues**: rules that conflict with each other or create impossible corner cases.
-2. **few_shot_contradiction_issues**: examples whose assistant replies violate stated rules (e.g., adding explanations despite a "yes/no only" rule).
+2. **few_shot_contradiction_issues**: if few-shot examples were provided (non-empty and not "none provided"), list examples whose assistant replies violate stated rules (e.g., adding explanations despite a "yes/no only" rule); otherwise return empty string \`""\`.
 3. **format_issues**: missing templates, ambiguous headings, or undefined edge-case tokens.
 
 Then emit:
 - **new_developer_message**: the minimal rewrite resolving every flagged issue while preserving intended domain boundaries and corner-case tokens.`,
     variables: [
       { name: 'developer_prompt', label: 'Developer prompt to audit', placeholder: 'Answer only yes or no. Explain briefly if unsure.' },
-      { name: 'few_shot_examples', label: 'Few-shot examples', placeholder: 'User: Is water wet?\nAssistant: Yes, typically considered wet.' },
+      { name: 'few_shot_examples', label: 'Few-shot examples', placeholder: 'User: Is water wet?\nAssistant: Yes, typically considered wet.', defaultValue: 'none provided' },
     ],
     anatomy: [
       { label: 'Three specialized checkers', explanation: 'Separates contradictions, example drift, and format gaps instead of one vague review.' },

@@ -226,8 +226,14 @@ test('localized zh-CN catalog overlays every built-in prompt and preserves varia
     assert.equal(pwDefs.find((d) => d.name === 'artifact_dir')?.defaultValue, 'output/playwright/');
     const pwBlank = renderPromptTemplate(pw.prompt, {}, pwDefs);
     assert.ok(!pwBlank.unfilled.includes('artifact_dir') && pwBlank.text.includes('\noutput/playwright/\n'), `${label} Playwright artifact_dir default must resolve`);
-    assert.ok(pwBlank.text.includes('command -v playwright-cli'), `${label} Playwright Step 1 must check command -v playwright-cli`);
-    assert.equal(pwBlank.text.includes('verify `npx` is available'), false, `${label} Playwright must not rely solely on bare npx check`);
+    // Mutation-proof raw-template assertions on Playwright prerequisite stop/confirmation guard.
+    assert.ok(pw.prompt.includes('command -v playwright-cli'), `${label} Playwright Step 1 must check command -v playwright-cli`);
+    assert.equal(pw.prompt.includes('verify `npx` is available'), false, `${label} Playwright must not rely solely on bare npx check`);
+    if (label === 'EN') {
+      assert.ok(pw.prompt.includes('STOP and ask the user to install') && pw.prompt.includes('confirm invoking it via `npx`'), 'EN Playwright must stop on missing CLI and require confirmation before npx fallback');
+    } else {
+      assert.ok(pw.prompt.includes(ZH_SAMPLES.pwStopInstallGuard) && pw.prompt.includes(ZH_SAMPLES.pwNpxConfirmGuard), 'ZH Playwright must stop on missing CLI and require confirmation before npx fallback');
+    }
     const pwRes = renderPromptTemplate(pw.prompt, { flow_goal: 'https://localhost:3000/login — sign in and verify dashboard' }, pwDefs);
     assert.ok(pwRes.text.includes('playwright-cli open "$url"') && !pwRes.text.includes('open https://localhost:3000/login'), `${label} Playwright must invoke playwright-cli open "$url"`);
 
@@ -282,6 +288,10 @@ test('localized zh-CN catalog overlays every built-in prompt and preserves varia
       ['cc-int-skill-remember', 'focus'],
       ['cc-int-agent-plan', 'perspective'],
       ['addy-spec-driven-development', 'existing_context'],
+      ['addy-accessibility-engineering', 'target_url'],
+      ['addy-idea-refine', 'context_notes'],
+      ['oai-cb-optimize-prompts', 'few_shot_examples'],
+      ['oai-cb-eval-sql-generation', 'exec_result'],
       ['leader-thariq-subagent-entropy-split', 'available_skills'],
     ];
     for (const [id, varName] of optionalPairs) {
@@ -290,22 +300,42 @@ test('localized zh-CN catalog overlays every built-in prompt and preserves varia
       assert.ok(!renderedBlank.unfilled.includes(varName) && !renderedBlank.text.includes(`{{${varName}}}`), `${label} ${id}.${varName} must resolve default when blank`);
     }
 
-    // Verify sentinel-aware conditional instructions and safe CLI variable bindings.
+    // Mutation-proof raw-template assertions (checked on prompt.prompt BEFORE default interpolation).
     const sqlPrompt = list.find((p) => p.id === 'cc-cb-text-to-sql-safe');
-    const sqlBlank = renderPromptTemplate(sqlPrompt.prompt, {}, resolveVariableDefs(sqlPrompt));
     const sqlSentinel = label === 'EN' ? 'none (first attempt)' : ZH_SAMPLES.sqlFirstAttemptSentinel;
-    assert.ok(sqlBlank.text.includes(sqlSentinel) && sqlBlank.text.includes(`"${sqlSentinel}"`) || (label === 'ZH' && sqlBlank.text.includes(sqlSentinel)), `${label} SQL prompt must recognize first-attempt sentinel`);
+    assert.ok(sqlPrompt.prompt.includes(sqlSentinel), `${label} SQL prompt body must guard first-attempt sentinel`);
 
     const yeet = list.find((p) => p.id === 'oai-skill-yeet-ship');
-    const yeetBlank = renderPromptTemplate(yeet.prompt, {}, resolveVariableDefs(yeet));
-    const yeetSentinel = label === 'EN' ? 'none (skip checks)' : ZH_SAMPLES.yeetSkipChecksSentinel;
     assert.equal(yeet.prompt.match(/\{\{checks_cmd\}\}/g)?.length, 1, `${label} yeet checks_cmd must appear once (never in Step 3 command slot)`);
-    assert.ok(yeetBlank.text.includes(yeetSentinel), `${label} yeet must guard skip-checks sentinel`);
+    assert.ok(yeet.prompt.includes(label === 'EN' ? 'not "none (skip checks)"' : ZH_SAMPLES.yeetSkipGuard), `${label} yeet body must guard skip-checks sentinel`);
 
     const rev = list.find((p) => p.id === 'cc-int-cmd-review');
-    const revBlank = renderPromptTemplate(rev.prompt, {}, resolveVariableDefs(rev));
-    const revSentinel = label === 'EN' ? 'none (list open PRs)' : ZH_SAMPLES.reviewListPrSentinel;
-    assert.ok(revBlank.text.includes('"$pr_num"') && revBlank.text.includes(revSentinel), `${label} /review must bind $pr_num safely and recognize list-open-PR sentinel`);
+    assert.ok(rev.prompt.includes('"$pr_num"'), `${label} /review must bind $pr_num safely`);
+    assert.ok(rev.prompt.includes(label === 'EN' ? 'blank or "none (list open PRs)"' : ZH_SAMPLES.reviewSentinelGuard), `${label} /review body must guard list-open-PR sentinel`);
+
+    const ghComments = list.find((p) => p.id === 'oai-skill-gh-address-comments');
+    assert.equal(ghComments.prompt.includes('repo + workflow'), false, `${label} gh-address-comments must not demand workflow write scope up front`);
+    assert.ok(ghComments.prompt.includes(label === 'EN' ? 'blank or "none (inspect first)"' : ZH_SAMPLES.ghInspectSentinelGuard), `${label} gh-address-comments must guard inspect-first sentinel`);
+    assert.ok(ghComments.prompt.includes(label === 'EN' ? 'do NOT require the write-capable `workflow` scope up front' : ZH_SAMPLES.ghNoWorkflowScopeGuard), `${label} gh-address-comments must explicitly avoid workflow write scope up front`);
+
+    const ghCi = list.find((p) => p.id === 'oai-skill-gh-fix-ci');
+    assert.equal(ghCi.prompt.includes('repo + workflow'), false, `${label} gh-fix-ci must not demand workflow write scope for read-only inspection`);
+    assert.ok(ghCi.prompt.includes(label === 'EN' ? 'do NOT require the write-capable `workflow` scope for inspection' : ZH_SAMPLES.ghCiNoWorkflowScopeGuard), `${label} gh-fix-ci must explicitly avoid workflow write scope for inspection`);
+
+    const shot = list.find((p) => p.id === 'oai-skill-screenshot-verify');
+    assert.equal(shot.prompt.includes('--window-id'), false, `${label} screenshot-verify must not use incompatible --window-id flag`);
+    assert.ok(shot.prompt.includes('scrot --window') && shot.prompt.includes('import -window') && shot.prompt.includes('gnome-screenshot --window'), `${label} screenshot-verify must specify per-tool Linux window flags`);
+    assert.ok(shot.prompt.includes(label === 'EN' ? 'captures the active window' : ZH_SAMPLES.screenshotActiveWindowNote), `${label} screenshot-verify must note gnome-screenshot active-window behavior`);
+
+    const optPrompt = list.find((p) => p.id === 'oai-cb-optimize-prompts');
+    assert.ok(optPrompt.prompt.includes(label === 'EN' ? 'not "none provided"' : ZH_SAMPLES.optFewShotSentinel), `${label} optimize-prompts must guard empty few-shot sentinel`);
+
+    const sqlEval = list.find((p) => p.id === 'oai-cb-eval-sql-generation');
+    assert.ok(sqlEval.prompt.includes('"exec_ok": true|false|null') && sqlEval.prompt.includes(label === 'EN' ? '"not run"' : ZH_SAMPLES.sqlEvalNotRunSentinel), `${label} sql eval must support unexecuted exec_ok: null state`);
+
+    const a11y = list.find((p) => p.id === 'addy-accessibility-engineering');
+    assert.equal(a11y.prompt.match(/\{\{target_url\}\}/g)?.length, 1, `${label} accessibility target_url must appear once (never raw inside CLI commands)`);
+    assert.ok(a11y.prompt.includes('"$target_url"') && a11y.prompt.includes(label === 'EN' ? 'none (no running preview URL)' : ZH_SAMPLES.a11yNoPreviewSentinel), `${label} accessibility prompt must bind $target_url safely and guard missing preview URL`);
 
     const judge = list.find((p) => p.id === 'oai-cb-custom-llm-judge');
     assert.ok(judge.prompt.includes('D -> B -> A -> E -> C'), `${label} A-E judge must define strict D -> B -> A -> E -> C precedence`);
@@ -324,8 +354,17 @@ test('localized zh-CN catalog overlays every built-in prompt and preserves varia
     assert.ok(!instBlank.unfilled.includes('source_spec') && instBlank.text.includes('\nopenai/skills skills/.curated\n'), `${label} Skill installer source_spec default must resolve`);
   }
 
-  // Universal optional-variable guard across all 528 EN & ZH prompts.
-  const enOptRe = /\((optional|if applicable|blank to|or leave flexible|or none)\)|\boptional\b|\bleave blank\b|\bif blank\b|\bif applicable\b/i;
+  // Delimiter-aware universal optional-variable guard across all 528 EN & ZH prompts.
+  const enOptRe = /\((optional|if applicable|if run|if runnable|blank to|or leave flexible|or none)\)|\b(optional|leave blank|if blank|if applicable|if run|if runnable)\b/i;
+  const delimLineRe = /^\s*("""|```[a-zA-Z0-9_-]*|<[a-zA-Z0-9_:-]+(?:\s[^>]*)?>|\s*)$/;
+  const matchHeaderCtx = (lines, tok, re) => lines.some((line, idx) => {
+    if (!line.includes(tok)) return false;
+    const beforeTok = line.slice(0, line.indexOf(tok));
+    if (/[:：]/.test(beforeTok) && re.test(beforeTok)) return true;
+    let k = idx - 1;
+    while (k >= 0 && idx - k <= 3 && delimLineRe.test(lines[k])) k--;
+    return k >= 0 && !lines[k].includes('{{') && /[:：]\s*$/.test(lines[k]) && re.test(lines[k]);
+  });
   for (let i = 0; i < en.prompts.length; i++) {
     const ep = en.prompts[i];
     const zp = zh.prompts[i];
@@ -337,8 +376,8 @@ test('localized zh-CN catalog overlays every built-in prompt and preserves varia
       const ev = ep.variables[j];
       const zv = zp.variables[j];
       const tok = `{{${ev.name}}}`;
-      const eLineHit = eLines.some((line, idx) => line.includes(tok) && (enOptRe.test(line) || (idx > 0 && enOptRe.test(eLines[idx - 1]) && !eLines[idx - 1].includes('{{'))));
-      const zLineHit = zLines.some((line, idx) => line.includes(tok) && (ZH_SAMPLES.zhOptionalLabelRe.test(line) || (idx > 0 && ZH_SAMPLES.zhOptionalLabelRe.test(zLines[idx - 1]) && !zLines[idx - 1].includes('{{'))));
+      const eLineHit = matchHeaderCtx(eLines, tok, enOptRe);
+      const zLineHit = matchHeaderCtx(zLines, tok, ZH_SAMPLES.zhOptionalLabelRe);
       // Required compound fields that merely list optional sub-items in parentheses (e.g. plugin location & optional folders) are excluded.
       const isRequiredCompound = ep.id === 'oai-skill-plugin-creator' && ev.name === 'location_and_components';
       const enAdvertisesOpt = enOptRe.test(ev.label || '') || enOptRe.test(ev.placeholder || '') || eLineHit;

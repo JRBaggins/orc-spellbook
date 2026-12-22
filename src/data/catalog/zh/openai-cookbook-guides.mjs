@@ -477,14 +477,14 @@ Few-shot 示例（可选）：
 
 分别输出以下三项检查结果（无问题则留空字符串）：
 1. **contradiction_issues（内部矛盾）**：规则互相冲突或导致边界死锁的指令。
-2. **few_shot_contradiction_issues（示例违约）**：示例中的助手回复违背正文规则之处（例如要求只答 yes/no 却附带解释）。
+2. **few_shot_contradiction_issues（示例违约）**：若提供了 Few-shot 示例（非空且非“暂未提供”），列出示例中的助手回复违背正文规则之处（例如要求只答 yes/no 却附带解释）；否则留空字符串 \`""\`。
 3. **format_issues（格式缺口）**：模板缺失、标题含糊或未定义的异常哨兵输出。
 
 最后输出：
 - **new_developer_message**：仅针对命中问题做最小修订，保留原有业务边界与特殊返回标记。`,
     variables: [
       { name: 'developer_prompt', label: '待审计提示词', placeholder: '只回答 yes 或 no；若不确定请简要解释。' },
-      { name: 'few_shot_examples', label: 'Few-shot 示例', placeholder: 'User: Is water wet?\nAssistant: Yes, typically considered wet.' },
+      { name: 'few_shot_examples', label: 'Few-shot 示例', placeholder: 'User: Is water wet?\nAssistant: Yes, typically considered wet.', defaultValue: '暂未提供' },
     ],
     anatomy: [
       { label: '三维度拆解', explanation: '把矛盾、示例漂移与格式漏洞拆开查，比笼统润色准得多。' },

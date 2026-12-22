@@ -46,7 +46,7 @@ export const OPENAI_SKILLS_ZH = {
 {{selected_comments}}
 
 使用 GitHub CLI（gh）执行：
-1. 前置检查：运行 \`gh auth status\` 确认已登录且具备 repo + workflow 权限。若未认证，停下来提示用户执行 \`gh auth login\`；若触发 API 限流，停下来汇报重置/重试时间（重新登录不会重置配额）。
+1. 前置检查：运行 \`gh auth status\` 确认已登录并具备读取 PR 评审评论所需的只读权限（不要预先索取可修改工作流文件的 \`workflow\` 写权限；仅当后续经用户批准的写操作确需额外权限时再提示补充）。若未认证或缺少读取权限，停下来提示用户执行 \`gh auth login\`；若触发 API 限流，停下来汇报重置/重试时间（重新登录不会重置配额）。
 2. 拉取待处理评论：定位 {{pr_target}} 对应的开放 PR，获取全部未解决评审线程与顶层评论。
 3. 编号汇总：为每条评论/线程标注文件与行号、评审诉求，以及所需最小修复的简短摘要。
 4. 若 {{selected_comments}} 为空或为“无（先列出供挑选）”，在此停下等待用户指定要处理的编号。
@@ -72,7 +72,7 @@ export const OPENAI_SKILLS_ZH = {
 PR 编号、URL 或当前分支：{{pr_ref}}
 
 严格按顺序排查失败的 GitHub Actions 检查：
-1. 检查 \`gh auth status\`（需要 repo + workflow 权限）。未认证则提示运行 \`gh auth login\` 并停止。
+1. 前置检查：检查 \`gh auth status\` 确认已登录并具备读取 PR 检查状态与 Actions 日志所需的只读权限（只读排查阶段不要索取可改写工作流的 \`workflow\` 写权限；仅在后续经明确批准的修复确需修改 \`.github/workflows/*\` 时再提示补充）。未认证或缺少读取权限时提示运行 \`gh auth login\` 并停止。
 2. 解析 PR：通过 \`gh pr view --json number,url\` 获取当前分支 PR（或直接使用 {{pr_ref}}）。
 3. 列出检查状态：\`gh pr checks <pr> --json name,state,bucket,link,startedAt,completedAt,workflow\`（若 gh 报错某个字段不支持，剔除后重试）。
 4. 边界过滤：仅深入读取 GitHub Actions 日志。对于外部平台（如 Buildkite），标记为 external 并只输出详情 URL。
@@ -263,7 +263,7 @@ PR 编号、URL 或当前分支：{{pr_ref}}
    - 用户只说“截张图”未给路径 -> 系统默认截图目录
    - Agent 内部视觉自检 -> 临时目录（严禁污染仓库）
 3. macOS 上先执行录屏权限预检并将预检与截图合并为一条命令以减少重复弹窗，Swift 模块缓存定向到临时目录。
-4. Linux 上先检查 \`scrot\`、\`gnome-screenshot\` 或 \`import\` 是否可用；窗口抓取失败时确认可见并改用 \`--window-id\` 重试。
+4. Linux 上先检查 \`scrot\`、\`gnome-screenshot\` 或 \`import\` 是否可用；若窗口抓取失败，先确认目标窗口可见，再按所用工具的原生窗口参数重试：\`scrot\` 用 \`scrot --window <WID> <out>\`，ImageMagick \`import\` 用 \`import -window <WID> <out>\`，\`gnome-screenshot\` 需先聚焦目标窗口后运行 \`gnome-screenshot --window -f <out>\`（它仅抓取当前活动窗口，不接受窗口 ID 参数）。
 5. 完成后必须汇报准确保存的文件路径。`,
     variables: [
       { name: 'capture_target', label: '截图目标', placeholder: '应用 "Orca" 窗口 "Settings"' },
