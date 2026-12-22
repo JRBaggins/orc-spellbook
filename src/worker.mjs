@@ -42,6 +42,7 @@ const STORAGE_KEYS = {
   customIndex: 'atlas.customIndex',
   customPrefix: 'atlas.custom.',
   recents: 'atlas.recents',
+  migrationPending: 'atlas.migrationPending',
 };
 
 let activeWorker = null;
@@ -293,51 +294,107 @@ export async function startWorker(
   let activeMigration = null;
   let migrationWarnings = [];
 
+  function publishMigrationWarning(msg) {
+    if (!msg) return;
+    if (!migrationWarnings.includes(msg)) {
+      migrationWarnings = [...migrationWarnings, msg];
+    }
+  }
+
+  function parseMigrationJournal(raw) {
+    const map = new Map();
+    const deleteOld = new Set();
+    if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+      if (raw.map && typeof raw.map === 'object' && !Array.isArray(raw.map)) {
+        for (const [k, v] of Object.entries(raw.map)) {
+          if (typeof k === 'string' && typeof v === 'string' && k && v) {
+            map.set(k, v);
+          }
+        }
+      }
+      if (Array.isArray(raw.deleteOld)) {
+        for (const k of raw.deleteOld) {
+          if (typeof k === 'string' && k) deleteOld.add(k);
+        }
+      }
+    }
+    return { map, deleteOld };
+  }
+
   async function runCustomIdMigration() {
+    // Phase 0: resume durable journal if a prior migration stopped mid-flight.
+    const pendingRes = await readStorageStrict(STORAGE_KEYS.migrationPending, null);
+    if (!pendingRes.ok) {
+      publishMigrationWarning(`Could not read custom ID migration journal (${pendingRes.error}).`);
+      return { ok: false, error: pendingRes.error, migrated: [], warnings: migrationWarnings };
+    }
+    const { map: pendingMap, deleteOld: pendingDelete } = parseMigrationJournal(pendingRes.value);
+
+    // Phase 1: discover any remaining colliding reserved IDs in customIndex.
     const idxRes = await readCustomIndexStrict();
-    if (!idxRes.ok) return { ok: false, error: idxRes.error, migrated: [], warnings: [] };
+    if (!idxRes.ok) {
+      publishMigrationWarning(`Could not read custom prompt index during ID migration (${idxRes.error}).`);
+      return { ok: false, error: idxRes.error, migrated: [], warnings: migrationWarnings };
+    }
+
     const colliding = idxRes.value.filter((id) => RESERVED_BUILTIN_IDS.has(id));
-    if (colliding.length === 0) {
+    if (colliding.length === 0 && pendingMap.size === 0 && pendingDelete.size === 0) {
       migrationDone = true;
       return { ok: true, migrated: [], warnings: [] };
     }
 
-    const usedIds = new Set(idxRes.value);
-    const idMap = new Map();
+    const usedIds = new Set([...idxRes.value, ...pendingMap.values()]);
     const dangling = new Set();
-    const localWarnings = [];
-    let failedAny = false;
+    const skippedInvalid = new Set();
     let nextIndex = [...idxRes.value];
+    let stagedNew = false;
 
+    // Phase 2: stage migrated entries and persist durable journal BEFORE mutating customIndex.
     for (const oldId of colliding) {
       const entryRes = await readStorageStrict(customPromptKey(oldId), null);
       if (!entryRes.ok) {
-        failedAny = true;
-        localWarnings.push(`Could not migrate custom prompt "${oldId}" (${entryRes.error}).`);
-        continue;
+        publishMigrationWarning(`Could not migrate custom prompt "${oldId}" (${entryRes.error}).`);
+        return { ok: false, error: entryRes.error, migrated: [], warnings: migrationWarnings };
       }
       if (entryRes.value === null) {
+        if (pendingMap.has(oldId)) {
+          const targetId = pendingMap.get(oldId);
+          const stagedRes = await readStorageStrict(customPromptKey(targetId), null);
+          if (!stagedRes.ok) {
+            publishMigrationWarning(`Could not verify staged custom prompt "${targetId}" (${stagedRes.error}).`);
+            return { ok: false, error: stagedRes.error, migrated: [], warnings: migrationWarnings };
+          }
+          if (stagedRes.value !== null) {
+            nextIndex = nextIndex.map((x) => (x === oldId ? targetId : x));
+            continue;
+          }
+        }
         dangling.add(oldId);
         continue;
       }
+
       const rawCheck = validatePrompt(entryRes.value, {
         defaultSourceId: 'custom',
         origin: 'custom',
         reservedIds: null,
       });
       if (!rawCheck.ok) {
-        localWarnings.push(`Skipped migrating invalid custom prompt "${oldId}" (${rawCheck.error}).`);
+        skippedInvalid.add(oldId);
+        publishMigrationWarning(`Skipped migrating invalid custom prompt "${oldId}" (${rawCheck.error}).`);
         continue;
       }
 
-      const baseRaw = `custom-${oldId}`.slice(0, 56).replace(/-+$/, '');
-      const baseNorm = normalizePromptId(baseRaw);
-      const base = baseNorm.ok ? baseNorm.value : 'custom-migrated';
-      let newId = base;
-      let suffix = 2;
-      while (usedIds.has(newId) || RESERVED_BUILTIN_IDS.has(newId) || newId.startsWith('pack--')) {
-        const tag = `-${suffix++}`;
-        newId = `${base.slice(0, Math.max(1, 64 - tag.length)).replace(/-+$/, '')}${tag}`;
+      let newId = pendingMap.get(oldId) || '';
+      if (!newId || RESERVED_BUILTIN_IDS.has(newId) || newId.startsWith('pack--')) {
+        const baseRaw = `custom-${oldId}`.slice(0, 56).replace(/-+$/, '');
+        const baseNorm = normalizePromptId(baseRaw);
+        const base = baseNorm.ok ? baseNorm.value : 'custom-migrated';
+        newId = base;
+        let suffix = 2;
+        while (usedIds.has(newId) || RESERVED_BUILTIN_IDS.has(newId) || newId.startsWith('pack--')) {
+          const tag = `-${suffix++}`;
+          newId = `${base.slice(0, Math.max(1, 64 - tag.length)).replace(/-+$/, '')}${tag}`;
+        }
       }
 
       const migratedCheck = validatePrompt(
@@ -345,95 +402,137 @@ export async function startWorker(
         { defaultSourceId: 'custom', origin: 'custom', reservedIds: RESERVED_BUILTIN_IDS },
       );
       if (!migratedCheck.ok) {
-        failedAny = true;
-        localWarnings.push(`Could not validate migrated prompt "${oldId}" -> "${newId}" (${migratedCheck.error}).`);
-        continue;
+        publishMigrationWarning(`Could not validate migrated prompt "${oldId}" -> "${newId}" (${migratedCheck.error}).`);
+        return { ok: false, error: migratedCheck.error, migrated: [], warnings: migrationWarnings };
       }
 
       const writeNew = await writeStorageStrict(customPromptKey(newId), migratedCheck.prompt);
       if (!writeNew.ok) {
-        failedAny = true;
-        localWarnings.push(`Could not write migrated prompt "${oldId}" -> "${newId}" (${writeNew.error}).`);
-        continue;
+        publishMigrationWarning(`Could not write migrated prompt "${oldId}" -> "${newId}" (${writeNew.error}).`);
+        return { ok: false, error: writeNew.error, migrated: [], warnings: migrationWarnings };
       }
 
-      idMap.set(oldId, newId);
+      pendingMap.set(oldId, newId);
+      pendingDelete.add(oldId);
       usedIds.add(newId);
       nextIndex = nextIndex.map((x) => (x === oldId ? newId : x));
+      stagedNew = true;
     }
 
     if (dangling.size > 0) {
       nextIndex = nextIndex.filter((x) => !dangling.has(x));
     }
 
-    if (idMap.size > 0 || dangling.size > 0) {
-      const idxWrite = await writeStorageStrict(STORAGE_KEYS.customIndex, nextIndex);
-      if (!idxWrite.ok) {
-        failedAny = true;
-        localWarnings.push(`Failed updating custom prompt index during ID migration (${idxWrite.error}).`);
-        return { ok: false, error: idxWrite.error, migrated: [], warnings: localWarnings };
-      }
-      for (const oldId of idMap.keys()) {
-        await deleteStorageStrict(customPromptKey(oldId));
+    if (stagedNew || (pendingRes.value === null && (pendingMap.size > 0 || pendingDelete.size > 0))) {
+      const journalWrite = await writeStorageStrict(STORAGE_KEYS.migrationPending, {
+        map: Object.fromEntries(pendingMap),
+        deleteOld: [...pendingDelete],
+      });
+      if (!journalWrite.ok) {
+        publishMigrationWarning(`Failed saving custom ID migration journal (${journalWrite.error}).`);
+        return { ok: false, error: journalWrite.error, migrated: [], warnings: migrationWarnings };
       }
     }
 
-    if (idMap.size > 0) {
+    // Phase 3: commit updated customIndex while old keys and journal remain intact.
+    const indexChanged = nextIndex.length !== idxRes.value.length || nextIndex.some((x, i) => x !== idxRes.value[i]);
+    if (indexChanged) {
+      const idxWrite = await writeStorageStrict(STORAGE_KEYS.customIndex, nextIndex);
+      if (!idxWrite.ok) {
+        publishMigrationWarning(`Failed updating custom prompt index during ID migration (${idxWrite.error}).`);
+        return { ok: false, error: idxWrite.error, migrated: [], warnings: migrationWarnings };
+      }
+    }
+
+    // Phase 4: remap favorites and recents STRICTLY BEFORE deleting old keys or clearing journal.
+    if (pendingMap.size > 0) {
       const favRes = await readFavoritesStrict();
-      if (favRes.ok) {
-        const seenFav = new Set();
-        const nextFav = [];
-        let favChanged = false;
-        for (const f of favRes.value) {
-          const mapped = idMap.get(f) || f;
-          if (mapped !== f) favChanged = true;
-          if (!seenFav.has(mapped)) {
-            seenFav.add(mapped);
-            nextFav.push(mapped);
-          }
+      if (!favRes.ok) {
+        publishMigrationWarning(`Migrated custom IDs, but failed reading favorites (${favRes.error}).`);
+        return { ok: false, error: favRes.error, migrated: [], warnings: migrationWarnings };
+      }
+      const seenFav = new Set();
+      const nextFav = [];
+      let favChanged = false;
+      for (const f of favRes.value) {
+        const mapped = pendingMap.get(f) || f;
+        if (mapped !== f) favChanged = true;
+        if (!seenFav.has(mapped)) {
+          seenFav.add(mapped);
+          nextFav.push(mapped);
         }
-        if (favChanged) {
-          const fw = await writeStorageStrict(STORAGE_KEYS.favorites, nextFav);
-          if (!fw.ok) localWarnings.push(`Migrated custom IDs, but failed updating favorites (${fw.error}).`);
+      }
+      if (favChanged) {
+        const fw = await writeStorageStrict(STORAGE_KEYS.favorites, nextFav);
+        if (!fw.ok) {
+          publishMigrationWarning(`Migrated custom IDs, but failed updating favorites (${fw.error}).`);
+          return { ok: false, error: fw.error, migrated: [], warnings: migrationWarnings };
         }
       }
 
       const recRes = await readRecentsStrict();
-      if (recRes.ok) {
-        const seenRec = new Set();
-        const nextRec = [];
-        let recChanged = false;
-        for (const r of recRes.value) {
-          const mapped = idMap.get(r.id) || r.id;
-          if (mapped !== r.id) recChanged = true;
-          const k = `${mapped}\0${r.action}`;
-          if (!seenRec.has(k)) {
-            seenRec.add(k);
-            nextRec.push(mapped === r.id ? r : { ...r, id: mapped });
-          }
-        }
-        if (recChanged) {
-          const rw = await writeStorageStrict(STORAGE_KEYS.recents, nextRec.slice(0, MAX_RECENTS));
-          if (!rw.ok) localWarnings.push(`Migrated custom IDs, but failed updating recents (${rw.error}).`);
+      if (!recRes.ok) {
+        publishMigrationWarning(`Migrated custom IDs, but failed reading recents (${recRes.error}).`);
+        return { ok: false, error: recRes.error, migrated: [], warnings: migrationWarnings };
+      }
+      const seenRec = new Set();
+      const nextRec = [];
+      let recChanged = false;
+      for (const r of recRes.value) {
+        const mapped = pendingMap.get(r.id) || r.id;
+        if (mapped !== r.id) recChanged = true;
+        const k = `${mapped}\0${r.action}`;
+        if (!seenRec.has(k)) {
+          seenRec.add(k);
+          nextRec.push(mapped === r.id ? r : { ...r, id: mapped });
         }
       }
+      if (recChanged) {
+        const rw = await writeStorageStrict(STORAGE_KEYS.recents, nextRec.slice(0, MAX_RECENTS));
+        if (!rw.ok) {
+          publishMigrationWarning(`Migrated custom IDs, but failed updating recents (${rw.error}).`);
+          return { ok: false, error: rw.error, migrated: [], warnings: migrationWarnings };
+        }
+      }
+    }
 
-      const pairs = [...idMap.entries()].slice(0, 5).map(([a, b]) => `"${a}" -> "${b}"`).join(', ');
-      const suffix = idMap.size > 5 ? ` (+${idMap.size - 5} more)` : '';
-      localWarnings.unshift(
-        `Migrated ${idMap.size} custom prompt ID${idMap.size === 1 ? '' : 's'} colliding with built-in catalog (${pairs}${suffix}).`,
+    // Phase 5: delete old colliding keys, then remove durable journal.
+    const remainingDelete = [];
+    for (const oldId of pendingDelete) {
+      const delOld = await deleteStorageStrict(customPromptKey(oldId));
+      if (!delOld.ok) remainingDelete.push(oldId);
+    }
+
+    if (pendingMap.size > 0) {
+      const pairs = [...pendingMap.entries()].slice(0, 5).map(([a, b]) => `"${a}" -> "${b}"`).join(', ');
+      const suffix = pendingMap.size > 5 ? ` (+${pendingMap.size - 5} more)` : '';
+      publishMigrationWarning(
+        `Migrated ${pendingMap.size} custom prompt ID${pendingMap.size === 1 ? '' : 's'} colliding with built-in catalog (${pairs}${suffix}).`,
       );
     }
 
-    if (localWarnings.length > 0) {
-      const seenW = new Set(migrationWarnings);
-      migrationWarnings = [...migrationWarnings, ...localWarnings.filter((w) => !seenW.has(w))];
+    if (remainingDelete.length > 0) {
+      await writeStorageStrict(STORAGE_KEYS.migrationPending, {
+        map: {},
+        deleteOld: remainingDelete,
+      });
+      publishMigrationWarning(`Migrated custom IDs, but failed removing ${remainingDelete.length} legacy prompt record${remainingDelete.length === 1 ? '' : 's'}.`);
+      return { ok: false, error: 'storage_delete_failed', migrated: [], warnings: migrationWarnings };
     }
-    if (!failedAny) migrationDone = true;
+
+    if (pendingRes.value !== null || pendingMap.size > 0 || pendingDelete.size > 0) {
+      const delJournal = await deleteStorageStrict(STORAGE_KEYS.migrationPending);
+      if (!delJournal.ok) {
+        publishMigrationWarning(`Migrated custom IDs, but failed clearing migration journal (${delJournal.error}).`);
+        return { ok: false, error: delJournal.error, migrated: [], warnings: migrationWarnings };
+      }
+    }
+
+    if (skippedInvalid.size === 0) migrationDone = true;
     return {
-      ok: !failedAny,
-      migrated: [...idMap.entries()].map(([from, to]) => ({ from, to })),
-      warnings: localWarnings,
+      ok: true,
+      migrated: [...pendingMap.entries()].map(([from, to]) => ({ from, to })),
+      warnings: migrationWarnings,
     };
   }
 
@@ -448,7 +547,8 @@ export async function startWorker(
   }
 
   async function readCustomPromptsStrict() {
-    await ensureCustomIdMigration();
+    const migRes = await ensureCustomIdMigration();
+    if (!migRes.ok) return { ok: false, error: migRes.error || 'migration_failed' };
     const idxRes = await readCustomIndexStrict();
     if (!idxRes.ok) return idxRes;
     const prompts = [];
@@ -650,10 +750,10 @@ export async function startWorker(
   }
 
   async function buildBootstrap({ forceSettings = false } = {}) {
-    await ensureCustomIdMigration();
+    const migRes = await ensureCustomIdMigration();
     const cfg = await readSettings(forceSettings);
     const [customRes, favRes, recRes, packResult, targetState] = await Promise.all([
-      readCustomPromptsStrict(),
+      migRes.ok ? readCustomPromptsStrict() : Promise.resolve({ ok: false, error: migRes.error || 'migration_failed' }),
       readFavoritesStrict(),
       readRecentsStrict(),
       packLoader.load(cfg.customPackPath),
@@ -715,7 +815,8 @@ export async function startWorker(
   }
 
   async function handleListPromptsPage(input = {}) {
-    await ensureCustomIdMigration();
+    const migRes = await ensureCustomIdMigration();
+    if (!migRes.ok) return { ok: false, error: migRes.error || 'migration_failed' };
     const source = input?.source === 'pack' ? 'pack' : 'custom';
     const offset = Math.max(0, Math.floor(Number(input?.offset) || 0));
     const limit = Math.max(1, Math.min(50, Math.floor(Number(input?.limit) || 20)));
@@ -725,7 +826,8 @@ export async function startWorker(
       const cfg = await readSettings();
       const packRes = await packLoader.load(cfg.customPackPath);
       const customRes = await readCustomPromptsStrict();
-      const customIds = new Set(customRes.ok ? customRes.value.map((p) => p.id) : []);
+      if (!customRes.ok) return { ok: false, error: customRes.error };
+      const customIds = new Set(customRes.value.map((p) => p.id));
       items = (packRes.prompts || []).filter((p) => !customIds.has(p.id) && !RESERVED_BUILTIN_IDS.has(p.id));
     } else {
       const customRes = await readCustomPromptsStrict();
@@ -757,6 +859,8 @@ export async function startWorker(
       return found ? { ok: true, prompt: found } : { ok: false, error: 'not_found' };
     }
 
+    const migRes = await ensureCustomIdMigration();
+    if (!migRes.ok) return { ok: false, error: migRes.error || 'migration_failed' };
     const entryRes = await readStorageStrict(customPromptKey(id), null);
     if (!entryRes.ok) return entryRes;
     if (!entryRes.value) return { ok: false, error: 'not_found' };
@@ -947,7 +1051,8 @@ export async function startWorker(
   }
 
   async function handleSaveCustomPrompt(input = {}) {
-    await ensureCustomIdMigration();
+    const migRes = await ensureCustomIdMigration();
+    if (!migRes.ok) return { ok: false, error: migRes.error || 'migration_failed' };
     const mode = input?.mode === 'create' || input?.mode === 'edit' ? input.mode : 'upsert';
     const rawId = typeof input?.id === 'string' ? input.id.trim() : '';
 
@@ -1053,7 +1158,8 @@ export async function startWorker(
   }
 
   async function handleDeleteCustomPrompt(input = {}) {
-    await ensureCustomIdMigration();
+    const migRes = await ensureCustomIdMigration();
+    if (!migRes.ok) return { ok: false, error: migRes.error || 'migration_failed' };
     const id = typeof input?.id === 'string' ? input.id.trim() : '';
     if (!id) return { ok: false, error: 'missing_id' };
     if (id.length > 96) return { ok: false, error: 'invalid_id' };
@@ -1117,7 +1223,8 @@ export async function startWorker(
   }
 
   async function handleToggleFavorite(input = {}) {
-    await ensureCustomIdMigration();
+    const migRes = await ensureCustomIdMigration();
+    if (!migRes.ok) return { ok: false, error: migRes.error || 'migration_failed' };
     const rawId = typeof input?.id === 'string' ? input.id.trim() : '';
     if (!rawId) return { ok: false, error: 'missing_id' };
     if (rawId.length > 96) return { ok: false, error: 'invalid_id' };
@@ -1134,7 +1241,8 @@ export async function startWorker(
   }
 
   async function handleImportPack(input = {}) {
-    await ensureCustomIdMigration();
+    const migRes = await ensureCustomIdMigration();
+    if (!migRes.ok) return { ok: false, error: migRes.error || 'migration_failed' };
     const rawPack = input?.pack;
     let packBytes = 0;
     try {
@@ -1265,6 +1373,8 @@ export async function startWorker(
   }
 
   async function handleRecordUsage(input = {}) {
+    const migRes = await ensureCustomIdMigration();
+    if (!migRes.ok) return { ok: false, error: migRes.error || 'migration_failed' };
     const rawId = typeof input?.id === 'string' ? input.id.trim() : '';
     if (!rawId) return { ok: false, error: 'missing_id' };
     if (rawId.length > 96) return { ok: false, error: 'invalid_id' };
@@ -1403,7 +1513,7 @@ export async function startWorker(
   register(() => orca.panels?.handle('atlas.recordUsage', (input) => enqueue(() => handleRecordUsage(input), 'recordUsage')));
   register(() => orca.panels?.handle('atlas.aiPolish', (input) => handleAiPolish(input)));
 
-  register(() => orca.commands?.register('promptAtlas.summary', async () => {
+  register(() => orca.commands?.register('promptAtlas.summary', () => enqueue(async () => {
     const customRes = await readCustomPromptsStrict();
     const customCount = customRes.ok ? customRes.value.length : '?';
     const t = await refreshTargets();
@@ -1414,7 +1524,7 @@ export async function startWorker(
       `Custom: ${customCount} prompts`,
       `Target: ${primary ? `${primary.label} [${primary.state}]` : 'none detected'}`,
     ].join('\n');
-  }));
+  }, 'summary')));
 
   register(() => orca.events?.on('agent.status.changed', () => {
     // Invalidate target snapshot immediately and schedule debounced refresh.

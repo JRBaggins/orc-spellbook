@@ -1094,7 +1094,7 @@ function renderInspectorContentHtml(prompt, { showClose = false, headingId = 'in
 
   return `
     <div class="drawer-head">
-      <div style="min-width:0;">
+      <div style="flex:1;min-width:0;overflow:hidden;">
         <div class="card-meta" style="margin-bottom:5px;">
           <span class="src-badge src-${esc(prompt.sourceId)}">${esc(src.label)}</span>
           <span class="meta-chip">${esc(cat.shortLabel || cat.label)}</span>
@@ -2288,8 +2288,37 @@ document.addEventListener('click', async (ev) => {
         const res = await callWorker('atlas.listPromptsPage', { source: 'pack', offset: state.packPrompts.length, limit: 20 });
         if (res?.ok && Array.isArray(res.items)) {
           const seen = new Set(state.packPrompts.map((x) => x.id));
-          state.packPrompts = [...state.packPrompts, ...res.items.filter((x) => !seen.has(x.id))];
-          state.packTotal = res.total;
+          const added = res.items.filter((x) => x?.id && !seen.has(x.id));
+          if (added.length > 0) {
+            state.packPrompts = [...state.packPrompts, ...added];
+            state.packTotal = res.total;
+          } else if (state.packPrompts.length < res.total) {
+            // Contiguous gap recovery when an external pack reorders between requests.
+            const missing = [];
+            let offset = 0;
+            let total = res.total;
+            for (let guard = 0; guard < 100; guard++) {
+              const scan = await callWorker('atlas.listPromptsPage', { source: 'pack', offset, limit: 50 });
+              if (!scan?.ok || !Array.isArray(scan.items) || scan.items.length === 0) break;
+              if (Number.isFinite(scan.total)) total = scan.total;
+              for (const item of scan.items) {
+                if (item?.id && !seen.has(item.id)) {
+                  seen.add(item.id);
+                  missing.push(item);
+                }
+              }
+              offset += scan.items.length;
+              if (!scan.hasMore || offset >= total) break;
+            }
+            if (missing.length > 0) {
+              state.packPrompts = [...state.packPrompts, ...missing];
+              state.packTotal = total;
+            } else {
+              state.packTotal = state.packPrompts.length;
+            }
+          } else {
+            state.packTotal = Math.min(state.packTotal, state.packPrompts.length);
+          }
           state.libraryVisibleLimit = Math.max(state.libraryVisibleLimit, state.customPrompts.length + state.packPrompts.length + 40);
           patchLibraryResults();
           reconcileOpenPalette();

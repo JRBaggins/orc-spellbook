@@ -167,4 +167,25 @@ test('matchRelatedPrompts finds Li Jigang humanities and engineering prompts acc
   mutable.category = 'frontend-ui';
   mutable.sourceId = 'addy-osmani';
   assert.equal(matchRelatedPrompts('addy', [mutable]).length, 1);
+
+  // Delimiter edge case: moving NUL-separated boundary between title and author must invalidate cache.
+  const delim = {
+    id: 'delim-test',
+    title: 'quartz\0zeta',
+    author: 'beta',
+    authorHandle: '',
+    summary: '',
+    whenToUse: '',
+    category: 'build-code',
+    sourceId: 'custom',
+    tags: [],
+    prompt: 'x',
+  };
+  const hitTitle = matchRelatedPrompts('zeta', [delim]);
+  assert.equal(hitTitle.length, 1);
+  delim.title = 'quartz';
+  delim.author = 'zeta\0beta';
+  const hitAuthor = matchRelatedPrompts('zeta', [delim]);
+  assert.equal(hitAuthor.length, 1);
+  assert.ok(hitTitle[0].score > hitAuthor[0].score, `Expected title score (${hitTitle[0].score}) > author score (${hitAuthor[0].score})`);
 });

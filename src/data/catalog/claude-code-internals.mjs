@@ -205,7 +205,7 @@ Topic / Question:
     category: 'system-harness',
     difficulty: 'advanced',
     bestModels: ['Claude Sonnet 4.6', 'Claude Haiku 4.5', 'Claude Opus 4.6'],
-    summary: 'Exact Stage 1 /insights extractor turning a session transcript into a strict 10-field JSON telemetry schema.',
+    summary: 'Stage 1 /insights extractor adapted from insights.ts, turning a session transcript into a 10-field JSON telemetry schema.',
     whenToUse: 'Auditing coding-agent session logs to measure goal completion, satisfaction, helpfulness, and friction types.',
     avoidWhen: 'Short free-form chat summaries where structured analytics aggregation is not needed.',
     prompt: `Analyze this Claude Code session and extract structured facets.

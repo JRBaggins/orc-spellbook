@@ -220,7 +220,7 @@ export const CLAUDE_CODE_INTERNALS_ZH = {
       { label: '关键实名保真', explanation: '保护文件名、报错与用户纠偏不被概括成模糊废话。' },
     ],
     tags: ['日志压缩', '分块摘要', '会话分析', '源码逆向'],
-    originNote: '逐字源自 claude-code-sourcemap/restored-src/src/commands/insights.ts 中的 SUMMARIZE_CHUNK_PROMPT。',
+    originNote: '改编并译自 claude-code-sourcemap/restored-src/src/commands/insights.ts 中的 SUMMARIZE_CHUNK_PROMPT（按 4096 字符推送上限补充了切片提示）。',
   },
   'cc-int-insights-narrative': {
     title: '/insights 阶段 2：洞察叙事与 At-a-Glance 合成',

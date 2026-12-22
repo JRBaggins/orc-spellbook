@@ -519,3 +519,42 @@ test('loading more pack prompts expands libraryVisibleLimit so new pack cards re
     ctx.cleanup();
   }
 });
+
+test('pack load-more recovers missing items via full scan when an external pack reorders', async () => {
+  const mkPack = (id) =>
+    validatePrompt({ id: `pack--${id}`, title: `Pack ${id}`, prompt: `Body ${id}`, category: 'build-code' }, { origin: 'pack' }).prompt;
+  const boot = makeBootstrap();
+  boot.packPrompts = [mkPack('a'), mkPack('b')];
+  boot.packTotal = 3;
+  const reordered = [mkPack('c'), mkPack('a'), mkPack('b')];
+  const calls = [];
+  const ctx = await mountController({
+    mode: 'tab',
+    handler: async (name, input) => {
+      if (name === 'atlas.bootstrap') return boot;
+      if (name === 'atlas.listPromptsPage') {
+        calls.push(input.offset);
+        return {
+          ok: true,
+          source: 'pack',
+          offset: input.offset,
+          total: 3,
+          revision: 'r-reordered',
+          items: reordered.slice(input.offset, input.offset + input.limit),
+          hasMore: input.offset + input.limit < 3,
+        };
+      }
+      return { ok: true };
+    },
+  });
+  try {
+    ctx.click('[data-tab="library"]');
+    ctx.click('[data-load-more="pack"]');
+    await ctx.flush();
+    assert.deepEqual(calls, [2, 0]);
+    assert.ok(ctx.document.querySelector('#library-results [data-card-id="pack--c"]'));
+    assert.equal(ctx.document.querySelector('[data-load-more="pack"]'), null);
+  } finally {
+    ctx.cleanup();
+  }
+});
