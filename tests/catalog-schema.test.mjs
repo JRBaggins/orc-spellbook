@@ -338,7 +338,7 @@ test('localized zh-CN catalog overlays every built-in prompt and preserves varia
     assert.ok(
       ghCi.prompt.includes('test -d "$repo_path"')
         && ghCi.prompt.includes('`(cd -- "$repo_path" && gh pr view --json number,url)`')
-        && ghCi.prompt.includes('`(cd -- "$repo_path" && gh pr view -- "$pr_ref" --json number,url)`')
+        && ghCi.prompt.includes('`(cd -- "$repo_path" && gh pr view --json number,url -- "$pr_ref")`')
         && ghCi.prompt.includes(label === 'EN' ? 'verify `$pr_repo` matches the intended target repository (stop and confirm if mismatched or ambiguous)' : ZH_SAMPLES.ghCiRepoVerifyGuard),
       `${label} gh-fix-ci must resolve PR inside $repo_path and verify target repository identity`
     );
