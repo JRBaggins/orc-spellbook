@@ -341,7 +341,7 @@ export const CLAUDE_CODE_INTERNALS_ZH = {
 ## 阶段 2 — 收集近期信号（按优先级）
 1. **每日流水日志**（\`logs/YYYY/MM/YYYY-MM-DD.md\`）。
 2. **发生漂移的旧记忆**：与当前仓库代码现状矛盾的陈述。
-3. **窄词检索转录**：仅对怀疑有价值的具体关键词搜索：先将上方转录目录用 POSIX 单引号安全绑定至 \`transcript_dir\`，把开头的 \`~\` 展开为 \`$HOME\`（\`case "$transcript_dir" in "~/"*) transcript_dir="$HOME/\${transcript_dir#~/}" ;; "~") transcript_dir="$HOME" ;; esac\`），先以 \`test -d "$transcript_dir"\` 确认目录存在（缺失即停并报错，避免 \`tail\` 掩盖失败），再执行 \`grep -rn --include="*.jsonl" -- "<narrow term>" "$transcript_dir" | tail -50\`。
+3. **窄词检索转录**：仅对怀疑有价值的具体关键词搜索：先将上方转录目录用 POSIX 单引号安全绑定至 \`transcript_dir\`，把开头的 \`~\` 展开为 \`$HOME\`（\`case "$transcript_dir" in "~/"*) transcript_dir="$HOME/\${transcript_dir#\\~/}" ;; "~") transcript_dir="$HOME" ;; esac\`），先以 \`test -d "$transcript_dir"\` 确认目录存在（缺失即停并报错，避免 \`tail\` 掩盖失败），再执行 \`grep -rn --include="*.jsonl" -- "<narrow term>" "$transcript_dir" | tail -50\`。
 
 ## 阶段 3 — 整合合并
 - 将新信号并入既有顶层主题文件，避免碎片重复。

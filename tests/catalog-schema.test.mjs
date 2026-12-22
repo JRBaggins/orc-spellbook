@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -380,13 +381,30 @@ test('localized zh-CN catalog overlays every built-in prompt and preserves varia
     );
 
     const autoDream = list.find((p) => p.id === 'cc-int-autodream-consolidate');
+    const tildeMatch = autoDream.prompt.match(/case "\$transcript_dir" in [\s\S]*?esac/);
+    assert.ok(tildeMatch, `${label} autodream must include POSIX tilde-expansion case statement`);
     assert.ok(
-      autoDream.prompt.includes('transcript_dir="$HOME/${transcript_dir#~/}"')
+      autoDream.prompt.includes('transcript_dir="$HOME/${transcript_dir#\\~/}"')
         && autoDream.prompt.includes('test -d "$transcript_dir"')
         && autoDream.prompt.includes('`grep -rn --include="*.jsonl" -- "<narrow term>" "$transcript_dir" | tail -50`')
         && autoDream.prompt.includes(label === 'EN' ? 'stop and report if missing' : ZH_SAMPLES.autoDreamMissingDirGuard),
-      `${label} autodream must expand leading ~/ and verify transcript_dir exists before grep | tail`
+      `${label} autodream must escape ~/ in parameter expansion and verify transcript_dir exists before grep | tail`
     );
+    const testHome = process.cwd();
+    const cases = [
+      ['~/src', `${testHome}/src`, 0],
+      ['~', testHome, 0],
+      [`${testHome}/src`, `${testHome}/src`, 0],
+      ['~/no-such-directory-xyz', `${testHome}/no-such-directory-xyz`, 1],
+    ];
+    for (const [input, expectedPath, expectedStatus] of cases) {
+      const shRes = spawnSync('/bin/sh', ['-c', `transcript_dir="$1"; ${tildeMatch[0]}; printf "%s" "$transcript_dir"; test -d "$transcript_dir"`, 'sh', input], {
+        encoding: 'utf8',
+        env: { ...process.env, HOME: testHome },
+      });
+      assert.equal(shRes.stdout, expectedPath, `${label} autodream tilde expansion failed for ${input}`);
+      assert.equal(shRes.status, expectedStatus, `${label} autodream test -d status mismatch for ${input}`);
+    }
 
     const judge = list.find((p) => p.id === 'oai-cb-custom-llm-judge');
     assert.ok(judge.prompt.includes('D -> B -> A -> E -> C'), `${label} A-E judge must define strict D -> B -> A -> E -> C precedence`);
@@ -444,8 +462,8 @@ test('localized zh-CN catalog overlays every built-in prompt and preserves varia
     }
   }
 
-  // Universal raw-shell-var guard across all 528 EN & ZH prompts (negative lookahead excludes prose like "import/call site").
-  const rawShellVarRe = /(?:^|[\s`])(git\s+(?:diff|log|show|status|push|checkout|bisect|rev-parse)|gh\s+(?:pr|run|api|issue)|npx|grep|rg|vercel|sentry|playwright-cli|scrot|gnome-screenshot|import(?!\/))\s+[^\n`]*\{\{\s*[a-zA-Z0-9_]+\s*\}\}/m;
+  // Universal raw-shell-var guard across all 528 EN & ZH prompts (negative lookahead excludes prose like "import/call site"; includes command substitutions `$(`).
+  const rawShellVarRe = /(?:^|[\s`(])(git\s+(?:diff|log|show|status|push|checkout|bisect|rev-parse)|gh\s+(?:pr|run|api|issue)|npx|grep|rg|vercel|sentry|playwright-cli|scrot|gnome-screenshot|import(?!\/))\s+[^\n`)]*\{\{\s*[a-zA-Z0-9_]+\s*\}\}/m;
   for (const [label, list] of [['EN', en.prompts], ['ZH', zh.prompts]]) {
     for (const p of list) {
       assert.equal(rawShellVarRe.test(p.prompt), false, `${label} ${p.id} interpolates raw {{var}} directly inside a shell command`);
