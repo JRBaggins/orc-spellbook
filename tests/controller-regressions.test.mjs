@@ -558,3 +558,36 @@ test('pack load-more recovers missing items via full scan when an external pack 
     ctx.cleanup();
   }
 });
+
+test('pack rescan failure preserves packTotal, Load more button, and renders an error toast', async () => {
+  const mkPack = (id) =>
+    validatePrompt({ id: `pack--${id}`, title: `Pack ${id}`, prompt: `Body ${id}`, category: 'build-code' }, { origin: 'pack' }).prompt;
+  const boot = makeBootstrap();
+  boot.packPrompts = [mkPack('a'), mkPack('b')];
+  boot.packTotal = 3;
+  const calls = [];
+  const ctx = await mountController({
+    mode: 'tab',
+    handler: async (name, input) => {
+      if (name === 'atlas.bootstrap') return boot;
+      if (name === 'atlas.listPromptsPage') {
+        calls.push(input.offset);
+        if (input.offset === 2) {
+          return { ok: true, source: 'pack', offset: 2, total: 3, revision: 'r1', items: [mkPack('b')], hasMore: false };
+        }
+        return { ok: false, error: 'pack_read_failed' };
+      }
+      return { ok: true };
+    },
+  });
+  try {
+    ctx.click('[data-tab="library"]');
+    ctx.click('[data-load-more="pack"]');
+    await ctx.flush();
+    assert.deepEqual(calls, [2, 0]);
+    assert.ok(ctx.document.querySelector('[data-load-more="pack"]'), 'Load more button must stay visible on rescan failure');
+    assert.ok(ctx.document.getElementById('toast-root').textContent.trim().length > 0, 'Expected error toast on rescan failure');
+  } finally {
+    ctx.cleanup();
+  }
+});

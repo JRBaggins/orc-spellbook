@@ -2297,10 +2297,17 @@ document.addEventListener('click', async (ev) => {
             const missing = [];
             let offset = 0;
             let total = res.total;
+            let scanFailed = false;
+            let lastScanErr = null;
             for (let guard = 0; guard < 100; guard++) {
               const scan = await callWorker('atlas.listPromptsPage', { source: 'pack', offset, limit: 50 });
-              if (!scan?.ok || !Array.isArray(scan.items) || scan.items.length === 0) break;
+              if (!scan?.ok || !Array.isArray(scan.items)) {
+                scanFailed = true;
+                lastScanErr = scan;
+                break;
+              }
               if (Number.isFinite(scan.total)) total = scan.total;
+              if (scan.items.length === 0) break;
               for (const item of scan.items) {
                 if (item?.id && !seen.has(item.id)) {
                   seen.add(item.id);
@@ -2312,9 +2319,12 @@ document.addEventListener('click', async (ev) => {
             }
             if (missing.length > 0) {
               state.packPrompts = [...state.packPrompts, ...missing];
-              state.packTotal = total;
-            } else {
+              state.packTotal = Math.max(total, state.packPrompts.length);
+            } else if (!scanFailed) {
               state.packTotal = state.packPrompts.length;
+            }
+            if (scanFailed) {
+              showToast(translateWorkerError(lastScanErr).msg, 'error');
             }
           } else {
             state.packTotal = Math.min(state.packTotal, state.packPrompts.length);

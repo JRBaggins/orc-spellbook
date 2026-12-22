@@ -338,7 +338,7 @@ export async function startWorker(
     }
 
     const colliding = idxRes.value.filter((id) => RESERVED_BUILTIN_IDS.has(id));
-    if (colliding.length === 0 && pendingMap.size === 0 && pendingDelete.size === 0) {
+    if (colliding.length === 0 && pendingMap.size === 0 && pendingDelete.size === 0 && pendingRes.value === null) {
       migrationDone = true;
       return { ok: true, migrated: [], warnings: [] };
     }
@@ -523,12 +523,24 @@ export async function startWorker(
     if (pendingRes.value !== null || pendingMap.size > 0 || pendingDelete.size > 0) {
       const delJournal = await deleteStorageStrict(STORAGE_KEYS.migrationPending);
       if (!delJournal.ok) {
+        if (pendingMap.size > 0) {
+          await writeStorageStrict(STORAGE_KEYS.migrationPending, { map: {}, deleteOld: [] });
+        }
         publishMigrationWarning(`Migrated custom IDs, but failed clearing migration journal (${delJournal.error}).`);
         return { ok: false, error: delJournal.error, migrated: [], warnings: migrationWarnings };
       }
     }
 
-    if (skippedInvalid.size === 0) migrationDone = true;
+    if (skippedInvalid.size > 0) {
+      return {
+        ok: false,
+        error: 'invalid_legacy_record',
+        migrated: [...pendingMap.entries()].map(([from, to]) => ({ from, to })),
+        warnings: migrationWarnings,
+      };
+    }
+
+    migrationDone = true;
     return {
       ok: true,
       migrated: [...pendingMap.entries()].map(([from, to]) => ({ from, to })),
@@ -579,6 +591,8 @@ export async function startWorker(
   }
 
   async function recordRecent(id, title, action) {
+    const migRes = await ensureCustomIdMigration();
+    if (!migRes.ok) return { ok: false, error: migRes.error || 'migration_failed' };
     const cleanId = String(id || '').trim().slice(0, 96);
     if (!cleanId) return { ok: false, error: 'missing_id' };
     const existingRes = await readRecentsStrict();

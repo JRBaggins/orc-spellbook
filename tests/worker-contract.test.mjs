@@ -748,7 +748,7 @@ test('migration index-write failure blocks silent incomplete export and surfaces
   }
 });
 
-test('promptAtlas.summary serializes with importPack and recordUsage during transient migration fault', async () => {
+test('promptAtlas.summary waits for in-flight importPack via shared enqueue serialization', async () => {
   const collidingId = 'addy-spec-driven-development';
   const expectedNewId = `custom-${collidingId}`;
   const mock = createMockOrca();
@@ -762,31 +762,137 @@ test('promptAtlas.summary serializes with importPack and recordUsage during tran
     origin: 'custom',
   });
 
-  const origGet = mock.orca.storage.get;
-  let failedOnce = false;
-  mock.orca.storage.get = async (k) => {
-    if (k === 'atlas.customIndex' && !failedOnce) {
-      failedOnce = true;
-      throw new Error('transient_idx_fault');
+  let importWriteEntered;
+  const enteredPromise = new Promise((r) => { importWriteEntered = r; });
+  let releaseImportWrite;
+  const gatePromise = new Promise((r) => { releaseImportWrite = r; });
+  const origSet = mock.orca.storage.set;
+  mock.orca.storage.set = async (k, v) => {
+    if (k === 'atlas.custom.other-new') {
+      importWriteEntered();
+      await gatePromise;
     }
-    return origGet(k);
+    return origSet(k, v);
   };
 
   const w1 = await startWorker(mock.orca);
-  const [importRes, summaryText, usageRes] = await Promise.all([
-    mock.handlers.get('atlas.importPack')({ pack: [{ id: 'other-new', title: 'Other', prompt: 'Body' }] }),
-    mock.commands.get('promptAtlas.summary')(),
-    mock.handlers.get('atlas.recordUsage')({ id: 'other-new', title: 'Other', action: 'copy' }),
-  ]);
-  assert.equal(importRes.ok, false);
-  assert.equal(typeof summaryText, 'string');
-  assert.equal(usageRes.ok, true);
-  await w1.stop();
+  const importPromise = mock.handlers.get('atlas.importPack')({
+    pack: [{ id: 'other-new', title: 'Other', prompt: 'Body' }],
+  });
+  await enteredPromise;
 
-  const w2 = await startWorker(mock.orca);
-  const boot = await mock.handlers.get('atlas.bootstrap')();
-  assert.equal(boot.customStorageUnavailable, false);
-  assert.deepEqual(boot.customPrompts.map((p) => p.id), [expectedNewId]);
-  assert.ok(boot.recents.some((r) => r.id === 'other-new' && r.action === 'copy'));
-  await w2.stop();
+  let summaryResolved = false;
+  const summaryPromise = mock.commands.get('promptAtlas.summary')().then((text) => {
+    summaryResolved = true;
+    return text;
+  });
+  for (let i = 0; i < 8; i++) await Promise.resolve();
+  assert.equal(summaryResolved, false, 'promptAtlas.summary must wait behind in-flight importPack');
+
+  releaseImportWrite();
+  const [importRes, summaryText] = await Promise.all([importPromise, summaryPromise]);
+  assert.equal(importRes.ok, true);
+  assert.match(summaryText, /Custom: 2 prompts/);
+  assert.deepEqual(importRes.customPrompts.map((p) => p.id).sort(), [expectedNewId, 'other-new'].sort());
+  await w1.stop();
+});
+
+test('pending migration faults keep intervening push, submit, and launch history intact without misattribution', async () => {
+  const collidingId = 'addy-spec-driven-development';
+  const expectedNewId = `custom-${collidingId}`;
+  const builtin = BUILTIN_PROMPTS.find((p) => p.id === collidingId);
+
+  for (const faultKind of ['journal-delete', 'recents-set']) {
+    for (const action of ['push', 'submit', 'launch']) {
+      const mock = createMockOrca();
+      mock.storage.set('atlas.customIndex', [collidingId]);
+      mock.storage.set(`atlas.custom.${collidingId}`, {
+        id: collidingId,
+        title: 'Legacy Custom Spec',
+        prompt: 'Keep me',
+        category: 'plan-spec',
+        sourceId: 'custom',
+        origin: 'custom',
+      });
+      mock.storage.set('atlas.recents', [{ id: collidingId, title: 'Legacy Custom Spec', action, at: 1 }]);
+
+      const origSet = mock.orca.storage.set;
+      const origDel = mock.orca.storage.delete;
+      let faultActive = true;
+      mock.orca.storage.set = async (k, v) => {
+        if (faultKind === 'recents-set' && k === 'atlas.recents' && faultActive) {
+          throw new Error('transient_recents_write_fault');
+        }
+        return origSet(k, v);
+      };
+      mock.orca.storage.delete = async (k) => {
+        if (faultKind === 'journal-delete' && k === 'atlas.migrationPending' && faultActive) {
+          throw new Error('transient_journal_delete_fault');
+        }
+        return origDel(k);
+      };
+
+      const w1 = await startWorker(mock.orca, { now: () => 200 });
+      const b1 = await mock.handlers.get('atlas.bootstrap')();
+      assert.equal(b1.customStorageUnavailable, true, `${faultKind}/${action}: bootstrap should fail closed`);
+
+      const opRes = action === 'launch'
+        ? await mock.handlers.get('atlas.launchAgent')({ promptId: collidingId, title: builtin.title, text: builtin.prompt.slice(0, 120) })
+        : await mock.handlers.get('atlas.push')({ promptId: collidingId, title: builtin.title, text: builtin.prompt.slice(0, 120), enter: action === 'submit' });
+      assert.equal(opRes.ok, true, `${faultKind}/${action}: terminal action should still succeed`);
+      assert.equal(opRes.recents, null, `${faultKind}/${action}: history write must defer while migration is pending`);
+      await w1.stop();
+
+      // Clear transient fault and restart: legacy history survives under migrated ID, never overwritten.
+      faultActive = false;
+      const w2 = await startWorker(mock.orca, { now: () => 300 });
+      const b2 = await mock.handlers.get('atlas.bootstrap')();
+      assert.equal(b2.customStorageUnavailable, false);
+      assert.ok(b2.recents.some((r) => r.id === expectedNewId && r.title === 'Legacy Custom Spec' && r.action === action));
+      assert.equal(mock.storage.has('atlas.migrationPending'), false);
+
+      // Subsequent built-in push adds a separate entry without overwriting migrated custom history.
+      const afterRes = action === 'launch'
+        ? await mock.handlers.get('atlas.launchAgent')({ promptId: collidingId, title: builtin.title, text: builtin.prompt.slice(0, 120) })
+        : await mock.handlers.get('atlas.push')({ promptId: collidingId, title: builtin.title, text: builtin.prompt.slice(0, 120), enter: action === 'submit' });
+      assert.equal(afterRes.ok, true);
+      assert.ok(afterRes.recents.some((r) => r.id === expectedNewId && r.title === 'Legacy Custom Spec' && r.action === action));
+      assert.ok(afterRes.recents.some((r) => r.id === collidingId && r.title === builtin.title && r.action === action));
+      await w2.stop();
+    }
+  }
+});
+
+test('malformed colliding legacy custom record fails closed and blocks silent incomplete export', async () => {
+  const collidingId = 'addy-spec-driven-development';
+  const mock = createMockOrca();
+  mock.storage.set('atlas.customIndex', [collidingId, 'ok-custom']);
+  mock.storage.set(`atlas.custom.${collidingId}`, {
+    id: collidingId,
+    title: '',
+    prompt: 'Malformed legacy record',
+    category: 'plan-spec',
+    sourceId: 'custom',
+    origin: 'custom',
+  });
+  mock.storage.set('atlas.custom.ok-custom', {
+    id: 'ok-custom',
+    title: 'Valid Custom',
+    prompt: 'Keep me',
+    category: 'build-code',
+    sourceId: 'custom',
+    origin: 'custom',
+  });
+
+  const worker = await startWorker(mock.orca);
+  try {
+    const boot = await mock.handlers.get('atlas.bootstrap')();
+    assert.equal(boot.customStorageUnavailable, true);
+    assert.ok(boot.packWarnings.some((w) => w.includes('Skipped migrating invalid custom prompt') && w.includes(collidingId)));
+    const page = await mock.handlers.get('atlas.listPromptsPage')({ source: 'custom', offset: 0, limit: 20 });
+    assert.equal(page.ok, false);
+    assert.equal(page.error, 'invalid_legacy_record');
+  } finally {
+    await worker.stop();
+  }
 });
