@@ -449,7 +449,7 @@ Session transcripts: \`{{transcript_dir}}\` (large JSONL files — grep narrowly
 ## Phase 2 — Gather recent signal (in priority order)
 1. **Daily logs** (\`logs/YYYY/MM/YYYY-MM-DD.md\`) append-only streams.
 2. **Drifted existing memories** contradicting current codebase reality.
-3. **Narrow transcript grep** only for specific suspected details (bind the transcript directory above safely to \`transcript_dir\` with POSIX single-quoting, then run \`grep -rn --include="*.jsonl" -- "<narrow term>" "$transcript_dir" | tail -50\`).
+3. **Narrow transcript grep** only for specific suspected details: bind the transcript directory above safely to \`transcript_dir\` (POSIX single-quoting), expand any leading \`~\` against \`$HOME\` (\`case "$transcript_dir" in "~/"*) transcript_dir="$HOME/\${transcript_dir#~/}" ;; "~") transcript_dir="$HOME" ;; esac\`), verify \`test -d "$transcript_dir"\` first (stop and report if missing so \`tail\` never masks a bad path), then run \`grep -rn --include="*.jsonl" -- "<narrow term>" "$transcript_dir" | tail -50\`.
 
 ## Phase 3 — Consolidate
 - Merge new signal into existing topic files at the top level instead of duplicating.

@@ -332,10 +332,10 @@ test('localized zh-CN catalog overlays every built-in prompt and preserves varia
     assert.equal(ghCi.prompt.includes('repo + workflow'), false, `${label} gh-fix-ci must not demand workflow write scope for read-only inspection`);
     assert.ok(ghCi.prompt.includes(label === 'EN' ? 'do NOT require the write-capable `workflow` scope for inspection' : ZH_SAMPLES.ghCiNoWorkflowScopeGuard), `${label} gh-fix-ci must explicitly avoid workflow write scope for inspection`);
     assert.ok(
-      ghCi.prompt.includes('`gh pr checks "$pr_num" --repo "$pr_repo" --json')
+      ghCi.prompt.includes('`gh pr checks "$pr_num" --repo "$pr_repo" --json name,state,bucket,link,startedAt,completedAt,workflow`')
         && ghCi.prompt.includes('`gh run view "$run_id" --repo "$run_repo" --log`')
         && ghCi.prompt.includes('`gh api "/repos/$run_repo/actions/jobs/$job_id/logs"`'),
-      `${label} gh-fix-ci must preserve explicit $pr_repo/$run_repo identity across gh commands`
+      `${label} gh-fix-ci must preserve explicit $pr_repo/$run_repo identity across complete gh commands`
     );
     assert.ok(
       ghCi.prompt.includes(label === 'EN' ? 'Extract both `$run_repo` (`<owner>/<repo>`) and failing `$run_id` from each GitHub Actions `link`/`detailsUrl` (falling back to `$pr_repo` only if the URL omits repo)' : ZH_SAMPLES.ghCiRunRepoExtract),
@@ -372,11 +372,20 @@ test('localized zh-CN catalog overlays every built-in prompt and preserves varia
     assert.equal(spRev.prompt.match(/\{\{base_sha\}\}/g)?.length, 1, `${label} sp-requesting-code-review base_sha must appear once`);
     assert.equal(spRev.prompt.match(/\{\{head_sha\}\}/g)?.length, 1, `${label} sp-requesting-code-review head_sha must appear once`);
     assert.ok(
-      spRev.prompt.includes('git rev-parse --verify --end-of-options "${base_ref}^{commit}"')
-        && spRev.prompt.includes('git rev-parse --verify --end-of-options "${head_ref}^{commit}"')
+      spRev.prompt.includes('`base_oid=$(git rev-parse --verify --end-of-options "${base_ref}^{commit}")`')
+        && spRev.prompt.includes('`head_oid=$(git rev-parse --verify --end-of-options "${head_ref}^{commit}")`')
         && spRev.prompt.includes('`git diff --stat "$base_oid" "$head_oid" --`')
         && spRev.prompt.includes('`git diff "$base_oid" "$head_oid" --`'),
-      `${label} sp-requesting-code-review must resolve and quote commit IDs before git diff`
+      `${label} sp-requesting-code-review must resolve and quote matching commit IDs before git diff`
+    );
+
+    const autoDream = list.find((p) => p.id === 'cc-int-autodream-consolidate');
+    assert.ok(
+      autoDream.prompt.includes('transcript_dir="$HOME/${transcript_dir#~/}"')
+        && autoDream.prompt.includes('test -d "$transcript_dir"')
+        && autoDream.prompt.includes('`grep -rn --include="*.jsonl" -- "<narrow term>" "$transcript_dir" | tail -50`')
+        && autoDream.prompt.includes(label === 'EN' ? 'stop and report if missing' : ZH_SAMPLES.autoDreamMissingDirGuard),
+      `${label} autodream must expand leading ~/ and verify transcript_dir exists before grep | tail`
     );
 
     const judge = list.find((p) => p.id === 'oai-cb-custom-llm-judge');
@@ -436,7 +445,7 @@ test('localized zh-CN catalog overlays every built-in prompt and preserves varia
   }
 
   // Universal raw-shell-var guard across all 528 EN & ZH prompts (negative lookahead excludes prose like "import/call site").
-  const rawShellVarRe = /(?:^|[\s`])(git\s+(?:diff|log|show|status|push|checkout|bisect|rev-parse)|gh\s+(?:pr|run|api|issue)|npx|grep|rg|vercel|sentry|playwright-cli|scrot|gnome-screenshot|import(?!\/))\s+[^\n`]*\{\{[a-zA-Z0-9_]+\}\}/m;
+  const rawShellVarRe = /(?:^|[\s`])(git\s+(?:diff|log|show|status|push|checkout|bisect|rev-parse)|gh\s+(?:pr|run|api|issue)|npx|grep|rg|vercel|sentry|playwright-cli|scrot|gnome-screenshot|import(?!\/))\s+[^\n`]*\{\{\s*[a-zA-Z0-9_]+\s*\}\}/m;
   for (const [label, list] of [['EN', en.prompts], ['ZH', zh.prompts]]) {
     for (const p of list) {
       assert.equal(rawShellVarRe.test(p.prompt), false, `${label} ${p.id} interpolates raw {{var}} directly inside a shell command`);
