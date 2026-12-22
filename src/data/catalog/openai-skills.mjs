@@ -1116,14 +1116,14 @@ Checks command (if applicable):
 
 Execute this end-to-end shipping flow ONLY when explicitly requested:
 1. Preflight: verify \`gh --version\` and \`gh auth status\`; stop and ask user to install/authenticate if either fails.
-2. Branch: if on main/master/default, create \`git checkout -b "{{change_summary}}"\`; otherwise stay on the current branch.
+2. Branch: if on main/master/default, derive a valid kebab-case slug \`$slug\` from the description above, verify it with \`git check-ref-format --branch "$slug"\`, and create \`git checkout -b "$slug"\`; otherwise stay on the current branch.
 3. Inspect \`git status -sb\`, stage changes, commit tersely with the change description above, and run {{checks_cmd}} (if missing deps fail checks, install once and re-run).
 4. Push with tracking: \`git push -u origin $(git branch --show-current)\`.
 5. Discover PR template from repo root in order: \`.github/pull_request_template.md\`, \`.github/PULL_REQUEST_TEMPLATE.md\`, or single \`*.md\` inside those folders. If multiple exist, stop and ask which to use.
-6. Check \`gh pr view "$(git branch --show-current)" --json number,isDraft,url\`: update existing PR in place (keeping draft/ready state), OR open a new draft PR non-interactively:
+6. Check \`gh pr list --head "$(git branch --show-current)" --state open --json number,isDraft,url\`: update that open PR in place ONLY if one is returned (ignoring any historical closed/merged PRs and keeping its draft/ready state). If none is returned, open a new draft PR non-interactively:
    - With one template: \`GH_PROMPT_DISABLED=1 GIT_TERMINAL_PROMPT=0 gh pr create --draft --fill --template "$template" --head "$(git branch --show-current)"\`
    - Without a template: \`GH_PROMPT_DISABLED=1 GIT_TERMINAL_PROMPT=0 gh pr create --draft --fill --head "$(git branch --show-current)"\`
-   Update PR title and body explicitly via \`gh pr edit --title "$title" --body-file "$body_file"\` (using a temp file with real newlines to avoid escaped \`\\n\`). Preserve existing meaningful PR context and all required template sections when updating a body; summarize the net diff (Why / What Changed) and link related issues without self-referencing.`,
+   Target the exact open or newly created PR number via \`gh pr edit "$pr_number" --title "$title" --body-file "$body_file"\` (using a temp file with real newlines to avoid escaped \`\\n\`). Preserve existing meaningful PR context and all required template sections when updating a body; summarize the net diff (Why / What Changed) and link related issues without self-referencing.`,
     variables: [
       { name: 'change_summary', label: 'Change description', placeholder: 'fix-retry-backoff-jitter' },
       { name: 'checks_cmd', label: 'Checks command', placeholder: 'npm test && npm run lint' },
