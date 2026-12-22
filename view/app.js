@@ -77,6 +77,7 @@ const state = {
   customTotal: 0,
   customStorageUnavailable: false,
   customListStale: false,
+  staleEvictedCustomIds: new Set(),
   packPrompts: [],
   packTotal: 0,
   packWarnings: [],
@@ -575,6 +576,32 @@ function promptCacheFingerprint(p) {
   });
 }
 
+function reconcileOpenPalette() {
+  if (!state.paletteOpen) return;
+  const hadFocusInList = Boolean(document.activeElement?.closest?.('.palette-item'));
+  const prevActiveId = state.paletteRenderedIds[state.paletteIndex] || '';
+  const stillExists = Boolean(prevActiveId && getPromptById(prevActiveId));
+  patchPaletteList(stillExists ? prevActiveId : '');
+  if (stillExists) {
+    const nextIdx = state.paletteRenderedIds.indexOf(prevActiveId);
+    if (nextIdx >= 0) {
+      state.paletteIndex = nextIdx;
+      syncPaletteActiveItem();
+    }
+  } else {
+    syncPaletteActiveItem();
+  }
+  if (hadFocusInList) {
+    const listEl = document.getElementById('palette-list');
+    const lockedBtn = stillExists
+      ? [...(listEl?.querySelectorAll('.palette-item') || [])].find((el) => el.dataset.palettePick === prevActiveId)
+      : null;
+    const activeBtn = lockedBtn || listEl?.querySelector('.palette-item.active');
+    if (activeBtn) activeBtn.focus();
+    else document.getElementById('palette-input')?.focus();
+  }
+}
+
 function reconcileCustomPrompts(nextList, { isPartialPage = false } = {}) {
   const prevById = new Map(state.customPrompts.map((p) => [p.id, p]));
   const nextIds = new Set();
@@ -582,6 +609,7 @@ function reconcileCustomPrompts(nextList, { isPartialPage = false } = {}) {
   for (const p of nextList) {
     if (!p?.id) continue;
     nextIds.add(p.id);
+    state.staleEvictedCustomIds.delete(p.id);
     const prev = prevById.get(p.id);
     if (!prev || promptCacheFingerprint(prev) !== promptCacheFingerprint(p)) {
       changedIds.push(p.id);
@@ -599,6 +627,7 @@ function reconcileCustomPrompts(nextList, { isPartialPage = false } = {}) {
     for (const oldId of prevById.keys()) {
       if (!nextIds.has(oldId)) changedIds.push(oldId);
     }
+    state.staleEvictedCustomIds.clear();
     state.customPrompts = nextList;
   }
 
@@ -612,27 +641,7 @@ function reconcileCustomPrompts(nextList, { isPartialPage = false } = {}) {
     if (viewMode === 'tab' && state.tab === 'library') {
       patchLibraryResults();
     }
-    if (state.paletteOpen) {
-      const hadFocusInList = Boolean(document.activeElement?.closest?.('.palette-item'));
-      const prevActiveId = state.paletteRenderedIds[state.paletteIndex] || '';
-      patchPaletteList(prevActiveId);
-      if (prevActiveId) {
-        const nextIdx = state.paletteRenderedIds.indexOf(prevActiveId);
-        if (nextIdx >= 0) {
-          state.paletteIndex = nextIdx;
-          syncPaletteActiveItem();
-        }
-      }
-      if (hadFocusInList) {
-        const listEl = document.getElementById('palette-list');
-        const lockedBtn = prevActiveId
-          ? [...(listEl?.querySelectorAll('.palette-item') || [])].find((el) => el.dataset.palettePick === prevActiveId)
-          : null;
-        const activeBtn = lockedBtn || listEl?.querySelector('.palette-item.active');
-        if (activeBtn) activeBtn.focus();
-        else document.getElementById('palette-input')?.focus();
-      }
-    }
+    reconcileOpenPalette();
   }
 }
 
@@ -2000,6 +2009,7 @@ async function handleImportPackFromText(rawText) {
     }
 
     if (failedAffectedIds.size > 0) {
+      for (const id of failedAffectedIds) state.staleEvictedCustomIds.add(id);
       state.customPrompts = state.customPrompts.filter((p) => !failedAffectedIds.has(p.id));
       clearVarCache([...failedAffectedIds]);
       if (state.pinnedDockedPromptId && failedAffectedIds.has(state.pinnedDockedPromptId)) {
@@ -2009,6 +2019,7 @@ async function handleImportPackFromText(rawText) {
         state.selectedPromptId = null;
         if (state.drawerOpen) closeLayer('drawer');
       }
+      reconcileOpenPalette();
     }
 
     const samePackSession = state.packModalOpen && packSession === state.packModalSessionSeq;
@@ -2052,6 +2063,7 @@ async function bootstrap() {
     state.customTotal = Number.isFinite(data.customTotal) ? data.customTotal : state.customPrompts.length;
     state.customStorageUnavailable = Boolean(data.customStorageUnavailable);
     state.customListStale = false;
+    state.staleEvictedCustomIds.clear();
     state.packPrompts = Array.isArray(data.packPrompts) ? data.packPrompts : [];
     state.packTotal = Number.isFinite(data.packTotal) ? data.packTotal : state.packPrompts.length;
     state.packWarnings = Array.isArray(data.packWarnings) ? data.packWarnings : [];
@@ -2219,31 +2231,105 @@ document.addEventListener('click', async (ev) => {
   const palPick = target.closest('[data-palette-pick]');
   if (palPick) {
     const id = palPick.dataset.palettePick;
+    const chosen = id ? getPromptById(id) : null;
+    if (!chosen) {
+      reconcileOpenPalette();
+      return;
+    }
     const opener = state.overlayFocusReturn.get('palette') || document.activeElement;
     closeLayer('palette');
-    openPromptInspector(id, opener, { pinDocked: true });
+    openPromptInspector(chosen.id, opener, { pinDocked: true });
     return;
   }
 
   const loadMoreBtn = target.closest('[data-load-more]');
   if (loadMoreBtn) {
     const source = loadMoreBtn.dataset.loadMore;
-    const offset = source === 'pack' ? state.packPrompts.length : state.customPrompts.length;
     try {
-      const res = await callWorker('atlas.listPromptsPage', { source, offset, limit: 20 });
-      if (res?.ok && Array.isArray(res.items)) {
-        if (source === 'pack') {
+      if (source === 'pack') {
+        const res = await callWorker('atlas.listPromptsPage', { source: 'pack', offset: state.packPrompts.length, limit: 20 });
+        if (res?.ok && Array.isArray(res.items)) {
           const seen = new Set(state.packPrompts.map((x) => x.id));
           state.packPrompts = [...state.packPrompts, ...res.items.filter((x) => !seen.has(x.id))];
           state.packTotal = res.total;
+          patchLibraryResults();
         } else {
-          const seen = new Set(state.customPrompts.map((x) => x.id));
-          state.customPrompts = [...state.customPrompts, ...res.items.filter((x) => !seen.has(x.id))];
-          state.customTotal = res.total;
+          showToast(translateWorkerError(res).msg, 'error');
         }
-        patchLibraryResults();
       } else {
-        showToast(translateWorkerError(res).msg, 'error');
+        if (state.staleEvictedCustomIds.size > 0) {
+          const recovered = [];
+          for (const id of [...state.staleEvictedCustomIds]) {
+            try {
+              const got = await callWorker('atlas.getPrompt', { id });
+              if (got?.ok && got.prompt) {
+                recovered.push(got.prompt);
+                state.staleEvictedCustomIds.delete(id);
+              } else if (got?.error === 'not_found') {
+                state.staleEvictedCustomIds.delete(id);
+              }
+            } catch {
+              // keep ID queued for next retry
+            }
+          }
+          if (recovered.length > 0) {
+            reconcileCustomPrompts(recovered, { isPartialPage: true });
+          }
+          if (state.staleEvictedCustomIds.size === 0 && state.customPrompts.length >= state.customTotal) {
+            state.customListStale = false;
+            patchLibraryResults();
+            reconcileOpenPalette();
+            return;
+          }
+        }
+
+        if (state.customPrompts.length < state.customTotal) {
+          const res = await callWorker('atlas.listPromptsPage', { source: 'custom', offset: state.customPrompts.length, limit: 20 });
+          if (res?.ok && Array.isArray(res.items)) {
+            const seen = new Set(state.customPrompts.map((x) => x.id));
+            const added = res.items.filter((x) => x?.id && !seen.has(x.id));
+            if (added.length > 0) {
+              reconcileCustomPrompts(added, { isPartialPage: true });
+              for (const x of added) state.staleEvictedCustomIds.delete(x.id);
+              state.customTotal = res.total;
+            } else if (state.customPrompts.length < res.total) {
+              // Contiguous gap recovery: scan from offset 0 for missing records while preserving existing cache & vars.
+              const missing = [];
+              let offset = 0;
+              let total = res.total;
+              for (let guard = 0; guard < 100; guard++) {
+                const scan = await callWorker('atlas.listPromptsPage', { source: 'custom', offset, limit: 50 });
+                if (!scan?.ok || !Array.isArray(scan.items) || scan.items.length === 0) break;
+                if (Number.isFinite(scan.total)) total = scan.total;
+                for (const item of scan.items) {
+                  if (item?.id && !seen.has(item.id)) {
+                    seen.add(item.id);
+                    missing.push(item);
+                  }
+                }
+                offset += scan.items.length;
+                if (!scan.hasMore || offset >= total) break;
+              }
+              if (missing.length > 0) {
+                reconcileCustomPrompts(missing, { isPartialPage: true });
+                for (const x of missing) state.staleEvictedCustomIds.delete(x.id);
+              }
+              state.customTotal = total;
+            } else {
+              state.customTotal = res.total;
+            }
+            if (state.staleEvictedCustomIds.size === 0 && state.customPrompts.length >= state.customTotal) {
+              state.customListStale = false;
+            }
+            patchLibraryResults();
+            reconcileOpenPalette();
+          } else {
+            showToast(translateWorkerError(res).msg, 'error');
+          }
+        } else {
+          patchLibraryResults();
+          reconcileOpenPalette();
+        }
       }
     } catch (err) {
       showToast(tr().errGeneric(err?.code || err?.message), 'error');
@@ -2308,6 +2394,7 @@ document.addEventListener('click', async (ev) => {
             const res = await callWorker('atlas.deleteCustomPrompt', { id: prompt.id });
             if (res?.ok) {
               clearVarCache([prompt.id]);
+              state.staleEvictedCustomIds.delete(prompt.id);
               if (Array.isArray(res.customPrompts)) {
                 state.customPrompts = res.customPrompts;
               } else {
@@ -2337,6 +2424,7 @@ document.addEventListener('click', async (ev) => {
               if (state.drawerOpen) closeLayer('drawer');
               if (state.pinnedDockedPromptId === prompt.id) state.pinnedDockedPromptId = null;
               state.selectedPromptId = null;
+              reconcileOpenPalette();
               showToast(refreshFailed ? t.errDeleteRefreshFailed : t.toastDeleted, refreshFailed ? 'neutral' : 'success', refreshFailed ? { ms: 5000 } : undefined);
               renderApp({ preserveOverlays: true });
             } else {

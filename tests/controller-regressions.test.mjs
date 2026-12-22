@@ -1,0 +1,322 @@
+// Permanent zero-dependency behavioral regression tests exercising the real view/app.js
+// controller in both panel and full-tab modes.
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { validatePrompt } from '../src/data/schema.mjs';
+import { startWorker } from '../src/worker.mjs';
+import { makeBootstrap, mountController } from './helpers/mini-dom.mjs';
+
+function makeCustom(id, body = 'original {{x}}', title = id) {
+  return validatePrompt({ id, title, prompt: body, category: 'build-code' }, { origin: 'custom' }).prompt;
+}
+
+function createMemoryOrca() {
+  const storage = new Map();
+  const handlers = new Map();
+  const orca = {
+    api: { major: 1, minor: 10 },
+    log: () => {},
+    storage: {
+      async get(key) { return storage.has(key) ? storage.get(key) : null; },
+      async set(key, value) { storage.set(key, value); },
+      async delete(key) { storage.delete(key); },
+    },
+    settings: { async get() { return undefined; } },
+    statusBar: { update() {} },
+    host: { has: () => true, call: async (m) => (m === 'workspace.readContext' ? { workspaceId: 'ws-1', displayName: 'demo', terminals: [] } : []) },
+    panels: {
+      handle(name, fn) {
+        handlers.set(name, fn);
+        return { dispose() { handlers.delete(name); } };
+      },
+      post() {},
+    },
+    commands: { register: () => ({ dispose() {} }) },
+    events: { on: () => ({ dispose() {} }) },
+  };
+  return { orca, storage, handlers };
+}
+
+// #6 Overlapping exports & closing Packs (saveAs + <a download> fallback, panel + tab)
+for (const mode of ['panel', 'tab']) {
+  for (const withFiles of [true, false]) {
+    test(`#6 overlapping exports fire once and closing Packs cancels delivery (${mode}, ${withFiles ? 'saveAs' : 'download'})`, async () => {
+      const resolvers = [];
+      const ctx = await mountController({
+        mode,
+        withFiles,
+        handler: async (name) => {
+          if (name === 'atlas.bootstrap') return makeBootstrap({ customPrompts: [makeCustom('init')], customTotal: 1 });
+          if (name === 'atlas.listPromptsPage') {
+            return new Promise((resolve) => {
+              resolvers.push((id) => resolve({ ok: true, source: 'custom', offset: 0, total: 1, revision: `rev-${id}`, items: [makeCustom(id)], hasMore: false }));
+            });
+          }
+          return { ok: true };
+        },
+      });
+      try {
+        ctx.click('[data-tab="library"]');
+        ctx.click('[data-action="open-packs"]');
+        ctx.click('[data-action="export-pack"]');
+        ctx.click('[data-action="export-pack"]');
+        assert.equal(resolvers.length, 2);
+
+        // Superseded fetch #1 resolves first -> no save/download, no state mutation, no toast
+        resolvers[0]('old');
+        await ctx.flush();
+        assert.equal(ctx.saves.length + ctx.downloads.length, 0);
+        assert.equal(ctx.document.querySelector('[data-open-prompt="old"]'), null);
+        assert.equal(ctx.document.getElementById('toast-root').textContent, '');
+
+        // Current fetch #2 resolves -> exactly 1 delivery with newer snapshot
+        resolvers[1]('new');
+        await ctx.flush();
+        assert.equal(ctx.saves.length + ctx.downloads.length, 1);
+        if (withFiles) {
+          assert.equal(JSON.parse(ctx.saves[0].data).prompts[0].id, 'new');
+        }
+
+        // Closing Packs while export #3 fetch is pending -> 0 extra deliveries
+        ctx.click('[data-action="export-pack"]');
+        ctx.click('[data-action="close-packs"]');
+        resolvers[2]('closed');
+        await ctx.flush();
+        assert.equal(ctx.saves.length + ctx.downloads.length, 1);
+      } finally {
+        ctx.cleanup();
+      }
+    });
+  }
+}
+
+// #2 Pending create ID edits (change slug, clear slug, normalized slug)
+for (const mode of ['panel', 'tab']) {
+  test(`#2 pending create preserves replaced/cleared #ed-id and promotes normalized IDs (${mode})`, async () => {
+    const submitted = [];
+    const resolvers = [];
+    const ctx = await mountController({
+      mode,
+      handler: async (name, payload) => {
+        if (name === 'atlas.bootstrap') return makeBootstrap({ customPrompts: [], customTotal: 0 });
+        if (name === 'atlas.saveCustomPrompt') {
+          submitted.push(payload);
+          return new Promise((resolve) => resolvers.push(resolve));
+        }
+        return { ok: true };
+      },
+    });
+    try {
+      ctx.click('[data-tab="library"]');
+
+      // A: submit "first", replace with "second" while pending -> stays create with "second"
+      ctx.click('[data-action="new-prompt"]');
+      ctx.input('#ed-title', 'One');
+      ctx.input('#ed-id', 'first');
+      ctx.input('#ed-prompt', 'Body 1');
+      ctx.submit();
+      ctx.input('#ed-id', 'second');
+      const pFirst = makeCustom('first', 'Body 1', 'One');
+      resolvers[0]({ ok: true, prompt: pFirst, customPrompts: [pFirst], customTotal: 1 });
+      await ctx.flush();
+      assert.equal(ctx.document.getElementById('ed-id').value, 'second');
+      assert.equal(ctx.document.getElementById('ed-id').readOnly, false);
+      ctx.click('[data-action="close-editor"]');
+
+      // B: submit "first", clear #ed-id while pending -> stays create & empty
+      ctx.click('[data-action="new-prompt"]');
+      ctx.input('#ed-title', 'Two');
+      ctx.input('#ed-id', 'first');
+      ctx.input('#ed-prompt', 'Body 2');
+      ctx.submit();
+      ctx.input('#ed-id', '');
+      resolvers[1]({ ok: true, prompt: pFirst, customPrompts: [pFirst], customTotal: 1 });
+      await ctx.flush();
+      assert.equal(ctx.document.getElementById('ed-id').value, '');
+      assert.equal(ctx.document.getElementById('ed-id').readOnly, false);
+      ctx.click('[data-action="close-editor"]');
+
+      // C: submit "My ID" -> worker normalizes to "my-id", edit body while pending -> promotes cleanly to edit
+      ctx.click('[data-action="new-prompt"]');
+      ctx.input('#ed-title', 'Norm');
+      ctx.input('#ed-id', 'My ID');
+      ctx.input('#ed-prompt', 'Initial');
+      ctx.submit();
+      ctx.input('#ed-prompt', 'Edited while pending');
+      const pNorm = makeCustom('my-id', 'Initial', 'Norm');
+      resolvers[2]({ ok: true, prompt: pNorm, customPrompts: [pFirst, pNorm], customTotal: 2 });
+      await ctx.flush();
+      assert.equal(ctx.document.getElementById('ed-id').value, 'my-id');
+      assert.equal(ctx.document.getElementById('ed-id').readOnly, true);
+      assert.equal(ctx.document.getElementById('editor-modal-title').textContent, 'Edit Custom Prompt');
+      ctx.submit();
+      assert.equal(submitted.at(-1).mode, 'edit');
+      assert.equal(submitted.at(-1).id, 'my-id');
+      const pNorm2 = makeCustom('my-id', 'Edited while pending', 'Norm');
+      resolvers[3]({ ok: true, prompt: pNorm2, customPrompts: [pFirst, pNorm2], customTotal: 2 });
+      await ctx.flush();
+    } finally {
+      ctx.cleanup();
+    }
+  });
+}
+
+// #13 + P2-A + P2-B: Off-page import eviction, Load more recovery, open palette reconciliation
+for (const mode of ['panel', 'tab']) {
+  test(`#13/P2-A/P2-B failed off-page import refresh evicts stale record, updates open palette, and recovers via Load more (${mode})`, async () => {
+    const mock = createMemoryOrca();
+    const worker = await startWorker(mock.orca);
+    const items = Array.from({ length: 60 }, (_, i) =>
+      makeCustom(`long${i}`, `${'A'.repeat(17_000)}-${i} {{slot}}`, i === 54 ? 'unicornquartz54' : `Long ${i}`)
+    );
+    mock.storage.set('atlas.customIndex', items.map((p) => p.id));
+    for (const p of items) mock.storage.set(`atlas.custom.${p.id}`, p);
+
+    let failLong54Once = true;
+    const ctx = await mountController({
+      mode,
+      handler: async (name, input) => {
+        if (name === 'atlas.getPrompt' && input?.id === 'long54' && failLong54Once) {
+          failLong54Once = false;
+          return { ok: false, error: 'storage_read_failed' };
+        }
+        return mock.handlers.get(name)(input);
+      },
+    });
+    try {
+      ctx.click('[data-tab="library"]');
+      let guard = 0;
+      while (ctx.document.querySelector('[data-load-more="custom"]') && guard++ < 6) {
+        ctx.click('[data-load-more="custom"]');
+        await ctx.flush();
+      }
+      assert.equal(ctx.document.querySelector('[data-cat="custom"] .pill-count').textContent, '60');
+
+      // Store private unsaved variable on unrelated record long56
+      ctx.click('[data-open-prompt="long56"]');
+      ctx.input('[data-var-prompt="long56"]', 'KEEP_LONG56_VAR');
+      if (mode === 'panel') ctx.click('[data-action="close-drawer"]');
+
+      // Start import updating long1, long54, long55; while palette is open with long54 focused
+      ctx.click('[data-action="open-packs"]');
+      const packPayload = {
+        prompts: [
+          { id: 'long1', title: 'Long 1', prompt: 'fresh1 {{slot}}' },
+          { id: 'long54', title: 'unicornquartz54', prompt: 'fresh54 {{slot}}' },
+          { id: 'long55', title: 'Long 55', prompt: 'fresh55 {{slot}}' },
+        ],
+      };
+      ctx.input('#pack-import-json', JSON.stringify(packPayload));
+
+      // Open palette on top & focus unicornquartz54 before submitting underlying import
+      ctx.keydown(ctx.document, 'k', { metaKey: true });
+      ctx.input('#palette-input', 'unicornquartz54');
+      const palOpt = ctx.document.querySelector('[data-palette-pick="long54"]');
+      assert.ok(palOpt);
+      palOpt.focus();
+
+      // Trigger import beneath open palette (bypassing modal close via direct button click)
+      ctx.click('[data-action="submit-import-pack"]');
+      await ctx.flush(24);
+
+      // P2-B: evicted long54 must be removed from both library AND open palette immediately
+      assert.equal(ctx.document.querySelector('[data-open-prompt="long54"]'), null);
+      assert.equal(ctx.document.querySelector('#palette-list [data-palette-pick="long54"]'), null);
+      assert.notEqual(ctx.document.activeElement?.dataset?.palettePick, 'long54');
+
+      // Close palette & Packs; verify Load more (1 left) is shown and long56 keeps unsaved var
+      ctx.keydown(ctx.document.activeElement, 'Escape');
+      ctx.click('[data-action="close-packs"]');
+      assert.equal(ctx.document.querySelector('[data-cat="custom"] .pill-count').textContent, '59');
+      assert.ok(ctx.document.querySelector('[data-load-more="custom"]'));
+
+      // P2-A: clicking Load more retries evicted long54 and restores full 60/60 library with fresh body
+      ctx.click('[data-load-more="custom"]');
+      await ctx.flush(24);
+      assert.equal(ctx.document.querySelector('[data-cat="custom"] .pill-count').textContent, '60');
+      assert.equal(ctx.document.querySelector('[data-load-more="custom"]'), null);
+
+      ctx.click('[data-open-prompt="long54"]');
+      assert.match(ctx.document.getElementById('inspector-prompt-preview').textContent, /fresh54/);
+      if (mode === 'panel') ctx.click('[data-action="close-drawer"]');
+
+      ctx.click('[data-open-prompt="long56"]');
+      assert.equal(ctx.document.querySelector('[data-var-prompt="long56"]').value, 'KEEP_LONG56_VAR');
+    } finally {
+      ctx.cleanup();
+      await worker.stop();
+    }
+  });
+}
+
+// #21 + #7 + #6 (dock) + #9 + #10 combined controller invariants
+test('#21/#7/#6/#9/#10 palette focus preservation, Packs draft isolation, dock pinning, theme focus, and live counts', async () => {
+  let resolveImport;
+  let resolveSave;
+  const ctx = await mountController({
+    mode: 'tab',
+    handler: async (name) => {
+      if (name === 'atlas.bootstrap') return makeBootstrap({ customPrompts: [], customTotal: 0 });
+      if (name === 'atlas.importPack') return new Promise((r) => { resolveImport = r; });
+      if (name === 'atlas.saveCustomPrompt') return new Promise((r) => { resolveSave = r; });
+      return { ok: true };
+    },
+  });
+  try {
+    // Theme cycle preserves focus
+    const themeBtn = ctx.document.querySelector('[data-action="cycle-theme"]');
+    themeBtn.focus();
+    themeBtn.click();
+    assert.equal(ctx.document.activeElement?.dataset?.action, 'cycle-theme');
+
+    // Reopened Packs draft survives older import & palette item focus is never stolen
+    ctx.click('[data-tab="library"]');
+    ctx.click('[data-action="open-packs"]');
+    ctx.input('#pack-import-json', JSON.stringify([{ id: 'imp-1', title: 'Imp 1', prompt: 'Body' }]));
+    ctx.click('[data-action="submit-import-pack"]');
+    ctx.click('[data-action="close-packs"]');
+    ctx.click('[data-action="open-packs"]');
+    ctx.input('#pack-import-json', 'KEEP_NEW_DRAFT');
+
+    ctx.keydown(ctx.document, 'k', { metaKey: true });
+    const palItem = ctx.document.getElementById('palette-item-3');
+    palItem.focus();
+    const lockedId = palItem.dataset.palettePick;
+
+    const pImp = makeCustom('imp-1', 'Body', 'Imp 1');
+    resolveImport({ ok: true, added: 1, updated: 0, skipped: 0, customPrompts: [pImp], customTotal: 1, affectedIds: ['imp-1'], warnings: [] });
+    await ctx.flush();
+    assert.equal(ctx.document.getElementById('pack-import-json').value, 'KEEP_NEW_DRAFT');
+    assert.equal(ctx.document.activeElement?.dataset?.palettePick, lockedId);
+    assert.equal(ctx.document.querySelector('[data-cat="all"] .pill-count').textContent, '41');
+    assert.equal(ctx.document.querySelector('[data-cat="custom"] .pill-count').textContent, '1');
+
+    // Underlying editor save closing does not steal palette focus
+    ctx.keydown(ctx.document.activeElement, 'Escape');
+    ctx.click('[data-action="close-packs"]');
+    ctx.click('[data-action="new-prompt"]');
+    ctx.input('#ed-title', 'Bg Save');
+    ctx.input('#ed-prompt', 'Bg Body');
+    ctx.submit();
+    ctx.keydown(ctx.document, 'k', { metaKey: true });
+    const palItem2 = ctx.document.getElementById('palette-item-2');
+    palItem2.focus();
+    const lockedId2 = palItem2.dataset.palettePick;
+    const pBg = makeCustom('bg-1', 'Bg Body', 'Bg Save');
+    resolveSave({ ok: true, prompt: pBg, customPrompts: [pImp, pBg], customTotal: 2 });
+    await ctx.flush();
+    assert.equal(ctx.document.activeElement?.dataset?.palettePick, lockedId2);
+
+    // Filtered full-tab dock pins explicit palette selection and clears on search
+    ctx.keydown(ctx.document.activeElement, 'Escape');
+    ctx.click('[data-cat="humanities-thinking"]');
+    ctx.click('[data-action="open-palette"]');
+    ctx.input('#palette-input', 'autoresearch');
+    ctx.click('[data-palette-pick="leader-karpathy-autoresearch"]');
+    assert.match(ctx.document.getElementById('dock-inspector-title').textContent, /Autoresearch/);
+    ctx.input('#library-search', 'no-such-prompt-xyz');
+    assert.equal(ctx.document.getElementById('dock-inspector-title'), null);
+  } finally {
+    ctx.cleanup();
+  }
+});
