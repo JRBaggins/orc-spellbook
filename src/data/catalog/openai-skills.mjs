@@ -302,7 +302,7 @@ Artifact directory (default output/playwright/):
 {{artifact_dir}}
 
 Automate this flow via CLI-first \`playwright-cli\` commands (do NOT generate \`@playwright/test\` files unless asked):
-1. Check prerequisite: verify \`npx\` is available (\`command -v npx\`). If missing, pause and provide Node/npm install instructions.
+1. Check prerequisite: verify \`playwright-cli\` is on PATH (\`command -v playwright-cli\`). If missing, STOP and ask the user to install \`playwright-cli\` (or confirm invoking it via \`npx\` after verifying \`command -v npx\`; if \`npx\` is also missing, provide Node/npm install instructions) before running any browser commands.
 2. Core loop:
    - \`playwright-cli open "$url"\` — extract the URL from the request above, bind it safely to shell variable \`url\` (POSIX single-quoting so query chars/spaces never split), and add \`--headed\` when visual inspection helps
    - \`playwright-cli snapshot\` to obtain stable element refs (e.g., \`e3\`, \`e15\`)
@@ -1121,13 +1121,13 @@ Checks command (if applicable):
 Execute this end-to-end shipping flow ONLY when explicitly requested:
 1. Preflight: verify \`gh --version\` and \`gh auth status\`; stop and ask user to install/authenticate if either fails.
 2. Branch: if on main/master/default, derive a valid kebab-case slug \`$slug\` from the description above, verify it with \`git check-ref-format --branch "$slug"\`, and create \`git checkout -b "$slug"\`; otherwise stay on the current branch.
-3. Inspect \`git status -sb\`, stage changes, commit tersely with the change description above, and run {{checks_cmd}} (if missing deps fail checks, install once and re-run).
+3. Inspect \`git status -sb\`, stage changes, commit tersely with the change description above; if a checks command was supplied above (non-empty and not "none (skip checks)"), run it (if missing deps fail checks, install once and re-run) — otherwise skip checks.
 4. Push with tracking: \`git push -u origin $(git branch --show-current)\`.
 5. Discover PR templates across GitHub-supported locations: repository root, \`.github/\`, and \`docs/\` (case-insensitive \`pull_request_template.md\` or \`*.md\` inside \`PULL_REQUEST_TEMPLATE/\`). If multiple exist, stop and ask which to use.
 6. Resolve \`$base_repo\` (\`owner/repo\`), \`$base_branch\`, \`$head_owner\`, \`$head_repo\`, and pushed \`$branch\`. Query \`gh pr list --repo "$base_repo" --head "$branch" --base "$base_branch" --state open --limit 100 --json number,isDraft,url,headRepository,headRepositoryOwner\` (unqualified \`--head "$branch"\`, since \`gh pr list --head\` rejects \`owner:branch\`). If 100 items return, paginate via GraphQL/REST or stop before concluding none match; filter strictly by exact \`headRepositoryOwner\`, \`headRepository\`, and base branch (stop on multiple matches). Compose PR title and body in a temp file with real newlines (filling any template, summarizing Why / What Changed, linking related issues without self-referencing, and preserving existing context on updates). Update a unique match via \`gh pr edit "$pr_number" --repo "$base_repo" --title "$title" --body-file "$body_file"\` (preserving draft/ready state). Otherwise create a draft via \`GH_PROMPT_DISABLED=1 GIT_TERMINAL_PROMPT=0 gh pr create --repo "$base_repo" --draft --head "$head_ref" --base "$base_branch" --title "$title" --body-file "$body_file"\` (\`$branch\` for same-repo, \`$head_owner:$branch\` only for user forks; stop and use web/REST for org forks).`,
     variables: [
       { name: 'change_summary', label: 'Change description', placeholder: 'fix-retry-backoff-jitter' },
-      { name: 'checks_cmd', label: 'Checks command', placeholder: 'npm test && npm run lint' },
+      { name: 'checks_cmd', label: 'Checks command', placeholder: 'npm test && npm run lint', defaultValue: 'none (skip checks)' },
     ],
     anatomy: [
       { label: 'PR-template discovery order', explanation: 'Respects repository PR templates automatically and halts cleanly when multiple conflict.' },

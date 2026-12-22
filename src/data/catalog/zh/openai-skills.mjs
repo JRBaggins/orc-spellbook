@@ -225,7 +225,7 @@ PR 编号、URL 或当前分支：{{pr_ref}}
 {{artifact_dir}}
 
 使用 CLI 优先的 \`playwright-cli\` 命令完成自动化（除非明确要求，否则不要改写成 \`@playwright/test\` 文件）：
-1. 前置检查：先确认 \`npx\` 可用（\`command -v npx\`）；若缺失则暂停并提供 Node/npm 安装步骤。
+1. 前置检查：先确认 \`playwright-cli\` 已在 PATH 中可用（\`command -v playwright-cli\`）；若缺失则先暂停并请用户安装 \`playwright-cli\`（或经确认后改用 \`npx\` 调用——先以 \`command -v npx\` 校验，若 \`npx\` 也缺失则提供 Node/npm 安装步骤），不要直接执行后续浏览器命令。
 2. 最小闭环：
    - \`playwright-cli open "$url"\`——从上方请求中单独提取 URL，安全绑定为 shell 变量 \`url\`（用 POSIX 单引号转义，防止查询参数或空格拆断；需要肉眼观察时加 \`--headed\`）
    - \`playwright-cli snapshot\` 获取稳定的元素引用（如 \`e3\`、\`e15\`）
@@ -844,13 +844,13 @@ PR 编号、URL 或当前分支：{{pr_ref}}
 仅在用户明确要求一键发 PR 时执行：
 1. 前置校验：检查 \`gh --version\` 与 \`gh auth status\`，任一失败即停止并提示安装或登录。
 2. 分支处理：若在 main/master/默认分支，基于上方变更描述生成合法的 kebab-case 分支名 \`$slug\`，用 \`git check-ref-format --branch "$slug"\` 校验后执行 \`git checkout -b "$slug"\`；否则留在当前分支。
-3. 核对 \`git status -sb\`，暂存改动，用简短描述提交，并运行 {{checks_cmd}}（若缺依赖失败则补装后重跑一次）。
+3. 核对 \`git status -sb\`，暂存改动，用简短描述提交；若上方提供了检查命令（非空且非“无（跳过检查）”），则执行该命令（若缺依赖失败则补装后重跑一次），否则跳过检查。
 4. 追踪推送：\`git push -u origin $(git branch --show-current)\`。
 5. 在 GitHub 支持的全部位置发现 PR 模板：仓库根目录、\`.github/\` 与 \`docs/\`（大小写不敏感匹配 \`pull_request_template.md\` 或 \`PULL_REQUEST_TEMPLATE/\` 下的 \`*.md\`）；若发现多个模板则停下询问选哪个。
 6. 先确定目标 \`$base_repo\`（\`owner/repo\`）、\`$base_branch\`、\`$head_owner\`、\`$head_repo\` 与已推送的 \`$branch\`，再执行 \`gh pr list --repo "$base_repo" --head "$branch" --base "$base_branch" --state open --limit 100 --json number,isDraft,url,headRepository,headRepositoryOwner\`（须用不含 owner 的 \`$branch\`）。若返回满 100 条则改用 GraphQL/REST 分页或停下确认（严禁误判为无匹配）；严格按 \`headRepositoryOwner\`、\`headRepository\` 与 base 分支过滤（命中多个即停下询问）。先将含真实换行的 PR 标题与正文写入临时文件（填好模板、写清 Why / What Changed、关联 Issue 且不自引用，编辑时保留原有有效背景）：命中唯一 open PR 则执行 \`gh pr edit "$pr_number" --repo "$base_repo" --title "$title" --body-file "$body_file"\`（保留草稿/就绪状态）；无匹配则用 \`GH_PROMPT_DISABLED=1 GIT_TERMINAL_PROMPT=0 gh pr create --repo "$base_repo" --draft --head "$head_ref" --base "$base_branch" --title "$title" --body-file "$body_file"\` 非交互创建草稿（同仓传 \`$branch\`，个人 fork 传 \`$head_owner:$branch\`；组织 fork 因 \`gh pr create --head\` 不支持组织 owner 应停下改用网页或 REST API 创建）。`,
     variables: [
       { name: 'change_summary', label: '变更摘要', placeholder: 'fix-retry-backoff-jitter' },
-      { name: 'checks_cmd', label: '检查命令', placeholder: 'npm test && npm run lint' },
+      { name: 'checks_cmd', label: '检查命令', placeholder: 'npm test && npm run lint', defaultValue: '无（跳过检查）' },
     ],
     anatomy: [
       { label: 'PR 模板自动发现', explanation: '遵循仓库既定模板顺序，遇到多模板冲突时主动停下确认。' },

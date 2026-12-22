@@ -38,7 +38,7 @@ export const ADDY_OSMANI_ZH = {
 **强制停顿门禁：** 总结规格、列出 Open Questions、请我批准或修订，然后**立刻结束本轮对话**。未经我在后续轮次批准，严禁规划或写代码。`,
     variables: [
       { name: 'initiative', label: '项目或功能', placeholder: '为 Webhook 投递增加指数退避重试与死信队列查看。' },
-      { name: 'existing_context', label: '现有规格或说明', placeholder: '无（全新 V1），或填已上线规格路径以编写增量 Delta。' },
+      { name: 'existing_context', label: '现有规格或说明', placeholder: '无（全新 V1），或填已上线规格路径以编写增量 Delta。', defaultValue: '无（全新 V1）' },
     ],
     anatomy: [
       { label: '阶段 0 能力映射表', explanation: '当需求捆绑多个独立模块时提前拆清边界，避免写出庞杂单体规格。' },

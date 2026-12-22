@@ -615,7 +615,7 @@ Rules:
 - No warnings, preamble, or trailing notes.`,
     variables: [
       { name: 'input_text', label: 'Input reflection or essay', placeholder: 'Paste journal rant, postmortem reaction, or tough news excerpt...' },
-      { name: 'personal_context', label: 'Personal context', placeholder: 'Solo builder aiming to ship consistent useful tools.' },
+      { name: 'personal_context', label: 'Personal context', placeholder: 'Solo builder aiming to ship consistent useful tools.', defaultValue: 'none' },
     ],
     anatomy: [
       { label: 'Escalation ladder', explanation: 'Shows how a small annoyance snowballs into a sweeping defeatist lens.' },
@@ -888,10 +888,10 @@ Rules: Never invent prices or turn missing counters into zero. Report unsupporte
 2. **Wall-clock**: State timestamp fields and units. Report top 5 longest turns and any gap >10 minutes between consecutive events (classify idle / subagent wait / human wait only when evidenced).
 3. **Largest tool results**: Measure raw records before truncating; list top 10 by size with tool and turn.
 4. **Compactions**: Count and locate each compaction event, noting before/after counters and active task.
-5. **Associated sessions & summary**: Report usage, duration, and dispatching turn per subagent. Identify which turns, tools, or repeats dominate totals—without speculating beyond transcript facts.`,
+5. **Associated sessions & summary**: Report usage, duration, and dispatching turn per subagent (skip per-subagent breakdown if associated subagents is "none"). Identify which turns, tools, or repeats dominate totals—without speculating beyond transcript facts.`,
     variables: [
       { name: 'transcript_path', label: 'Primary transcript path', placeholder: '/path/to/main-session.jsonl' },
-      { name: 'subagent_paths', label: 'Subagent transcript paths', placeholder: 'List paths or "none"' },
+      { name: 'subagent_paths', label: 'Subagent transcript paths', placeholder: 'List paths or "none"', defaultValue: 'none' },
     ],
     anatomy: [
       { label: 'Counter-semantics check', explanation: 'Prevents double-counting cumulative token logs or zeroing missing data.' },

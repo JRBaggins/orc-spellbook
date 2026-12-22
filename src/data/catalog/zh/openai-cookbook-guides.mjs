@@ -679,7 +679,7 @@ Few-shot 示例（可选）：
 - 一份可直接复制运行的获胜模式提示词（若需解释“为什么”，附带分步推理开关句）。`,
     variables: [
       { name: 'task_goal', label: '任务目标', placeholder: '按统一格式从文学引语中抽取作者姓名。' },
-      { name: 'sample_input', label: '输入样例', placeholder: '引语：“……” —— 特德·姜' },
+      { name: 'sample_input', label: '输入样例', placeholder: '引语：“……” —— 特德·姜', defaultValue: '暂未提供' },
     ],
     anatomy: [
       { label: '四类经典控制杠杆', explanation: '帮新手跳出只会写长段指令的思维定式。' },

@@ -226,6 +226,8 @@ test('localized zh-CN catalog overlays every built-in prompt and preserves varia
     assert.equal(pwDefs.find((d) => d.name === 'artifact_dir')?.defaultValue, 'output/playwright/');
     const pwBlank = renderPromptTemplate(pw.prompt, {}, pwDefs);
     assert.ok(!pwBlank.unfilled.includes('artifact_dir') && pwBlank.text.includes('\noutput/playwright/\n'), `${label} Playwright artifact_dir default must resolve`);
+    assert.ok(pwBlank.text.includes('command -v playwright-cli'), `${label} Playwright Step 1 must check command -v playwright-cli`);
+    assert.equal(pwBlank.text.includes('verify `npx` is available'), false, `${label} Playwright must not rely solely on bare npx check`);
     const pwRes = renderPromptTemplate(pw.prompt, { flow_goal: 'https://localhost:3000/login — sign in and verify dashboard' }, pwDefs);
     assert.ok(pwRes.text.includes('playwright-cli open "$url"') && !pwRes.text.includes('open https://localhost:3000/login'), `${label} Playwright must invoke playwright-cli open "$url"`);
 
@@ -250,15 +252,69 @@ test('localized zh-CN catalog overlays every built-in prompt and preserves varia
     assert.ok(vcRes.text.includes('vercel deploy "$project_path" -y') && !vcRes.text.includes('vercel deploy ./Demo App -y'), `${label} Vercel deploy must quote project path via $project_path`);
 
     // Verify optional blank fields resolve cleanly without literal {{...}} tokens.
-    for (const [id, varName] of [
+    const optionalPairs = [
       ['oai-skill-gh-address-comments', 'selected_comments'],
       ['oai-skill-sentry-triage', 'sentry_target'],
       ['cc-plug-security-threat-model', 'owner_answers'],
       ['cc-plug-security-threat-model', 'existing_findings'],
-    ]) {
+      ['cc-cb-text-to-sql-safe', 'error_feedback'],
+      ['cc-cb-frontend-aesthetics', 'theme_direction'],
+      ['cc-cb-vision-best-practices', 'reference_labels'],
+      ['cc-cb-knowledge-graph-extract', 'known_entities'],
+      ['cc-cma-memory-organizer', 'run_preferences'],
+      ['cc-plug-code-explorer', 'focus_angle'],
+      ['cc-plug-skill-comparator', 'expectations'],
+      ['oai-cb-work-with-llms', 'sample_input'],
+      ['oai-cb-codex-repair-loops', 'remaining_delta'],
+      ['oai-skill-yeet-ship', 'checks_cmd'],
+      ['retro-sp-cost-time-audit', 'subagent_paths'],
+      ['retro-fabric-better-frame', 'personal_context'],
+      ['fab-improve-prompt', 'target_goal'],
+      ['fab-write-pull-request', 'pr_context'],
+      ['fab-analyze-logs', 'service_context'],
+      ['fab-create-threat-scenarios', 'assets_and_defenses'],
+      ['fab-humanize-prose', 'target_voice'],
+      ['cc-skill-internal-comms', 'comm_type'],
+      ['oai-codex-gpt51-max-frontend', 'design_system_note'],
+      ['cc-int-compact-9-section', 'compact_focus'],
+      ['cc-int-autodream-consolidate', 'extra_context'],
+      ['cc-int-cmd-review', 'pr_number'],
+      ['cc-int-skill-remember', 'focus'],
+      ['cc-int-agent-plan', 'perspective'],
+      ['addy-spec-driven-development', 'existing_context'],
+      ['leader-thariq-subagent-entropy-split', 'available_skills'],
+    ];
+    for (const [id, varName] of optionalPairs) {
       const target = list.find((p) => p.id === id);
       const renderedBlank = renderPromptTemplate(target.prompt, {}, resolveVariableDefs(target));
       assert.ok(!renderedBlank.unfilled.includes(varName) && !renderedBlank.text.includes(`{{${varName}}}`), `${label} ${id}.${varName} must resolve default when blank`);
+    }
+
+    // Verify sentinel-aware conditional instructions and safe CLI variable bindings.
+    const sqlPrompt = list.find((p) => p.id === 'cc-cb-text-to-sql-safe');
+    const sqlBlank = renderPromptTemplate(sqlPrompt.prompt, {}, resolveVariableDefs(sqlPrompt));
+    const sqlSentinel = label === 'EN' ? 'none (first attempt)' : ZH_SAMPLES.sqlFirstAttemptSentinel;
+    assert.ok(sqlBlank.text.includes(sqlSentinel) && sqlBlank.text.includes(`"${sqlSentinel}"`) || (label === 'ZH' && sqlBlank.text.includes(sqlSentinel)), `${label} SQL prompt must recognize first-attempt sentinel`);
+
+    const yeet = list.find((p) => p.id === 'oai-skill-yeet-ship');
+    const yeetBlank = renderPromptTemplate(yeet.prompt, {}, resolveVariableDefs(yeet));
+    const yeetSentinel = label === 'EN' ? 'none (skip checks)' : ZH_SAMPLES.yeetSkipChecksSentinel;
+    assert.equal(yeet.prompt.match(/\{\{checks_cmd\}\}/g)?.length, 1, `${label} yeet checks_cmd must appear once (never in Step 3 command slot)`);
+    assert.ok(yeetBlank.text.includes(yeetSentinel), `${label} yeet must guard skip-checks sentinel`);
+
+    const rev = list.find((p) => p.id === 'cc-int-cmd-review');
+    const revBlank = renderPromptTemplate(rev.prompt, {}, resolveVariableDefs(rev));
+    const revSentinel = label === 'EN' ? 'none (list open PRs)' : ZH_SAMPLES.reviewListPrSentinel;
+    assert.ok(revBlank.text.includes('"$pr_num"') && revBlank.text.includes(revSentinel), `${label} /review must bind $pr_num safely and recognize list-open-PR sentinel`);
+
+    const judge = list.find((p) => p.id === 'oai-cb-custom-llm-judge');
+    assert.ok(judge.prompt.includes('D -> B -> A -> E -> C'), `${label} A-E judge must define strict D -> B -> A -> E -> C precedence`);
+    if (label === 'EN') {
+      assert.ok(judge.prompt.includes('mixed omission + addition'), 'EN judge must cover mixed omission + unsupported claims under (B)');
+      assert.ok(judge.prompt.includes('benign peripheral differences'), 'EN judge must separate (E) from (C)');
+    } else {
+      assert.ok(judge.prompt.includes(ZH_SAMPLES.judgeMixedCoverage), 'ZH judge must cover mixed omission + unsupported claims under (B)');
+      assert.ok(judge.prompt.includes(ZH_SAMPLES.judgeNonSubstantive), 'ZH judge must separate (E) from (C)');
     }
 
     const inst = list.find((p) => p.id === 'oai-skill-skill-installer');
@@ -266,6 +322,36 @@ test('localized zh-CN catalog overlays every built-in prompt and preserves varia
     assert.equal(instDefs.find((d) => d.name === 'source_spec')?.defaultValue, 'openai/skills skills/.curated');
     const instBlank = renderPromptTemplate(inst.prompt, {}, instDefs);
     assert.ok(!instBlank.unfilled.includes('source_spec') && instBlank.text.includes('\nopenai/skills skills/.curated\n'), `${label} Skill installer source_spec default must resolve`);
+  }
+
+  // Universal optional-variable guard across all 528 EN & ZH prompts.
+  const enOptRe = /\((optional|if applicable|blank to|or leave flexible|or none)\)|\boptional\b|\bleave blank\b|\bif blank\b|\bif applicable\b/i;
+  for (let i = 0; i < en.prompts.length; i++) {
+    const ep = en.prompts[i];
+    const zp = zh.prompts[i];
+    const eDefs = resolveVariableDefs(ep);
+    const zDefs = resolveVariableDefs(zp);
+    const eLines = ep.prompt.split('\n');
+    const zLines = zp.prompt.split('\n');
+    for (let j = 0; j < ep.variables.length; j++) {
+      const ev = ep.variables[j];
+      const zv = zp.variables[j];
+      const tok = `{{${ev.name}}}`;
+      const eLineHit = eLines.some((line, idx) => line.includes(tok) && (enOptRe.test(line) || (idx > 0 && enOptRe.test(eLines[idx - 1]) && !eLines[idx - 1].includes('{{'))));
+      const zLineHit = zLines.some((line, idx) => line.includes(tok) && (ZH_SAMPLES.zhOptionalLabelRe.test(line) || (idx > 0 && ZH_SAMPLES.zhOptionalLabelRe.test(zLines[idx - 1]) && !zLines[idx - 1].includes('{{'))));
+      // Required compound fields that merely list optional sub-items in parentheses (e.g. plugin location & optional folders) are excluded.
+      const isRequiredCompound = ep.id === 'oai-skill-plugin-creator' && ev.name === 'location_and_components';
+      const enAdvertisesOpt = enOptRe.test(ev.label || '') || enOptRe.test(ev.placeholder || '') || eLineHit;
+      const zhAdvertisesOpt = ZH_SAMPLES.zhOptionalLabelRe.test(zv?.label || '') || ZH_SAMPLES.zhOptionalLabelRe.test(zv?.placeholder || '') || zLineHit;
+      if (!isRequiredCompound && (enAdvertisesOpt || zhAdvertisesOpt)) {
+        assert.ok(ev.defaultValue && ev.defaultValue.trim().length > 0, `${ep.id}.${ev.name} advertises optionality in EN/ZH but lacks EN defaultValue`);
+        assert.ok(zv?.defaultValue && zv.defaultValue.trim().length > 0, `${zp.id}.${zv?.name} advertises optionality in EN/ZH but lacks ZH defaultValue`);
+        const er = renderPromptTemplate(ep.prompt, {}, eDefs);
+        const zr = renderPromptTemplate(zp.prompt, {}, zDefs);
+        assert.ok(!er.unfilled.includes(ev.name) && !er.text.includes(tok), `${ep.id}.${ev.name} must not leave literal token when blank in EN`);
+        assert.ok(!zr.unfilled.includes(zv.name) && !zr.text.includes(tok), `${zp.id}.${zv.name} must not leave literal token when blank in ZH`);
+      }
+    }
   }
 
   const zhReview = zh.prompts.find((p) => p.id === 'oai-codex-findings-review');

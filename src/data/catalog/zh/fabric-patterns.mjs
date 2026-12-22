@@ -116,12 +116,12 @@ export const FABRIC_PATTERNS_ZH = {
 3. 拆分复杂任务：将巨型单体请求拆为可串联的子步骤。
 4. 留出推理空间：要求在最终裁决前先做简要核验或分步推演。
 5. 按需补入具体少样本示例以稳住格式或语调。
-6. 严格尊重 {{target_goal}}，拒绝画蛇添足。
+6. 若上方提供了目标约束或输出格式（非“暂未指定”），严格遵守且拒绝画蛇添足。
 
 只输出改进后的提示词本身（干净 Markdown），不要附带开场白、解说或元备注，以便直接投喂给 LLM。`,
     variables: [
       { name: 'draft_prompt', label: '提示词草稿', placeholder: '总结这份 PDF 并告诉我它对我们团队有没有用。' },
-      { name: 'target_goal', label: '目标约束', placeholder: '严格输出 5 条带页码引用的高管摘要，并标出未知项。' },
+      { name: 'target_goal', label: '目标约束', placeholder: '严格输出 5 条带页码引用的高管摘要，并标出未知项。', defaultValue: '暂未指定' },
     ],
     anatomy: [
       { label: '六策略浓缩清单', explanation: '把经典提示工程方法沉淀为可重复执行的改写框架。' },
@@ -309,16 +309,16 @@ __CREATE_CODING_FEATURE_FILE_CHANGES__
 补充上下文（关联 Issue、动机、已跑测试）：
 {{pr_context}}
 
-以资深工程师身份严格依据 {{branch_diff}} 与 {{pr_context}} 撰写对项目新人也清晰易懂的 Markdown PR 描述：
+以资深工程师身份严格依据上方分支 diff 及补充上下文（若非“暂未提供”）撰写对项目新人也清晰易懂的 Markdown PR 描述：
 1. **Title**：准确概括净变更的简短标题。
 2. **Summary / Why**：解决什么问题及为何选择当前方案。
 3. **Key Changes**：按模块/文件归类（准确区分新增、修改、移动、重命名与删除）。
 4. **Potential Risks & Edge Cases**：坦诚列出需要评审人重点盯防的微妙 Bug、兼容风险或回归面。
-5. **Test Plan**：列明已执行测试（仅限 {{pr_context}} 真实提到的）及建议人工复核的步骤。
+5. **Test Plan**：列明已执行测试（仅限补充上下文真实提到的测试；若为“暂未提供”，请注明未提供测试结果）及建议人工复核的步骤。
 6. **Additional Notes**：迁移、回滚提示或后续跟进项（如有）。`,
     variables: [
       { name: 'branch_diff', label: '相对 main 的 diff', placeholder: '在此粘贴 `git --no-pager diff main` 输出...' },
-      { name: 'pr_context', label: 'Issue 与测试上下文', placeholder: '修复 #418；已运行 `npm test`（84 项全部通过）。' },
+      { name: 'pr_context', label: 'Issue 与测试上下文', placeholder: '修复 #418；已运行 `npm test`（84 项全部通过）。', defaultValue: '暂未提供' },
     ],
     anatomy: [
       { label: '坦诚风险自查', explanation: '直接替评审人指路最可能藏 Bug 的角落，拒绝报喜不报忧。' },
@@ -397,7 +397,7 @@ __CREATE_CODING_FEATURE_FILE_CHANGES__
 可选服务上下文（组件名、正常基线）：
 {{service_context}}
 
-以资深 SRE 视角围绕 {{service_context}} 分析 {{log_data}}。严守数据纪律：只说日志里能证实的内容，禁止无关泛论、主观臆测或无依据猜测。
+以资深 SRE 视角分析上方日志切片（若服务上下文非“暂未提供”，则结合其基线判断）。严守数据纪律：只说日志里能证实的内容，禁止无关泛论、主观臆测或无依据猜测。
 
 输出结构：
 1. **Timeline & Anomalies**：异常条目、报错脉冲、超时/延迟集群、重启或状态跳转，必须引用日志中的精确时间戳与次数。
@@ -406,7 +406,7 @@ __CREATE_CODING_FEATURE_FILE_CHANGES__
 4. **Data-Driven Recommendations**：按优先级给出紧扣日志证据的改进建议或下一步验证动作（尚需确认的假设必须明标为待验证）。`,
     variables: [
       { name: 'log_data', label: '原始日志', placeholder: '在此粘贴带时间戳的服务端或应用日志...' },
-      { name: 'service_context', label: '服务背景', placeholder: 'api-gateway Pod，UTC 14:00-14:30 发布滚动更新期间' },
+      { name: 'service_context', label: '服务背景', placeholder: 'api-gateway Pod，UTC 14:00-14:30 发布滚动更新期间', defaultValue: '暂未提供' },
     ],
     anatomy: [
       { label: '严格日志锚定', explanation: '禁止空喊“建议加强监控”，每条结论都要指向真实日志行。' },
@@ -465,7 +465,7 @@ __CREATE_CODING_FEATURE_FILE_CHANGES__
 4. **Top 3 Proportionate Controls**：当下最划算的三项减险动作。`,
     variables: [
       { name: 'target_scenario', label: '目标场景或系统', placeholder: '独立开发者上线付费 CLI 工具，用 Stripe 发授权并用 GitHub 分发版本。' },
-      { name: 'assets_and_defenses', label: '资产与已有防护', placeholder: '签名私钥、客户邮箱、Stripe Webhook；GitHub 已开 2FA。' },
+      { name: 'assets_and_defenses', label: '资产与已有防护', placeholder: '签名私钥、客户邮箱、Stripe Webhook；GitHub 已开 2FA。', defaultValue: '暂未指定' },
     ],
     anatomy: [
       { label: '概率现实主义', explanation: '压制恐慌式威胁膨胀，优先解决最容易真正发生的口令与配置问题。' },
@@ -779,7 +779,7 @@ ___
 只输出重写后的正文，不加“以下是修改版”等任何前缀或解说。`,
     variables: [
       { name: 'draft_text', label: '待改写初稿', placeholder: '在此粘贴生硬或 AI 生成的草稿文本...' },
-      { name: 'target_voice', label: '目标读者/语感', placeholder: '读内部备忘录的聪明同事' },
+      { name: 'target_voice', label: '目标读者/语感', placeholder: '读内部备忘录的聪明同事', defaultValue: '清醒理性的普通读者' },
     ],
     anatomy: [
       { label: 'AI 腔精准拔除', explanation: '直击套话过渡、浮夸修饰与千篇一律的句首模式。' },

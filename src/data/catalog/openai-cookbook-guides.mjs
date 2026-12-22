@@ -886,7 +886,7 @@ Deliverables:
 - Ready-to-copy prompt drafted in the winning mode (plus optional step-by-step reasoning toggle if the task needs "why" explanations).`,
     variables: [
       { name: 'task_goal', label: 'Task goal', placeholder: 'Extract author names from literary quotes in an exact uniform format.' },
-      { name: 'sample_input', label: 'Sample input', placeholder: 'Quote: "..." - Ted Chiang' },
+      { name: 'sample_input', label: 'Sample input', placeholder: 'Quote: "..." - Ted Chiang', defaultValue: 'none provided' },
     ],
     anatomy: [
       { label: 'Four classic levers', explanation: 'Distinguishes instruction, completion priming, scenario play, and demonstration clearly.' },

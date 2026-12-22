@@ -932,7 +932,7 @@ Recalculate via LibreOffice so cached values populate; verify ZERO formula error
     whenToUse: 'Writing weekly Progress/Plans/Problems updates, company newsletters, FAQ answers, leadership notes, or incident summaries.',
     avoidWhen: 'External legal contracts, PR releases, or technical RFCs needing deep design critique.',
     prompt: `Draft this internal communication:
-Type (auto-detect if blank): {{comm_type}}
+Type (auto-detect if blank or "auto-detect"): {{comm_type}}
 Audience: {{audience}}
 
 Raw notes / facts:
@@ -948,7 +948,7 @@ Workflow:
 2. **Ground strictly in supplied facts**: Flag missing metrics, owners, or dates as \`[TBD]\` instead of inventing them.
 3. **Executive scannability**: Lead with the takeaway, use crisp active-voice bullets, cut corporate fluff, and match the audience's altitude.`,
     variables: [
-      { name: 'comm_type', label: 'Communication type', placeholder: '3P update / newsletter / FAQ / incident report' },
+      { name: 'comm_type', label: 'Communication type', placeholder: '3P update / newsletter / FAQ / incident report', defaultValue: 'auto-detect' },
       { name: 'audience', label: 'Target audience', placeholder: 'Engineering leadership & partner product teams' },
       { name: 'raw_notes', label: 'Raw bullet notes', placeholder: 'Paste raw commits, Slack notes, metrics, or incident timeline...' },
     ],

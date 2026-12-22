@@ -55,14 +55,14 @@ Scope rules:
 Rules & issue taxonomy:
 {{rules_and_taxonomy}}
 
-Previous validation delta (empty on Iteration 1):
+Previous validation delta (empty or "none (initial run)" on Iteration 1):
 {{remaining_delta}}
 
 Phase 1 — Review (read-only):
 Inspect the artifact and emit structured findings (\`id\`, \`severity\`, \`location\`, \`issue_type\`, \`evidence\`). Do NOT mutate the original file.
 
 Phase 2 — Repair (working copy only):
-Apply focused edits solely addressing confirmed findings and \`remaining_delta\`. Preserve valid working sections and guard against symlinks or out-of-scope paths.
+Apply focused edits solely addressing confirmed findings and any non-empty \`remaining_delta\` (ignore "none (initial run)"). Preserve valid working sections and guard against symlinks or out-of-scope paths.
 
 Phase 3 — Validate:
 Execute real checks against \`{{working_copy_path}}\` and emit the new \`remaining_delta[]\` plus \`PASS\` or \`CONTINUE\` status.`,
@@ -71,7 +71,7 @@ Execute real checks against \`{{working_copy_path}}\` and emit the new \`remaini
       { name: 'artifact_path', label: 'Source artifact path', placeholder: 'docs/examples/quickstart.ipynb' },
       { name: 'working_copy_path', label: 'Isolated copy path', placeholder: 'runs/iter-1/updated.ipynb' },
       { name: 'rules_and_taxonomy', label: 'Business rules & issue types', placeholder: 'Deprecated API usage, missing imports, invalid schema fields, broken runtime cells.' },
-      { name: 'remaining_delta', label: 'Prior validation delta', placeholder: 'None (initial run)' },
+      { name: 'remaining_delta', label: 'Prior validation delta', placeholder: 'None (initial run)', defaultValue: 'none (initial run)' },
     ],
     anatomy: [
       { label: 'Judgment vs proof split', explanation: 'Review proposes candidate issues, Repair patches a copy, and Validate supplies real runtime evidence.' },
@@ -396,12 +396,12 @@ Propose concrete **pass/fail** graders (prefer deterministic checks where possib
 
 First write a brief step-by-step reasoning trace (\`reasoning\`) verifying every factual claim in \`[Submission]\` against \`[Expert]\`. Do NOT announce your letter choice upfront.
 
-Then select exactly ONE classification (\`choice\`):
-- \`(A)\` Submitted answer is a **subset** of the expert answer and fully consistent (score: 0.5)
-- \`(B)\` Submitted answer is a **superset** adding unverified extra claims (score: 0 — hallucination risk)
-- \`(C)\` Submitted answer contains **all the same** facts (score: 1)
-- \`(D)\` **Disagreement / conflict** with the expert answer (score: 0)
-- \`(E)\` Differs only in non-substantive wording (score: 1)
+Then select exactly ONE classification (\`choice\`) using the FIRST matching rule in strict precedence order **D -> B -> A -> E -> C** (covering every possible factual relationship with zero overlap):
+- \`(D)\` **Contradiction** (score: 0): Submission directly contradicts any factual claim in \`[Expert]\` (regardless of omissions or extra claims).
+- \`(B)\` **Unsupported / Extra Claims** (score: 0 — hallucination risk): No contradiction, and submission introduces one or more substantive factual claims not supported by \`[Expert]\` — whether it covers all expert facts (pure superset) OR omits some expert facts while adding unsupported claims (mixed omission + addition).
+- \`(A)\` **Consistent Subset / Incomplete** (score: 0.5): No contradiction and no unsupported factual claims, but submission omits one or more substantive facts present in \`[Expert]\`.
+- \`(E)\` **Factually Equivalent with Non-Substantive Differences** (score: 1): No contradictions, omissions, or unsupported factual claims; covers all expert facts, but adds benign peripheral differences (e.g., harmless framing, rounding within tolerance, or minor formatting/caveat notes) beyond pure paraphrasing.
+- \`(C)\` **Exact / Direct Paraphrase Match** (score: 1): No contradictions, omissions, unsupported claims, or extraneous peripheral additions; states the exact same substantive facts as \`[Expert]\` (verbatim or via direct synonymous paraphrase).
 
 Return JSON: \`{ "reasoning": "...", "choice": "A|B|C|D|E" }\`.`,
     variables: [
@@ -411,7 +411,7 @@ Return JSON: \`{ "reasoning": "...", "choice": "A|B|C|D|E" }\`.`,
     ],
     anatomy: [
       { label: 'Classify over rate', explanation: 'Discrete A-E factual relationships eliminated the blurry middle-score drift of 1-10 numeric judges.' },
-      { label: 'Superset penalty (B=0)', explanation: 'Explicitly catches plausible-sounding invented extras as hallucinations.' },
+      { label: 'Strict precedence & hallucination penalty (B=0)', explanation: 'Precedence D -> B -> A -> E -> C eliminates C/E overlap and penalizes both pure supersets and mixed omission + unsupported-claim answers as B=0.' },
       { label: 'Reason-before-choice', explanation: 'Step-by-step comparison before emitting `choice` sharply improves judge reliability.' },
     ],
     tags: ['openai-cookbook', 'llm-as-a-judge', 'hallucination', 'evals', 'classification'],

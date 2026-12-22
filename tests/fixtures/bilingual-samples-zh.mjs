@@ -19,5 +19,11 @@ export const ZH_SAMPLES = {
   vercelAuthGuard: '必须停下并先取得明确的生产发布授权',
   vercelMismatchGuard: '未关联、项目/团队身份缺失或不一致',
   vercelFallbackGate: '严禁自动绕过第 2 步',
+  zhOptionalLabelRe: /（可选）|（如有）|（若适用）|（留空|（也可留空|（或填无|留空则|填写“无”/,
+  sqlFirstAttemptSentinel: '无（首次尝试）',
+  yeetSkipChecksSentinel: '无（跳过检查）',
+  reviewListPrSentinel: '无（列出当前打开的 PR）',
+  judgeMixedCoverage: '遗漏部分专家事实同时夹带无依据新增',
+  judgeNonSubstantive: '无害外围差异',
   legacyZhSearchTerms: ['缓存优化', '盲审循环', '提示词优化'],
 };

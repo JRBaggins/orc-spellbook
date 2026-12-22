@@ -594,7 +594,7 @@ Output:
 - Exact copy-ready prompt brief, preloaded skills, workspace mode (\`inherit\` vs isolated branch/worktree), and return contract for each subagent.`,
     variables: [
       { name: 'complex_goal', label: 'Complex task', placeholder: 'Audit auth, billing, and webhook modules for race conditions before v2 launch.' },
-      { name: 'available_skills', label: 'Skills to preload', placeholder: 'security-and-hardening, code-review-and-quality, source-audit' },
+      { name: 'available_skills', label: 'Skills to preload', placeholder: 'security-and-hardening, code-review-and-quality, source-audit', defaultValue: 'none specified' },
     ],
     anatomy: [
       { label: 'Entropy containment', explanation: 'Prevents 50 tool calls of exploration noise from poisoning final synthesis quality.' },

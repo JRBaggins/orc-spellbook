@@ -45,7 +45,7 @@ Anti-rationalization guardrails:
 **Stop gate (mandatory):** Summarize the spec, list Open Questions, ask for approval or edits, and **END YOUR TURN IMMEDIATELY**. Do not start planning or implementation until I approve in a later turn.`,
     variables: [
       { name: 'initiative', label: 'Project or feature', placeholder: 'Add webhook delivery retries with exponential backoff and DLQ inspection.' },
-      { name: 'existing_context', label: 'Existing spec or repo notes', placeholder: 'None (new V1), or path to shipped spec for a delta spec.' },
+      { name: 'existing_context', label: 'Existing spec or repo notes', placeholder: 'None (new V1), or path to shipped spec for a delta spec.', defaultValue: 'none (new V1)' },
     ],
     anatomy: [
       { label: 'Phase 0 capability map', explanation: 'Prevents monolithic specs when one request bundles independently testable modules with separate consumers.' },

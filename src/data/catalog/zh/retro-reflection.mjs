@@ -464,7 +464,7 @@ export const RETRO_REFLECTION_ZH = {
 - 无警告、无铺垫、无尾注。`,
     variables: [
       { name: 'input_text', label: '输入反思或文章', placeholder: '粘贴吐槽日记、复盘情绪记录或棘手新闻片段……' },
-      { name: 'personal_context', label: '个人背景', placeholder: '独立开发者，希望持续打造有用的小工具。' },
+      { name: 'personal_context', label: '个人背景', placeholder: '独立开发者，希望持续打造有用的小工具。', defaultValue: '无' },
     ],
     anatomy: [
       { label: '消极升级阶梯', explanation: '照见一件小烦心事如何滑向全面宿命论。' },
@@ -666,10 +666,10 @@ export const RETRO_REFLECTION_ZH = {
 2. **墙钟耗时**：说明时间戳字段与单位。汇报耗时最长的 5 轮及连续事件间超过 10 分钟的空白间隔（仅在有证据时区分空闲 / 等待子 Agent / 等待人类）。
 3. **最大工具返回**：截断前先量取原始记录大小，列出体积前 10 的工具输出及其工具名与轮次。
 4. **压缩事件（Compactions）**：计数并定位每次压缩，记录前后计数器及当时正在执行的任务。
-5. **关联子会话与主导项汇总**：列出每个子会话用量、耗时与派发轮次，指明主导总消耗的轮次、工具或重复项——绝不做超出记录的猜测。`,
+5. **关联子会话与主导项汇总**：列出每个子会话用量、耗时与派发轮次（若关联子会话为“无”则跳过子会话拆解），指明主导总消耗的轮次、工具或重复项——绝不做超出记录的猜测。`,
     variables: [
       { name: 'transcript_path', label: '主 Transcript 路径', placeholder: '/path/to/main-session.jsonl' },
-      { name: 'subagent_paths', label: '子 Agent Transcript 路径', placeholder: '列出路径或填写“无”' },
+      { name: 'subagent_paths', label: '子 Agent Transcript 路径', placeholder: '列出路径或填写“无”', defaultValue: '无' },
     ],
     anatomy: [
       { label: '计数器语义校验', explanation: '防止累加值被重复相加或缺失值被静默清零。' },

@@ -703,7 +703,7 @@ openpyxl 与格式规范：
     whenToUse: '撰写每周 Progress/Plans/Problems、团队简报、FAQ 答疑、项目进度或事故说明。',
     avoidWhen: '外部法务合同、新闻公关稿或需要深度架构评审的技术 RFC。',
     prompt: `请起草以下内部沟通文档：
-类型（留空则自动识别）：{{comm_type}}
+类型（未指定或为“自动识别”时自动判断）：{{comm_type}}
 目标读者：{{audience}}
 
 原始素材/笔记：
@@ -719,7 +719,7 @@ openpyxl 与格式规范：
 2. **严格忠于素材**：缺失的数据、负责人或日期标 \`[TBD]\`，禁止脑补编造。
 3. **高管可扫读表达**：结论置顶，主动语态短句要点，删掉职场套话，信息颗粒度匹配读者视角。`,
     variables: [
-      { name: 'comm_type', label: '沟通类型', placeholder: '3P 更新 / 简报 / FAQ / 事故报告' },
+      { name: 'comm_type', label: '沟通类型', placeholder: '3P 更新 / 简报 / FAQ / 事故报告', defaultValue: '自动识别' },
       { name: 'audience', label: '目标读者', placeholder: '工程管理层与协作产品团队' },
       { name: 'raw_notes', label: '原始笔记', placeholder: '粘贴提交记录、群聊摘录、数据或故障时间线...' },
     ],

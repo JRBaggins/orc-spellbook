@@ -224,7 +224,7 @@ Finish with ONE single-line JSON object and nothing else:
     variables: [
       { name: 'mem_dir', label: 'Memory directory path', placeholder: './memory' },
       { name: 'files_snapshot', label: 'Memory files snapshot', placeholder: 'Paste filenames, frontmatter, and _index.md contents.' },
-      { name: 'run_preferences', label: 'Run preferences (optional)', placeholder: 'Keep dated entries in ISO format; prefer kebab-case slugs.' },
+      { name: 'run_preferences', label: 'Run preferences (optional)', placeholder: 'Keep dated entries in ISO format; prefer kebab-case slugs.', defaultValue: 'none' },
     ],
     anatomy: [
       { label: 'Copy-verify-stub protocol', explanation: 'Prevents data loss during merges because old files are stubbed only after read-back verification.' },
@@ -752,7 +752,7 @@ Output format (cite exact \`file:line\` everywhere — no edits):
 - Strengths, risks, and **Essential Files to Read** (ranked top 5-10 with 1-line reason each).`,
     variables: [
       { name: 'target_feature', label: 'Feature or subsystem to trace', placeholder: 'Session authentication and token refresh flow' },
-      { name: 'focus_angle', label: 'Specific angle (optional)', placeholder: 'Middleware order, cookie flags, and error paths' },
+      { name: 'focus_angle', label: 'Specific angle (optional)', placeholder: 'Middleware order, cookie flags, and error paths', defaultValue: 'full end-to-end trace' },
     ],
     anatomy: [
       { label: 'Layer-by-layer trace', explanation: 'Moves systematically from entry points through business logic down to persistence.' },

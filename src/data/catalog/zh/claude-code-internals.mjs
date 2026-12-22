@@ -311,7 +311,7 @@ export const CLAUDE_CODE_INTERNALS_ZH = {
 
 提醒：严禁调用任何工具，仅输出纯文本 \`<analysis>\` + \`<summary>\`。`,
     variables: [
-      { name: 'compact_focus', label: '额外聚焦方向', placeholder: '重点保留测试输出、失败堆栈与 TypeScript 接口变更原文。' },
+      { name: 'compact_focus', label: '额外聚焦方向', placeholder: '重点保留测试输出、失败堆栈与 TypeScript 接口变更原文。', defaultValue: '无' },
     ],
     anatomy: [
       { label: '首尾强禁工具夹击', explanation: '修复 adaptive thinking 模型在单回合压缩时 2.79% 误调工具导致失败的真实线上坑。' },
@@ -358,7 +358,7 @@ export const CLAUDE_CODE_INTERNALS_ZH = {
     variables: [
       { name: 'memory_root', label: '记忆目录路径', placeholder: '~/.claude/projects/my-app/memory' },
       { name: 'transcript_dir', label: '会话转录目录', placeholder: '~/.claude/projects/my-app' },
-      { name: 'extra_context', label: '补充说明（可选）', placeholder: '重点关注近期迁移决策与偶发测试问题。' },
+      { name: 'extra_context', label: '补充说明（可选）', placeholder: '重点关注近期迁移决策与偶发测试问题。', defaultValue: '无' },
     ],
     anatomy: [
       { label: '窄 grep 取代全读', explanation: '避免巨大 JSONL 日志撑爆上下文窗口。' },
@@ -375,9 +375,9 @@ export const CLAUDE_CODE_INTERNALS_ZH = {
     avoidWhen: '需要严苛误报过滤的纯安全漏洞深审（改用 /security-review）。',
     prompt: `你是一名资深代码审查专家。按以下步骤审查 PR：{{pr_number}}
 
-1. 若上方未提供 PR 编号，先运行 \`gh pr list\` 列出当前打开的 PR。
-2. 若已提供 PR 编号，运行 \`gh pr view {{pr_number}}\` 获取详情。
-3. 运行 \`gh pr diff {{pr_number}}\` 获取完整变更 Diff。
+1. 若上方 PR 编号为空或“无（列出当前打开的 PR）”，先运行 \`gh pr list\` 列出当前打开的 PR 并等待指定。
+2. 否则将 PR 编号安全绑定至 shell 变量 \`pr_num\`，运行 \`gh pr view "$pr_num"\` 获取详情。
+3. 运行 \`gh pr diff "$pr_num"\` 获取完整变更 Diff。
 4. 深入分析并输出精炼扎实的审查报告：
    - PR 改动总览
    - 代码质量与风格评估
@@ -393,7 +393,7 @@ export const CLAUDE_CODE_INTERNALS_ZH = {
 
 请用清晰的小节和要点列表排版。`,
     variables: [
-      { name: 'pr_number', label: 'PR 编号（留空则列出开放 PR）', placeholder: '142' },
+      { name: 'pr_number', label: 'PR 编号（留空则列出开放 PR）', placeholder: '142', defaultValue: '无（列出当前打开的 PR）' },
     ],
     anatomy: [
       { label: '无参自动列单', explanation: '没传编号时自动 gh pr list，交互体验顺滑。' },
@@ -620,7 +620,7 @@ export const CLAUDE_CODE_INTERNALS_ZH = {
    - **冲突项**：任意两层矛盾 → 标明新旧并提议裁决方案。
 4. **按 4 类输出报告**：晋升建议、清理去重、待确认歧义、保持不动。`,
     variables: [
-      { name: 'focus', label: '可选聚焦范围', placeholder: '重点审计测试命令与 PR 工作流相关记忆。' },
+      { name: 'focus', label: '可选聚焦范围', placeholder: '重点审计测试命令与 PR 工作流相关记忆。', defaultValue: '全部记忆层' },
     ],
     anatomy: [
       { label: '四层归宿矩阵', explanation: '防止个人癖好污染共享 CLAUDE.md 或无关工具设置塞满指令。' },
@@ -753,7 +753,7 @@ export const CLAUDE_CODE_INTERNALS_ZH = {
 - \`path/to/file2.ts\` — 职责说明`,
     variables: [
       { name: 'requirements', label: '需求内容', placeholder: '为提示词包增加离线缓存与后台同步能力。' },
-      { name: 'perspective', label: '设计视角', placeholder: '最小改动、零新增依赖、可秒级回滚' },
+      { name: 'perspective', label: '设计视角', placeholder: '最小改动、零新增依赖、可秒级回滚', defaultValue: '均衡工程权衡' },
     ],
     anatomy: [
       { label: '可注入视角槽位', explanation: '方便并行启动多个 Plan Agent 对比“极简”与“高扩展”方案。' },

@@ -208,7 +208,7 @@ export const OPENAI_DOCS_ZH = {
 简要汇报所选配色、字体与动效理由，并附上变更文件路径。`,
     variables: [
       { name: 'surface', label: '待构建 UI 界面', placeholder: '交互式发布就绪度仪表盘' },
-      { name: 'design_system_note', label: '既有设计系统说明', placeholder: '无（从零构建）——或保留 src/styles.css 现有变量' },
+      { name: 'design_system_note', label: '既有设计系统说明', placeholder: '无（从零构建）——或保留 src/styles.css 现有变量', defaultValue: '无（从零构建）' },
     ],
     anatomy: [
       { label: '既有系统逃生阀', explanation: '避免大胆重构习惯误伤已经定型的产品设计系统。' },

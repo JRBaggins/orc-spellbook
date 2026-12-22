@@ -282,7 +282,7 @@ Greenfield intentional direction:
 Report the chosen palette, typography, and motion rationale briefly alongside changed file paths.`,
     variables: [
       { name: 'surface', label: 'UI surface to build', placeholder: 'an interactive release-readiness dashboard' },
-      { name: 'design_system_note', label: 'Existing design system', placeholder: 'None (greenfield) — or preserve existing CSS vars in src/styles.css' },
+      { name: 'design_system_note', label: 'Existing design system', placeholder: 'None (greenfield) — or preserve existing CSS vars in src/styles.css', defaultValue: 'none (greenfield)' },
     ],
     anatomy: [
       { label: 'Preservation escape hatch', explanation: 'Stops bold redesign habits from colliding with established product design systems.' },

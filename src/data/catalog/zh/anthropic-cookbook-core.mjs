@@ -474,14 +474,14 @@ export const ANTHROPIC_COOKBOOK_CORE_ZH = {
 
 指令：
 1. 在 <thought_process> 内列出所需精确表名、列名与关联键；逐一核对字段均存在于 <schema> 中，并提前处理 NULL、除零及 JOIN 放大导致的重复聚合。
-2. 若 <previous_error_feedback> 非空，先定位上一次执行失败的准确根因再重写 SQL，禁止盲目碰运气。
+2. 若 <previous_error_feedback> 包含实际报错（非空且非“无（首次尝试）”），先定位上一次执行失败的准确根因再重写 SQL，禁止盲目碰运气。
 3. 安全红线：只允许生成 \`SELECT\` 或 \`WITH ... SELECT\` 只读语句；拒绝任何 DROP、DELETE、UPDATE、INSERT、ALTER 或系统表探测请求。
 4. 将最终可执行 SQL 放入 \`<sql>...</sql>\` 标签内（内部不加 Markdown 围栏）。若现有 Schema 无法回答，输出 \`<sql>UNANSWERABLE: <缺失表或字段></sql>\`。`,
     variables: [
       { name: 'sql_dialect', label: 'SQL 方言', placeholder: 'PostgreSQL / SQLite' },
       { name: 'schema_ddl', label: '相关表结构 DDL', placeholder: 'CREATE TABLE employees (id INT, dept TEXT, salary INT);' },
       { name: 'question', label: '分析问题', placeholder: '按部门计算最高薪与最低薪之比，仅保留比值大于 3 的部门。' },
-      { name: 'error_feedback', label: '上次报错信息（可选）', placeholder: '无（首次生成），或粘贴数据库执行报错。' },
+      { name: 'error_feedback', label: '上次报错信息（可选）', placeholder: '无（首次生成），或粘贴数据库执行报错。', defaultValue: '无（首次尝试）' },
     ],
     anatomy: [
       { label: '字段与聚合防呆', explanation: '写 SQL 前先校验列名、NULL 与除零边界，大幅降低执行报错。' },
@@ -543,7 +543,7 @@ export const ANTHROPIC_COOKBOOK_CORE_ZH = {
 
 步骤：
 1. 抽取 <document> 中明确出现的每个实体，给出规范 \`id\`、\`type\`、本文别名 \`aliases\` 与简短原文依据。
-2. 仅当语境明确指向同一现实对象时，才将缩写、简称或法定后缀并入“已知规范实体”中的既有 ID；否则新建规范 ID，并在 \`resolution_notes\` 中记录不确定项。
+2. 仅当“已知规范实体”非空（非“无”）且语境明确指向同一现实对象时，才将缩写、简称或法定后缀并入“已知规范实体”中的既有 ID；否则新建规范 ID，并在 \`resolution_notes\` 中记录不确定项。
 3. 仅使用 <allowed_schema> 中的谓词抽取有向三元组 \`(subject_id, predicate, object_id)\`，每条边必须附 \`doc_id\` 与不超过 12 词/24 字的证据摘录。
 4. 禁止自行推导传递关系或未明说边——多跳推理将在查询期由图遍历完成。
 
@@ -553,7 +553,7 @@ export const ANTHROPIC_COOKBOOK_CORE_ZH = {
       { name: 'document_text', label: '原始文本', placeholder: '粘贴非结构化文档、备忘录或复盘报告片段。' },
       { name: 'entity_types', label: '实体类型', placeholder: 'Person, Service, Vendor, Incident, Repository' },
       { name: 'predicates', label: '允许的关系谓词', placeholder: 'OWNS, DEPENDS_ON, CAUSED_BY, MITIGATED_BY, WORKS_WITH' },
-      { name: 'known_entities', label: '已有规范节点', placeholder: 'svc-payments, vendor-acme, person-jchen（或填无）' },
+      { name: 'known_entities', label: '已有规范节点', placeholder: 'svc-payments, vendor-acme, person-jchen（或填无）', defaultValue: '无' },
     ],
     anatomy: [
       { label: '受控谓词词表', explanation: '防止边名称随意膨胀，确保跨数百文档仍可统一遍历查询。' },
@@ -580,7 +580,7 @@ export const ANTHROPIC_COOKBOOK_CORE_ZH = {
 </frontend_aesthetics>`,
     variables: [
       { name: 'surface', label: '待构建界面', placeholder: '开发者更新日志与版本发布页' },
-      { name: 'theme_direction', label: '审美方向或参考', placeholder: '太阳朋克杂志风 / 暖调档案纸（也可留空自由发挥）' },
+      { name: 'theme_direction', label: '审美方向或参考', placeholder: '太阳朋克杂志风 / 暖调档案纸（也可留空自由发挥）', defaultValue: '契合领域气质的鲜明美学' },
     ],
     anatomy: [
       { label: '点名默认惯性', explanation: '直接揭示紫白渐变与平庸字体的统计均值陷阱，逼模型主动跳出。' },
@@ -1149,14 +1149,14 @@ PTC 脚本规则：
 视觉核验协议：
 1. 作答前先在 \`<thinking>\` 内盘点实际所见：
    - **计数任务**：按空间方位逐个编号列出（如 \`#1 左上\`、\`#2 中央偏后\`），标出残缺/遮挡目标，并专门排查重复计数与镜面倒影；
-   - **分类/比对任务**：对照各参考标签图逐项比对特征（轮廓、走线/细节、文字、配色、比例），勿凭第一眼印象拍板；
+   - **分类/比对任务**：对照各参考标签图（当 <reference_labels> 非空且非“无”时）逐项比对特征（轮廓、走线/细节、文字、配色、比例），勿凭第一眼印象拍板；
    - **高密度截图/UI**：原样转录可见文案、数字与状态，看不清的区域标为 \`[UNREADABLE]\`。
 2. 用编号清单反核最终总数或匹配结论。
 3. 在 \`<answer>...</answer>\` 内仅输出核验后的最终结果，并显式备注任何低置信或被遮挡对象。`,
     variables: [
       { name: 'inspector_role', label: '核验角色', placeholder: '严谨的质检视觉核查员' },
       { name: 'task', label: '核查目标', placeholder: '精确统计照片中共有几只狗，并标出局部遮挡个体。' },
-      { name: 'reference_labels', label: '参考图标签（可选）', placeholder: '图1=西裤，图2=军官裤，图3=休闲裤；判断图4属于哪款。' },
+      { name: 'reference_labels', label: '参考图标签（可选）', placeholder: '图1=西裤，图2=军官裤，图3=休闲裤；判断图4属于哪款。', defaultValue: '无' },
     ],
     anatomy: [
       { label: '空间方位逐一编号', explanation: '把总数建立在可核对的坐标清单上，消除经典数错一只的幻觉。' },

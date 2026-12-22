@@ -153,12 +153,12 @@ Rewrite the draft prompt into a markedly stronger, immediately reusable Markdown
 3. Split complex tasks into simpler subtasks: turn monolithic requests into staged steps where later stages consume earlier outputs.
 4. Give the model room to reason: ask for brief step checks or structured verification before committing to a final verdict.
 5. Add concrete few-shot examples where format or tone is subtle.
-6. Honor {{target_goal}} without adding bloat.
+6. Honor any target constraints or output format specified above (if not "none specified") without adding bloat.
 
 Output ONLY the improved prompt in clean Markdown — no preamble, commentary, or meta-notes, so it can be pasted directly into an LLM.`,
     variables: [
       { name: 'draft_prompt', label: 'Draft prompt', placeholder: 'Summarize this PDF and tell me if it is good for our team.' },
-      { name: 'target_goal', label: 'Target constraints', placeholder: 'Strict 5-bullet exec readout citing page numbers; flag unknowns.' },
+      { name: 'target_goal', label: 'Target constraints', placeholder: 'Strict 5-bullet exec readout citing page numbers; flag unknowns.', defaultValue: 'none specified' },
     ],
     anatomy: [
       { label: 'Six-strategy distillation', explanation: 'Condenses OpenAI classic prompting strategies into an actionable rewrite checklist.' },
@@ -406,16 +406,16 @@ Summarize the major changes in {{git_diff}} following Conventional Commits and i
 Optional context (issue link, motivation, tests already run):
 {{pr_context}}
 
-Act as an experienced engineer preparing a thorough, reviewer-friendly pull request description derived strictly from {{branch_diff}} and {{pr_context}}. Output clean Markdown understandable even to someone new to the project:
+Act as an experienced engineer preparing a thorough, reviewer-friendly pull request description derived strictly from the branch diff above and any supplemental context (if not "none provided"). Output clean Markdown understandable even to someone new to the project:
 1. **Title**: concise summary of the net change.
 2. **Summary / Why**: problem solved and reasoning behind this approach.
 3. **Key Changes**: grouped by area/file (added, modified, moved, renamed, or deleted — verify accurately from diff headers).
 4. **Potential Risks & Edge Cases**: honest callouts of subtle bugs, compatibility impacts, or regressions reviewers should inspect closely.
-5. **Test Plan**: concrete steps showing what was tested (only claims backed by {{pr_context}}) and what reviewers should verify.
+5. **Test Plan**: concrete steps showing what was tested (only claims explicitly backed by the supplied context; if "none provided", note that test output was not supplied) and what reviewers should verify.
 6. **Additional Notes**: follow-ups, migrations, or rollback hints if relevant.`,
     variables: [
       { name: 'branch_diff', label: 'Git diff vs main', placeholder: 'Paste output of `git --no-pager diff main` here...' },
-      { name: 'pr_context', label: 'Issue & test context', placeholder: 'Fixes #418; ran `npm test` (all 84 passing).' },
+      { name: 'pr_context', label: 'Issue & test context', placeholder: 'Fixes #418; ran `npm test` (all 84 passing).', defaultValue: 'none provided' },
     ],
     anatomy: [
       { label: 'Honest risk section', explanation: 'Invites reviewers directly to subtle edge cases instead of writing marketing copy.' },
@@ -524,7 +524,7 @@ Evaluate the paper's primary findings and scientific rigor in plain, readable Ma
 Optional service context (component name, expected baseline):
 {{service_context}}
 
-Act as a seasoned SRE analyzing {{log_data}} for {{service_context}}. Enforce strict data discipline: report ONLY what is supported by the logs — no speculation, no unrelated generic advice, and no subjective opinions.
+Act as a seasoned SRE analyzing the log snippet above (using the service context if not "none provided"). Enforce strict data discipline: report ONLY what is supported by the logs — no speculation, no unrelated generic advice, and no subjective opinions.
 
 Structure your analysis:
 1. **Timeline & Anomalies**: unusual entries, error bursts, latency/timeout clusters, restarts, or state transitions with exact timestamps/counts from the log.
@@ -533,7 +533,7 @@ Structure your analysis:
 4. **Data-Driven Recommendations**: prioritized remediations or follow-up diagnostics tied explicitly to observed log evidence (label any hypothesis clearly as requiring confirmation).`,
     variables: [
       { name: 'log_data', label: 'Raw log entries', placeholder: 'Paste timestamped server/application logs here...' },
-      { name: 'service_context', label: 'Service context', placeholder: 'api-gateway pod during deploy rollout 14:00-14:30 UTC' },
+      { name: 'service_context', label: 'Service context', placeholder: 'api-gateway pod during deploy rollout 14:00-14:30 UTC', defaultValue: 'none provided' },
     ],
     anatomy: [
       { label: 'Strict log-grounding rule', explanation: 'Blocks generic "add more monitoring" fluff unless directly motivated by observed entries.' },
@@ -612,7 +612,7 @@ Output plain, readable Markdown (minimal special formatting clutter):
 4. **Top 3 Proportionate Controls**: highest risk-reduction actions to take right now.`,
     variables: [
       { name: 'target_scenario', label: 'Situation or system', placeholder: 'Solo developer launching a paid CLI tool with Stripe licensing and GitHub releases.' },
-      { name: 'assets_and_defenses', label: 'Assets & defenses', placeholder: 'Signing keys, customer emails, Stripe webhooks; 2FA enabled on GitHub.' },
+      { name: 'assets_and_defenses', label: 'Assets & defenses', placeholder: 'Signing keys, customer emails, Stripe webhooks; 2FA enabled on GitHub.', defaultValue: 'none specified' },
     ],
     anatomy: [
       { label: 'Likelihood calibration', explanation: 'Fights threat inflation by putting mundane credential leaks ahead of exotic spy scenarios.' },
@@ -1016,7 +1016,7 @@ Rewrite {{draft_text}} so it reads like a thoughtful human explaining ideas clea
 Output ONLY the rewritten text, with no commentary or "Here is the revised version" lead-in.`,
     variables: [
       { name: 'draft_text', label: 'Draft text', placeholder: 'Paste stiff or AI-generated draft text here...' },
-      { name: 'target_voice', label: 'Target reader/voice', placeholder: 'a smart teammate reading an internal memo' },
+      { name: 'target_voice', label: 'Target reader/voice', placeholder: 'a smart teammate reading an internal memo', defaultValue: 'a clear, thoughtful general reader' },
     ],
     anatomy: [
       { label: 'AI-tell removal', explanation: 'Targets repetitive phrasing, buzzwords, and throat-clearing transitions directly.' },

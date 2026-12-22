@@ -38,14 +38,14 @@ export const OPENAI_COOKBOOK_AGENTS_EVALS_ZH = {
 业务规则与问题分类：
 {{rules_and_taxonomy}}
 
-上一轮剩余验证差异（首轮为空）：
+上一轮剩余验证差异（首轮为空或“无（首轮）”）：
 {{remaining_delta}}
 
 阶段 1 — 只读评审（Review）：
 检查目标工件并输出结构化发现（\`id\`、\`severity\`、\`location\`、\`issue_type\`、\`evidence\`），严禁修改原文件。
 
 阶段 2 — 副本修复（Repair）：
-仅在 \`{{working_copy_path}}\` 上针对已确认发现与 \`remaining_delta\` 做聚焦修改，保留正常段落，防范符号链接与越界路径。
+仅在 \`{{working_copy_path}}\` 上针对已确认发现与非空 \`remaining_delta\`（忽略“无（首轮）”）做聚焦修改，保留正常段落，防范符号链接与越界路径。
 
 阶段 3 — 实跑验证（Validate）：
 对副本执行真实检查，输出新的 \`remaining_delta[]\` 与 \`PASS\` / \`CONTINUE\` 结论。`,
@@ -54,7 +54,7 @@ export const OPENAI_COOKBOOK_AGENTS_EVALS_ZH = {
       { name: 'artifact_path', label: '源工件路径', placeholder: 'docs/examples/quickstart.ipynb' },
       { name: 'working_copy_path', label: '隔离副本路径', placeholder: 'runs/iter-1/updated.ipynb' },
       { name: 'rules_and_taxonomy', label: '规则与问题分类', placeholder: '废弃 API、缺失导入、非法 Schema 字段、运行报错单元格。' },
-      { name: 'remaining_delta', label: '上轮剩余差异', placeholder: '无（首轮）' },
+      { name: 'remaining_delta', label: '上轮剩余差异', placeholder: '无（首轮）', defaultValue: '无（首轮）' },
     ],
     anatomy: [
       { label: '判断与实证分离', explanation: '评审找问题，修复改副本，验证用运行事实拍板。' },
@@ -299,12 +299,12 @@ export const OPENAI_COOKBOOK_AGENTS_EVALS_ZH = {
 
 先写出简短的分步推理（\`reasoning\`），逐句核对 \`[提交答案]\` 中的每个事实主张；不要在开头抢先报出字母选项。
 
-随后从以下分类中严格单选一项（\`choice\`）：
-- \`(A)\` 提交答案是专家答案的**子集**且完全一致（计 0.5 分）
-- \`(B)\` 提交答案是**超集**，夹带未经证实的额外声称（计 0 分 —— 幻觉风险）
-- \`(C)\` 与专家答案包含**完全相同的全部事实**（计 1 分）
-- \`(D)\` 与专家答案存在**事实冲突/矛盾**（计 0 分）
-- \`(E)\` 仅存在无实质影响的表述差异（计 1 分）
+随后严格按优先级顺序 **D -> B -> A -> E -> C** 选用**首个命中**的单一分类（\`choice\`），确保五类互斥且完全穷尽所有事实关系：
+- \`(D)\` **事实冲突/矛盾**（计 0 分）：提交答案直接反驳或矛盾于 \`[专家答案]\` 的任一事实主张（无论是否同时有遗漏或附加声称）。
+- \`(B)\` **夹带未经证实的额外声称**（计 0 分 —— 幻觉风险）：无直接矛盾，但引入了一项或多项 \`[专家答案]\` 未支持的实质性事实声称——既覆盖包含全部专家事实的纯超集，也覆盖遗漏部分专家事实同时夹带无依据新增的混合情况。
+- \`(A)\` **一致子集 / 不完整**（计 0.5 分）：无矛盾且无未经证实的新增事实，但遗漏了 \`[专家答案]\` 中的一项或多项实质性事实。
+- \`(E)\` **事实等价但含非实质附加差异**（计 1 分）：无矛盾、无遗漏、无未经证实事实，完整覆盖全部专家事实，但在纯粹同义转述之外带有无害外围差异（如礼貌性铺垫框架、容差内取整、或轻微格式/提示说明）。
+- \`(C)\` **精确一致 / 直接同义改写**（计 1 分）：无矛盾、无遗漏、无未经证实新增，也无多余外围铺垫；仅以原文或直接同义改写陈述与 \`[专家答案]\` 完全相同的实质事实。
 
 仅输出 JSON：\`{ "reasoning": "...", "choice": "A|B|C|D|E" }\`。`,
     variables: [
@@ -314,7 +314,7 @@ export const OPENAI_COOKBOOK_AGENTS_EVALS_ZH = {
     ],
     anatomy: [
       { label: '分类替代打分', explanation: '离散五分类关系消除 1-10 分制中间分模糊飘移。' },
-      { label: '超集严罚幻觉', explanation: '将夹带私货的“额外好心承诺”（B）直接判 0 分。' },
+      { label: '严格优先级与幻觉罚零（B=0）', explanation: '按 D -> B -> A -> E -> C 顺序匹配，彻底消除 C/E 重叠，并将纯超集与“遗漏+无依据新增”混合情况统一判为 B=0。' },
       { label: '先推演后定档', explanation: '先逐句核对再出字母标签，显著提高评委一致性。' },
     ],
     tags: ['模型评委', '幻觉检测', '五分类法', '官方指南'],

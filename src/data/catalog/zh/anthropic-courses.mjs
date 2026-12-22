@@ -1036,15 +1036,15 @@ export const ANTHROPIC_COURSES_ZH = {
    - 内容维度（Content）：正确性、完整性、准确性；
    - 结构维度（Structure）：组织逻辑、排版规范、易用性。
 2. 对 A 和 B 各自独立逐项打分，分别计算 content_score、structure_score，并换算为 1-10 分制的 overall_score。
-3. 若提供了附加期望清单，则作为次要辅助证据统计通过率（主判定权仍归属综合量表分）。
+3. 若提供了附加期望清单（非空且非“无”），则作为次要辅助证据统计通过率（主判定权仍归属综合量表分）。
 4. 果断做出裁决：输出 "A"、"B"，仅在完全难分伯仲时才用 "TIE"。
 
-请仅输出合法 JSON，包含 winner、reasoning、rubric（A/B 明细）、output_quality（双方优缺点）；无附加期望时省略 expectation_results 字段。`,
+请仅输出合法 JSON，包含 winner、reasoning、rubric（A/B 明细）、output_quality（双方优缺点）；无附加期望（或为“无”）时省略 expectation_results 字段。`,
     variables: [
       { name: 'eval_prompt', label: '原始任务指令', placeholder: '将附件 RFC 浓缩为一页纸的工程评审简报。' },
       { name: 'output_a', label: '匿名候选 A', placeholder: '粘贴或指向随机化编号后的 Output A。' },
       { name: 'output_b', label: '匿名候选 B', placeholder: '粘贴或指向随机化编号后的 Output B。' },
-      { name: 'expectations', label: '可选附加断言', placeholder: '留空，或填入仅作次要参考的具体检查项。' },
+      { name: 'expectations', label: '可选附加断言', placeholder: '留空，或填入仅作次要参考的具体检查项。', defaultValue: '无' },
     ],
     anatomy: [
       { label: '匿名盲评去偏见', explanation: '斩断“新版本/大厂模型一定更好”的心理暗示，回归纯粹交付质量。' },

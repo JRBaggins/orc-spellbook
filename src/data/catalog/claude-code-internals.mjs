@@ -409,7 +409,7 @@ Additional compact focus (optional):
 
 REMINDER: Do NOT call any tools. Plain text \`<analysis>\` + \`<summary>\` only.`,
     variables: [
-      { name: 'compact_focus', label: 'Extra focus instructions', placeholder: 'Preserve test output, failing stack traces, and TypeScript interface changes verbatim.' },
+      { name: 'compact_focus', label: 'Extra focus instructions', placeholder: 'Preserve test output, failing stack traces, and TypeScript interface changes verbatim.', defaultValue: 'none' },
     ],
     anatomy: [
       { label: 'Aggressive no-tools sandwich', explanation: 'Added after adaptive-thinking forks hit 2.79% rejected-tool failure rates on single-turn compaction.' },
@@ -466,7 +466,7 @@ Return a brief summary of what changed, or state that memories are already tight
     variables: [
       { name: 'memory_root', label: 'Memory directory path', placeholder: '~/.claude/projects/my-app/memory' },
       { name: 'transcript_dir', label: 'Session transcript directory', placeholder: '~/.claude/projects/my-app' },
-      { name: 'extra_context', label: 'Extra context (optional)', placeholder: 'Focus on recent migration decisions and test flakiness.' },
+      { name: 'extra_context', label: 'Extra context (optional)', placeholder: 'Focus on recent migration decisions and test flakiness.', defaultValue: 'none' },
     ],
     anatomy: [
       { label: 'Narrow grep over full reads', explanation: 'Avoids blowing context on giant JSONL histories by searching only suspected terms.' },
@@ -497,9 +497,9 @@ Return a brief summary of what changed, or state that memories are already tight
     avoidWhen: 'Deep diff-only vulnerability auditing with strict false-positive filtering (use /security-review instead).',
     prompt: `You are an expert code reviewer. Follow these steps for PR: {{pr_number}}
 
-1. If no PR number is provided above, run \`gh pr list\` to show open PRs.
-2. If a PR number is provided, run \`gh pr view {{pr_number}}\` to get PR details.
-3. Run \`gh pr diff {{pr_number}}\` to inspect the full diff.
+1. If the PR value above is blank or "none (list open PRs)", run \`gh pr list\` to show open PRs and stop until one is selected.
+2. Otherwise bind the PR number safely to shell variable \`pr_num\` and run \`gh pr view "$pr_num"\` to get PR details.
+3. Run \`gh pr diff "$pr_num"\` to inspect the full diff.
 4. Analyze the changes and deliver a concise, thorough review containing:
    - Overview of what the PR does
    - Analysis of code quality and style
@@ -515,7 +515,7 @@ Focus areas:
 
 Format with clear sections and bullet points.`,
     variables: [
-      { name: 'pr_number', label: 'PR number (blank to list open PRs)', placeholder: '142' },
+      { name: 'pr_number', label: 'PR number (blank to list open PRs)', placeholder: '142', defaultValue: 'none (list open PRs)' },
     ],
     anatomy: [
       { label: 'Zero-arg discovery', explanation: 'Falls back to gh pr list cleanly when invoked without an explicit PR number.' },
@@ -816,7 +816,7 @@ Context / focus (optional): {{focus}}
    - **Conflicts** between any two layers -> propose resolution noting recency.
 4. **Present 4 grouped sections**: Promotions, Cleanup, Ambiguous (ask me), No Action Needed.`,
     variables: [
-      { name: 'focus', label: 'Optional focus area', placeholder: 'Audit testing commands and PR workflow memories.' },
+      { name: 'focus', label: 'Optional focus area', placeholder: 'Audit testing commands and PR workflow memories.', defaultValue: 'all memory layers' },
     ],
     anatomy: [
       { label: 'Strict destination matrix', explanation: 'Stops personal quirks from leaking into shared CLAUDE.md or IDE prefs from polluting instructions.' },
@@ -993,7 +993,7 @@ List the 3-5 most critical files:
 - \`path/to/file2.ts\` — role`,
     variables: [
       { name: 'requirements', label: 'Task requirements', placeholder: 'Add offline-first caching and background sync for catalog packs.' },
-      { name: 'perspective', label: 'Design perspective', placeholder: 'Minimal change, zero new dependencies, strict rollback safety' },
+      { name: 'perspective', label: 'Design perspective', placeholder: 'Minimal change, zero new dependencies, strict rollback safety', defaultValue: 'balanced engineering trade-offs' },
     ],
     anatomy: [
       { label: 'Multi-perspective slot', explanation: 'Supports spawning parallel Plan agents with opposing lenses (simplicity vs scalability).' },

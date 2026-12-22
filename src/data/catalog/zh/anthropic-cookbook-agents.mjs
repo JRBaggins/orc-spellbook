@@ -176,7 +176,7 @@ export const ANTHROPIC_COOKBOOK_AGENTS_ZH = {
     variables: [
       { name: 'mem_dir', label: '记忆目录路径', placeholder: './memory' },
       { name: 'files_snapshot', label: '目录与文件快照', placeholder: '粘贴文件名、frontmatter 及 _index.md 内容。' },
-      { name: 'run_preferences', label: '运行偏好（可选）', placeholder: '日期统一 ISO 格式；slug 使用 kebab-case。' },
+      { name: 'run_preferences', label: '运行偏好（可选）', placeholder: '日期统一 ISO 格式；slug 使用 kebab-case。', defaultValue: '无' },
     ],
     anatomy: [
       { label: '先写后读再替换存根', explanation: '消除合并丢数据风险，未通过回读核对绝不动旧文件。' },
@@ -584,7 +584,7 @@ Issue 内容：{{issue_payload}}
 - 优势、风险与 **必读核心文件清单**（排名前 5-10 个，各附一句话理由）。`,
     variables: [
       { name: 'target_feature', label: '待追踪功能或子系统', placeholder: '会话鉴权与令牌自动续期流程' },
-      { name: 'focus_angle', label: '聚焦视角（可选）', placeholder: '中间件顺序、Cookie 安全属性与异常分支' },
+      { name: 'focus_angle', label: '聚焦视角（可选）', placeholder: '中间件顺序、Cookie 安全属性与异常分支', defaultValue: '端到端全链路追踪' },
     ],
     anatomy: [
       { label: '分层链路追踪', explanation: '系统性打通从外部入口到底层存储的完整脉络。' },

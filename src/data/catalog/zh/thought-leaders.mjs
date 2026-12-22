@@ -437,7 +437,7 @@ export const THOUGHT_LEADERS_ZH = {
 - 每个子代理可直接派发的简报、预载 Skill、工作区模式（\`inherit\` 或独立 worktree/分支）与回传契约。`,
     variables: [
       { name: 'complex_goal', label: '复杂总目标', placeholder: 'v2 上线前并行审计鉴权、计费与 Webhook 模块的竞态隐患。' },
-      { name: 'available_skills', label: '可预载 Skill', placeholder: 'security-and-hardening, code-review-and-quality, source-audit' },
+      { name: 'available_skills', label: '可预载 Skill', placeholder: 'security-and-hardening, code-review-and-quality, source-audit', defaultValue: '暂未指定' },
     ],
     anatomy: [
       { label: '高熵隔离防污染', explanation: '避免几十次搜查工具的冗长输出稀释主代理最终综合判断。' },

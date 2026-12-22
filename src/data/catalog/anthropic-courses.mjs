@@ -1318,15 +1318,15 @@ Process:
    - Content: correctness, completeness, accuracy.
    - Structure: organization, formatting, usability.
 2. Score A and B independently; compute content_score, structure_score, and overall_score scaled to 1-10.
-3. If expectations are provided, check pass rates as secondary evidence (rubric score remains primary).
+3. If expectations are provided (non-empty and not "none"), check pass rates as secondary evidence (rubric score remains primary).
 4. Decide decisively: "A", "B", or rare "TIE".
 
-Return JSON only with keys: winner, reasoning, rubric (A and B breakdowns), output_quality (strengths/weaknesses per side), and expectation_results (omit if none provided).`,
+Return JSON only with keys: winner, reasoning, rubric (A and B breakdowns), output_quality (strengths/weaknesses per side), and expectation_results (omit if none provided or "none").`,
     variables: [
       { name: 'eval_prompt', label: 'Original task prompt', placeholder: 'Summarize the attached RFC into a one-page engineering brief.' },
       { name: 'output_a', label: 'Candidate Output A', placeholder: 'Paste or point to randomized Output A.' },
       { name: 'output_b', label: 'Candidate Output B', placeholder: 'Paste or point to randomized Output B.' },
-      { name: 'expectations', label: 'Optional expectations', placeholder: 'Leave blank or list specific assertions to score secondarily.' },
+      { name: 'expectations', label: 'Optional expectations', placeholder: 'Leave blank or list specific assertions to score secondarily.', defaultValue: 'none' },
     ],
     anatomy: [
       { label: 'Blinded A/B isolation', explanation: 'Prevents favoring a newer skill or preferred model label over real deliverable quality.' },

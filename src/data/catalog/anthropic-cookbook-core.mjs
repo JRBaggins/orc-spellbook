@@ -601,14 +601,14 @@ Rules:
 
 Instructions:
 1. Inside <thought_process>, list the exact tables, columns, and join keys needed; verify every column exists in <schema>; handle NULLs, division-by-zero, and duplicate-row fanout before grouping.
-2. If <previous_error_feedback> is non-empty, diagnose the exact root cause of the failed attempt before rewriting the query — do not guess blindly.
+2. If <previous_error_feedback> contains an actual error (non-empty and not "none (first attempt)"), diagnose the exact root cause of the failed attempt before rewriting the query — do not guess blindly.
 3. Safety constraint: generate ONLY \`SELECT\` or \`WITH ... SELECT\` statements. Refuse any request to DROP, DELETE, UPDATE, INSERT, ALTER, or read unauthorized system tables.
 4. Emit the final executable SQL inside \`<sql>...</sql>\` tags with no Markdown fences inside. If the schema cannot answer the question, emit \`<sql>UNANSWERABLE: <missing table/column></sql>\`.`,
     variables: [
       { name: 'sql_dialect', label: 'SQL dialect', placeholder: 'PostgreSQL / SQLite' },
       { name: 'schema_ddl', label: 'Relevant schema DDL', placeholder: 'CREATE TABLE employees (id INT, dept TEXT, salary INT);' },
       { name: 'question', label: 'Analytics question', placeholder: 'For each department, show max/min salary ratio where ratio > 3.' },
-      { name: 'error_feedback', label: 'Prior error feedback (optional)', placeholder: 'None (first attempt) — or paste DB execution error.' },
+      { name: 'error_feedback', label: 'Prior error feedback (optional)', placeholder: 'None (first attempt) — or paste DB execution error.', defaultValue: 'none (first attempt)' },
     ],
     anatomy: [
       { label: 'Join & fanout check', explanation: 'Forces schema verification plus NULL, div-by-zero, and aggregation guards before emitting SQL.' },
@@ -690,7 +690,7 @@ Known canonical entities: {{known_entities}}
 
 Steps:
 1. Extract every entity mentioned explicitly in <document> with its canonical \`id\`, \`type\`, \`aliases\` seen here, and short supporting span.
-2. Merge surface-form variants (e.g., abbreviations, nicknames, legal suffixes) into an existing ID from \`Known canonical entities\` ONLY when context clearly refers to the same real-world entity; otherwise create a new canonical ID and note ambiguity in \`resolution_notes\`.
+2. Merge surface-form variants (e.g., abbreviations, nicknames, legal suffixes) into an existing ID from \`Known canonical entities\` ONLY when \`Known canonical entities\` is non-empty (not "none") and context clearly refers to the same real-world entity; otherwise create a new canonical ID and note ambiguity in \`resolution_notes\`.
 3. Extract directed \`(subject_id, predicate, object_id)\` triples using ONLY predicates from <allowed_schema>. Attach \`doc_id\` and a <=12-word evidence quote to every edge.
 4. Do NOT infer transitive links or unstated relationships — multi-hop chaining happens at query time over the graph.
 
@@ -700,7 +700,7 @@ Return clean JSON with \`entities\`, \`triples\`, \`alias_merges\`, and \`resolu
       { name: 'document_text', label: 'Source text', placeholder: 'Paste unstructured doc, memo, or postmortem excerpt.' },
       { name: 'entity_types', label: 'Entity types', placeholder: 'Person, Service, Vendor, Incident, Repository' },
       { name: 'predicates', label: 'Allowed predicates', placeholder: 'OWNS, DEPENDS_ON, CAUSED_BY, MITIGATED_BY, WORKS_WITH' },
-      { name: 'known_entities', label: 'Existing canonical nodes', placeholder: 'svc-payments, vendor-acme, person-jchen (or none)' },
+      { name: 'known_entities', label: 'Existing canonical nodes', placeholder: 'svc-payments, vendor-acme, person-jchen (or none)', defaultValue: 'none' },
     ],
     anatomy: [
       { label: 'Closed predicate vocabulary', explanation: 'Stops edge-label sprawl so subgraphs remain queryable across hundreds of documents.' },
@@ -737,7 +737,7 @@ Before writing code, state your chosen font pairing, CSS palette tokens, motion 
 </frontend_aesthetics>`,
     variables: [
       { name: 'surface', label: 'UI surface to build', placeholder: 'Developer changelog & release notes page' },
-      { name: 'theme_direction', label: 'Aesthetic reference or vibe', placeholder: 'Solarpunk editorial / warm archival paper (or leave flexible)' },
+      { name: 'theme_direction', label: 'Aesthetic reference or vibe', placeholder: 'Solarpunk editorial / warm archival paper (or leave flexible)', defaultValue: 'a distinctive domain-fit aesthetic of your choice' },
     ],
     anatomy: [
       { label: 'Anti-default framing', explanation: 'Explicitly names the convergence toward Inter/purple-SaaS defaults so the model diverges deliberately.' },
@@ -1466,14 +1466,14 @@ Return: bottleneck metric diagnosis, ranked 6-lever plan with expected ms/s impa
 Visual verification protocol:
 1. Inside \`<thinking>\`, inventory what you ACTUALLY see before answering:
    - For **counting**: enumerate every distinct instance one by one with approximate spatial coordinates/region (e.g., \`#1 top-left\`, \`#2 center behind #1\`), flag partial/occluded items, and explicitly check for double-counts or reflections.
-   - For **classification/matching**: compare the target image feature-by-feature against each labeled reference image (shape, seam/trim, text, color, proportions) — do not rely on first impression.
+   - For **classification/matching**: compare the target image feature-by-feature against each labeled reference image (when <reference_labels> is provided and not "none") (shape, seam/trim, text, color, proportions) — do not rely on first impression.
    - For **dense screenshots/UI**: transcribe exact visible labels, numbers, and states; mark illegible pixels as \`[UNREADABLE]\`.
 2. Double-check your final tally or match against the enumerated list.
 3. Emit only the verified result inside \`<answer>...</answer>\`, noting any low-confidence or occluded item explicitly.`,
     variables: [
       { name: 'inspector_role', label: 'Inspector role', placeholder: 'quality-control visual inspector' },
       { name: 'task', label: 'Inspection goal', placeholder: 'Count the exact number of dogs visible in the photo and note any partially occluded.' },
-      { name: 'reference_labels', label: 'Few-shot image labels (optional)', placeholder: 'Image 1 = Dress Pant, Image 2 = Officer Pant, Image 3 = Chino; classify Image 4.' },
+      { name: 'reference_labels', label: 'Few-shot image labels (optional)', placeholder: 'Image 1 = Dress Pant, Image 2 = Officer Pant, Image 3 = Chino; classify Image 4.', defaultValue: 'none' },
     ],
     anatomy: [
       { label: 'Spatial enumeration', explanation: 'Fixes classic off-by-one counting hallucinations by anchoring each item to a position.' },
