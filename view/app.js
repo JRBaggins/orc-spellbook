@@ -12,7 +12,7 @@ import {
 import { MAX_TERMINAL_TEXT_CHARS } from '../src/core/terminal-paste.mjs';
 import { renderPromptTemplate, resolveVariableDefs } from '../src/core/templates.mjs';
 import { getLocalizedCatalog } from '../src/data/catalog.mjs';
-import { MAX_CUSTOM_PROMPTS, MAX_IPC_IMPORT_BYTES, SCENARIO_IDS } from '../src/data/schema.mjs';
+import { MAX_CUSTOM_PROMPTS, MAX_IPC_IMPORT_BYTES, SCENARIO_IDS, normalizePromptId } from '../src/data/schema.mjs';
 import { esc, fmtSafeUrl, highlightQuery } from './format.js';
 import {
   acceptGhost,
@@ -100,6 +100,7 @@ const state = {
   sourceFilter: 'all',
   // Inspector / Drawer
   selectedPromptId: null,
+  pinnedDockedPromptId: null,
   drawerOpen: false,
   varValuesByPrompt: new Map(), // promptId -> { sig, values: Object.create(null) }
   // Layered overlays (independent so opening palette never destroys editor form)
@@ -623,7 +624,11 @@ function reconcileCustomPrompts(nextList, { isPartialPage = false } = {}) {
         }
       }
       if (hadFocusInList) {
-        const activeBtn = document.querySelector('#palette-list .palette-item.active');
+        const listEl = document.getElementById('palette-list');
+        const lockedBtn = prevActiveId
+          ? [...(listEl?.querySelectorAll('.palette-item') || [])].find((el) => el.dataset.palettePick === prevActiveId)
+          : null;
+        const activeBtn = lockedBtn || listEl?.querySelector('.palette-item.active');
         if (activeBtn) activeBtn.focus();
         else document.getElementById('palette-input')?.focus();
       }
@@ -719,7 +724,7 @@ function renderOptimizerInner() {
   const opt = getCurrentOptimizedOutput();
   const res = opt.result;
   const styleButtons = OPTIMIZATION_STYLES.map(
-    (s) => `<button type="button" class="pill-btn ${state.optimizerStyle === s.id ? 'active' : ''}" data-opt-style="${esc(s.id)}">${esc(getStyleLabel(s.id))}</button>`
+    (s) => `<button type="button" class="pill-btn ${state.optimizerStyle === s.id ? 'active' : ''}" data-opt-style="${esc(s.id)}" aria-pressed="${state.optimizerStyle === s.id ? 'true' : 'false'}">${esc(getStyleLabel(s.id))}</button>`
   ).join('');
 
   const aiEnabled = state.settings.aiPolishCli === 'codex' || state.settings.aiPolishCli === 'claude';
@@ -760,8 +765,8 @@ function renderOptimizerInner() {
         ${!opt.isAi ? `<span class="score-delta">${res.scoreBefore} → ${res.scoreAfter}${delta > 0 ? ` (+${delta})` : ''}</span>` : ''}
       </div>
       <div class="seg-nav">
-        <button type="button" class="seg-btn ${state.optimizerView === 'clean' ? 'active' : ''}" data-opt-view="clean">${esc(t.viewClean)}</button>
-        <button type="button" class="seg-btn ${state.optimizerView === 'diff' ? 'active' : ''}" data-opt-view="diff" ${opt.isAi ? 'disabled' : ''}>${esc(t.viewDiff)}</button>
+        <button type="button" class="seg-btn ${state.optimizerView === 'clean' ? 'active' : ''}" data-opt-view="clean" aria-pressed="${state.optimizerView === 'clean' ? 'true' : 'false'}">${esc(t.viewClean)}</button>
+        <button type="button" class="seg-btn ${state.optimizerView === 'diff' ? 'active' : ''}" data-opt-view="diff" aria-pressed="${state.optimizerView === 'diff' ? 'true' : 'false'}" ${opt.isAi ? 'disabled' : ''}>${esc(t.viewDiff)}</button>
       </div>
     </div>
     <div class="style-pills">${styleButtons}</div>
@@ -916,8 +921,8 @@ function renderTopbarHtml() {
           ${isPreviewMode ? `<span class="preview-pill">${esc(t.previewBadge)}</span>` : ''}
         </div>
         <nav class="seg-nav" aria-label="${esc(t.navPrimary)}">
-          <button type="button" class="seg-btn ${state.tab === 'studio' ? 'active' : ''}" data-tab="studio">${esc(t.tabStudio)}</button>
-          <button type="button" class="seg-btn ${state.tab === 'library' ? 'active' : ''}" data-tab="library">${esc(t.tabLibrary)}</button>
+          <button type="button" class="seg-btn ${state.tab === 'studio' ? 'active' : ''}" data-tab="studio" aria-pressed="${state.tab === 'studio' ? 'true' : 'false'}"${state.tab === 'studio' ? ' aria-current="page"' : ''}>${esc(t.tabStudio)}</button>
+          <button type="button" class="seg-btn ${state.tab === 'library' ? 'active' : ''}" data-tab="library" aria-pressed="${state.tab === 'library' ? 'true' : 'false'}"${state.tab === 'library' ? ' aria-current="page"' : ''}>${esc(t.tabLibrary)}</button>
         </nav>
         <div class="top-actions">
           <button type="button" class="icon-btn" data-action="open-palette" title="${esc(t.searchTooltip)}">${ICON_SEARCH}<span>${esc(t.searchShortcut)}</span></button>
@@ -937,7 +942,10 @@ function renderTopbarHtml() {
 }
 
 function patchTopbarAndDrawerTargets() {
-  const activeId = document.activeElement?.id || '';
+  const activeEl = document.activeElement;
+  const activeId = activeEl?.id || '';
+  const activeTopAction = activeEl?.closest?.('.topbar [data-action]')?.dataset?.action || '';
+  const activeTopTab = activeEl?.closest?.('.topbar [data-tab]')?.dataset?.tab || '';
   const topbar = document.querySelector('.topbar');
   if (topbar) {
     const tmp = document.createElement('div');
@@ -956,6 +964,12 @@ function patchTopbarAndDrawerTargets() {
   }
   if (activeId === 'target-select' || activeId === 'drawer-target-select') {
     document.getElementById(activeId)?.focus();
+  } else if (activeTopAction) {
+    const nextBtn = [...document.querySelectorAll('.topbar [data-action]')].find((el) => el.dataset.action === activeTopAction);
+    nextBtn?.focus();
+  } else if (activeTopTab) {
+    const nextTab = [...document.querySelectorAll('.topbar [data-tab]')].find((el) => el.dataset.tab === activeTopTab);
+    nextTab?.focus();
   }
 }
 
@@ -969,14 +983,14 @@ function renderStudioViewHtml() {
           <div class="section-head">
             <div>
               <h1 class="section-title">${esc(t.studioComposerTitle)}</h1>
-              <p class="section-sub">${esc(t.studioComposerHint)}</p>
+              <p id="studio-composer-hint" class="section-sub">${esc(t.studioComposerHint)}</p>
             </div>
             <button type="button" class="btn btn-sm btn-ghost" data-action="clear-draft">${esc(t.btnClear)}</button>
           </div>
           <div class="ghost-shell">
             <div class="ghost-wrap">
               <div id="ghost-backdrop" class="ghost-backdrop" aria-hidden="true"></div>
-              <textarea id="studio-draft" class="ghost-input" placeholder="${esc(t.studioPlaceholder)}" spellcheck="false">${esc(state.ghost.draft)}</textarea>
+              <textarea id="studio-draft" class="ghost-input" aria-label="${esc(t.studioComposerTitle)}" aria-describedby="studio-composer-hint" placeholder="${esc(t.studioPlaceholder)}" spellcheck="false">${esc(state.ghost.draft)}</textarea>
             </div>
             <div id="ghost-hint-bar" class="ghost-hint-bar"></div>
           </div>
@@ -1100,9 +1114,33 @@ function renderInspectorContentHtml(prompt, { showClose = false, headingId = 'in
 }
 
 function getEffectiveDockedPrompt(filtered) {
+  if (state.pinnedDockedPromptId) {
+    const pinned = getPromptById(state.pinnedDockedPromptId);
+    if (pinned) return pinned;
+    state.pinnedDockedPromptId = null;
+  }
   if (!Array.isArray(filtered) || filtered.length === 0) return null;
   const hit = filtered.find((p) => p.id === state.selectedPromptId);
   return hit || filtered[0] || null;
+}
+
+function renderCategoryPillsHtml() {
+  const t = tr();
+  const cat = getLocalizedData();
+  const all = getAllPrompts();
+  const favSet = new Set(state.favorites);
+  const customCount = all.filter((p) => p.sourceId === 'custom').length;
+  return [
+    { id: 'all', label: t.filterAll, count: all.length },
+    ...cat.categories.map((c) => ({ id: c.id, label: c.shortLabel || c.label, count: all.filter((p) => p.category === c.id).length })),
+    { id: 'favorites', label: t.filterFavorites, count: all.filter((p) => favSet.has(p.id)).length },
+    { id: 'custom', label: t.filterCustom, count: customCount },
+  ]
+    .map(
+      (item) =>
+        `<button type="button" class="pill-btn ${state.categoryFilter === item.id ? 'active' : ''}" data-cat="${esc(item.id)}" aria-pressed="${state.categoryFilter === item.id ? 'true' : 'false'}">${esc(item.label)} <span class="pill-count">${item.count}</span></button>`
+    )
+    .join('');
 }
 
 function renderLibraryResultsInner(filtered) {
@@ -1168,6 +1206,15 @@ function patchLibraryResults() {
   const t = tr();
   const all = getAllPrompts();
   const filtered = getFilteredPrompts();
+  const focusedCat = document.activeElement?.closest?.('.filter-pills [data-cat]')?.dataset?.cat || '';
+  const pillsEl = document.querySelector('.filter-pills');
+  if (pillsEl) {
+    pillsEl.innerHTML = renderCategoryPillsHtml();
+    if (focusedCat) {
+      const nextCat = [...pillsEl.querySelectorAll('[data-cat]')].find((el) => el.dataset.cat === focusedCat);
+      nextCat?.focus();
+    }
+  }
   const countEl = document.getElementById('library-count');
   if (countEl) countEl.textContent = t.libraryCount(filtered.length, all.length);
 
@@ -1187,20 +1234,7 @@ function renderLibraryViewHtml() {
   const cat = getLocalizedData();
   const all = getAllPrompts();
   const filtered = getFilteredPrompts();
-  const favSet = new Set(state.favorites);
-  const customCount = all.filter((p) => p.sourceId === 'custom').length;
-
-  const catPills = [
-    { id: 'all', label: t.filterAll, count: all.length },
-    ...cat.categories.map((c) => ({ id: c.id, label: c.shortLabel || c.label, count: all.filter((p) => p.category === c.id).length })),
-    { id: 'favorites', label: t.filterFavorites, count: all.filter((p) => favSet.has(p.id)).length },
-    { id: 'custom', label: t.filterCustom, count: customCount },
-  ]
-    .map(
-      (item) =>
-        `<button type="button" class="pill-btn ${state.categoryFilter === item.id ? 'active' : ''}" data-cat="${esc(item.id)}">${esc(item.label)} <span class="pill-count">${item.count}</span></button>`
-    )
-    .join('');
+  const catPills = renderCategoryPillsHtml();
 
   const srcPills = [
     { id: 'all', label: t.filterAll },
@@ -1208,7 +1242,7 @@ function renderLibraryViewHtml() {
   ]
     .map(
       (s) =>
-        `<button type="button" class="pill-btn ${state.sourceFilter === s.id ? 'active' : ''}" data-src="${esc(s.id)}">${esc(s.label)}</button>`
+        `<button type="button" class="pill-btn ${state.sourceFilter === s.id ? 'active' : ''}" data-src="${esc(s.id)}" aria-pressed="${state.sourceFilter === s.id ? 'true' : 'false'}">${esc(s.label)}</button>`
     )
     .join('');
 
@@ -1217,7 +1251,7 @@ function renderLibraryViewHtml() {
       <section class="panel-card filter-block">
         <div class="search-bar">
           <div class="search-input-wrap">
-            <input id="library-search" class="search-input" type="search" value="${esc(state.search)}" placeholder="${esc(t.librarySearchPlaceholder)}" />
+            <input id="library-search" class="search-input" type="search" aria-label="${esc(t.librarySearchPlaceholder)}" value="${esc(state.search)}" placeholder="${esc(t.librarySearchPlaceholder)}" />
           </div>
           <button type="button" class="btn btn-sm" data-action="new-prompt">+ ${esc(t.btnNewPrompt)}</button>
           <button type="button" class="btn btn-sm" data-action="open-packs">${esc(t.btnImportExport)}</button>
@@ -1518,9 +1552,9 @@ function renderLayer(layer) {
       ? `<div class="backdrop centered layer-palette" data-overlay-close="palette">
           <div class="modal-card" role="dialog" aria-modal="true" aria-label="${esc(t.searchTooltip)}">
             <div style="padding:10px 12px;border-bottom:1px solid var(--line);">
-              <input id="palette-input" class="search-input" type="search" value="${esc(state.paletteQuery)}" placeholder="${esc(t.palettePlaceholder)}" autocomplete="off" />
+              <input id="palette-input" class="search-input" type="search" role="combobox" aria-autocomplete="list" aria-expanded="true" aria-controls="palette-list" aria-label="${esc(t.palettePlaceholder)}" value="${esc(state.paletteQuery)}" placeholder="${esc(t.palettePlaceholder)}" autocomplete="off" />
             </div>
-            <div id="palette-list" class="palette-list" role="listbox">${renderPaletteListInner()}</div>
+            <div id="palette-list" class="palette-list" role="listbox" aria-label="${esc(t.searchTooltip)}">${renderPaletteListInner()}</div>
             <div class="drawer-footer" style="justify-content:space-between;padding:7px 12px;">
               <span class="section-sub">${esc(t.paletteHint)}</span>
               <button type="button" class="btn btn-sm btn-ghost" data-action="close-palette">${esc(t.btnClose)}</button>
@@ -1559,6 +1593,7 @@ function openLayer(layer, openerEl = document.activeElement) {
 }
 
 function closeLayer(layer) {
+  const wasTop = getTopOpenLayer() === layer;
   if (layer === 'drawer') state.drawerOpen = false;
   else if (layer === 'pack') {
     state.packModalOpen = false;
@@ -1577,6 +1612,7 @@ function closeLayer(layer) {
 
   const restore = state.overlayFocusReturn.get(layer);
   state.overlayFocusReturn.delete(layer);
+  if (!wasTop) return;
   try {
     if (restore && document.contains(restore) && !restore.closest?.('[inert]')) {
       restore.focus();
@@ -1626,9 +1662,10 @@ function renderApp({ preserveOverlays = true } = {}) {
   else syncOverlayInertness();
 }
 
-function openPromptInspector(id, openerEl = document.activeElement) {
+function openPromptInspector(id, openerEl = document.activeElement, { pinDocked = false } = {}) {
   state.selectedPromptId = id;
   if (viewMode === 'tab' && state.tab === 'library') {
+    state.pinnedDockedPromptId = pinDocked ? id : null;
     state.drawerOpen = false;
     renderLayer('drawer');
     patchLibraryResults();
@@ -1691,13 +1728,15 @@ async function refreshFirstCustomPage() {
   return { ok: true, items: res.items, total: state.customTotal };
 }
 
-async function fetchAllCustomPrompts() {
+async function fetchAllCustomPrompts({ shouldCommit = () => true } = {}) {
   const collected = new Map();
   let offset = 0;
   let initialTotal = null;
   let initialRevision = null;
   for (let guard = 0; guard < 100; guard++) {
+    if (!shouldCommit()) return { ok: false, cancelled: true };
     const res = await callWorker('atlas.listPromptsPage', { source: 'custom', offset, limit: 50 });
+    if (!shouldCommit()) return { ok: false, cancelled: true };
     if (!res?.ok || !Array.isArray(res.items)) return { ok: false, error: res?.error || 'page_failed' };
     if (!Number.isFinite(res.total)) return { ok: false, error: 'missing_total' };
     const hasRev = typeof res.revision === 'string' && res.revision.length > 0;
@@ -1719,6 +1758,7 @@ async function fetchAllCustomPrompts() {
     offset += res.items.length;
     if (!res.hasMore || collected.size >= initialTotal) break;
   }
+  if (!shouldCommit()) return { ok: false, cancelled: true };
   if (initialTotal === null || collected.size !== initialTotal) {
     return { ok: false, error: 'incomplete', got: collected.size, total: initialTotal ?? state.customTotal };
   }
@@ -1733,6 +1773,10 @@ async function fetchAllCustomPrompts() {
 let pendingRetrySavePayload = null;
 let exportRequestSeq = 0;
 
+function isCurrentExport(packSession, reqSeq) {
+  return state.packModalOpen && packSession === state.packModalSessionSeq && reqSeq === exportRequestSeq;
+}
+
 function patchPackWarnings() {
   const slot = document.getElementById('pack-warnings-slot');
   if (!slot) return;
@@ -1746,6 +1790,7 @@ function patchPackWarnings() {
 }
 
 async function invokeSaveAs(payload, packSession = state.packModalSessionSeq, reqSeq = exportRequestSeq) {
+  if (!isCurrentExport(packSession, reqSeq)) return;
   const t = tr();
   try {
     const res = await api.files.saveAs({
@@ -1753,7 +1798,7 @@ async function invokeSaveAs(payload, packSession = state.packModalSessionSeq, re
       mimeType: 'application/json',
       data: payload,
     });
-    if (packSession !== state.packModalSessionSeq || reqSeq !== exportRequestSeq) return;
+    if (!isCurrentExport(packSession, reqSeq)) return;
     pendingRetrySavePayload = null;
     if (res?.status === 'saved') {
       if (state.packModalOpen) patchPackWarnings();
@@ -1765,7 +1810,7 @@ async function invokeSaveAs(payload, packSession = state.packModalSessionSeq, re
       showToast(t.errExportFailed(res?.status || 'save_failed'), 'error');
     }
   } catch (err) {
-    if (packSession !== state.packModalSessionSeq || reqSeq !== exportRequestSeq) {
+    if (!isCurrentExport(packSession, reqSeq)) {
       return;
     }
     const msg = String(err?.message || err?.code || 'save_error');
@@ -1819,7 +1864,10 @@ async function handleExportPack() {
 
   if (mustFetch) {
     try {
-      const full = await fetchAllCustomPrompts();
+      const full = await fetchAllCustomPrompts({ shouldCommit: () => isCurrentExport(packSession, reqSeq) });
+      if (full?.cancelled || !isCurrentExport(packSession, reqSeq)) {
+        return;
+      }
       if (!full.ok) {
         if (full.error === 'storage_read_failed') {
           showToast(t.errExportUnavailable, 'error');
@@ -1834,10 +1882,13 @@ async function handleExportPack() {
       }
       promptsToExport = full.prompts;
     } catch (err) {
+      if (!isCurrentExport(packSession, reqSeq)) return;
       showToast(t.errExportFailed(err?.message), 'error');
       return;
     }
   }
+
+  if (!isCurrentExport(packSession, reqSeq)) return;
 
   const payload = JSON.stringify(
     {
@@ -1859,6 +1910,7 @@ async function handleExportPack() {
 
 async function handleImportPackFromText(rawText) {
   const t = tr();
+  const packSession = state.packModalSessionSeq;
   exportRequestSeq++;
   pendingRetrySavePayload = null;
   if (state.packModalOpen) patchPackWarnings();
@@ -1901,6 +1953,7 @@ async function handleImportPackFromText(rawText) {
     clearVarCache(affected);
 
     let refreshFailed = false;
+    const failedAffectedIds = new Set();
     if (Array.isArray(res.customPrompts)) {
       reconcileCustomPrompts(res.customPrompts);
       state.customTotal = Number.isFinite(res.customTotal) ? res.customTotal : res.customPrompts.length;
@@ -1912,8 +1965,9 @@ async function handleImportPackFromText(rawText) {
         const ref = await refreshFirstCustomPage();
         if (!ref.ok) {
           refreshFailed = true;
+          for (const id of affected) failedAffectedIds.add(id);
         } else {
-          // Ensure any affected records outside page 0 (e.g., long54) are freshly fetched or dropped from stale cache.
+          // Ensure any affected records outside page 0 (e.g., long54) are freshly fetched or evicted from stale cache.
           const returnedIds = new Set(ref.items.map((p) => p?.id).filter(Boolean));
           const offPageAffected = affected.filter((id) => !returnedIds.has(id) && state.customPrompts.some((p) => p.id === id));
           if (offPageAffected.length > 0) {
@@ -1925,10 +1979,12 @@ async function handleImportPackFromText(rawText) {
                 else {
                   state.customListStale = true;
                   refreshFailed = true;
+                  failedAffectedIds.add(id);
                 }
               } catch {
                 state.customListStale = true;
                 refreshFailed = true;
+                failedAffectedIds.add(id);
               }
             }
             if (refreshedExtras.length > 0) {
@@ -1938,25 +1994,44 @@ async function handleImportPackFromText(rawText) {
         }
       } catch {
         refreshFailed = true;
+        for (const id of affected) failedAffectedIds.add(id);
       }
       if (refreshFailed) state.customListStale = true;
     }
 
+    if (failedAffectedIds.size > 0) {
+      state.customPrompts = state.customPrompts.filter((p) => !failedAffectedIds.has(p.id));
+      clearVarCache([...failedAffectedIds]);
+      if (state.pinnedDockedPromptId && failedAffectedIds.has(state.pinnedDockedPromptId)) {
+        state.pinnedDockedPromptId = null;
+      }
+      if (state.selectedPromptId && failedAffectedIds.has(state.selectedPromptId)) {
+        state.selectedPromptId = null;
+        if (state.drawerOpen) closeLayer('drawer');
+      }
+    }
+
+    const samePackSession = state.packModalOpen && packSession === state.packModalSessionSeq;
     const warnings = Array.isArray(res.warnings) ? [...res.warnings] : [];
     if (refreshFailed) warnings.push(t.errImportRefreshFailed);
-    state.packModalWarnings = warnings;
+    if (samePackSession) {
+      state.packModalWarnings = warnings;
+    }
     if (warnings.length > 0) {
-      patchPackWarnings();
+      if (samePackSession) patchPackWarnings();
       showToast(refreshFailed ? t.errImportRefreshFailed : t.packWarningsSummary(warnings.length, warnings[0]), refreshFailed ? 'error' : 'neutral', { ms: 5500 });
     } else {
-      closeLayer('pack');
+      if (samePackSession) closeLayer('pack');
       showToast(t.toastImported(res.added || 0, res.updated || 0, res.skipped || 0), 'success');
     }
     if (state.tab === 'library') patchLibraryResults();
     else updateStudioDerivedPanels();
   } else {
-    state.packModalWarnings = Array.isArray(res?.warnings) ? res.warnings : [];
-    if (state.packModalOpen) patchPackWarnings();
+    const samePackSession = state.packModalOpen && packSession === state.packModalSessionSeq;
+    if (samePackSession) {
+      state.packModalWarnings = Array.isArray(res?.warnings) ? res.warnings : [];
+      patchPackWarnings();
+    }
     showToast(translateWorkerError(res).msg, 'error');
   }
 }
@@ -2018,6 +2093,7 @@ document.addEventListener('click', async (ev) => {
   const catBtn = target.closest('[data-cat]');
   if (catBtn) {
     state.categoryFilter = catBtn.dataset.cat;
+    state.pinnedDockedPromptId = null;
     renderApp({ preserveOverlays: true });
     return;
   }
@@ -2025,6 +2101,7 @@ document.addEventListener('click', async (ev) => {
   const srcBtn = target.closest('[data-src]');
   if (srcBtn) {
     state.sourceFilter = srcBtn.dataset.src;
+    state.pinnedDockedPromptId = null;
     renderApp({ preserveOverlays: true });
     return;
   }
@@ -2144,7 +2221,7 @@ document.addEventListener('click', async (ev) => {
     const id = palPick.dataset.palettePick;
     const opener = state.overlayFocusReturn.get('palette') || document.activeElement;
     closeLayer('palette');
-    openPromptInspector(id, opener);
+    openPromptInspector(id, opener, { pinDocked: true });
     return;
   }
 
@@ -2258,6 +2335,7 @@ document.addEventListener('click', async (ev) => {
               state.favorites = Array.isArray(res.favorites) ? res.favorites : state.favorites.filter((x) => x !== prompt.id);
               closeLayer('confirm');
               if (state.drawerOpen) closeLayer('drawer');
+              if (state.pinnedDockedPromptId === prompt.id) state.pinnedDockedPromptId = null;
               state.selectedPromptId = null;
               showToast(refreshFailed ? t.errDeleteRefreshFailed : t.toastDeleted, refreshFailed ? 'neutral' : 'success', refreshFailed ? { ms: 5000 } : undefined);
               renderApp({ preserveOverlays: true });
@@ -2283,10 +2361,14 @@ document.addEventListener('click', async (ev) => {
   if (act === 'retry-bootstrap') {
     await bootstrap();
   } else if (act === 'toggle-lang') {
+    const hadFocus = document.activeElement?.closest?.('.topbar [data-action="toggle-lang"]');
     state.langOverride = currentLang() === 'zh-CN' ? 'en' : 'zh-CN';
     invalidateAiPolish();
     refreshGhostSuggestions();
     renderApp({ preserveOverlays: false });
+    if (hadFocus) {
+      document.querySelector('.topbar [data-action="toggle-lang"]')?.focus();
+    }
   } else if (act === 'cycle-theme') {
     const order = ['auto', 'light', 'dark'];
     const cur = currentThemePref();
@@ -2443,6 +2525,7 @@ document.addEventListener('click', async (ev) => {
     state.search = '';
     state.categoryFilter = 'all';
     state.sourceFilter = 'all';
+    state.pinnedDockedPromptId = null;
     renderApp({ preserveOverlays: true });
   }
 });
@@ -2465,6 +2548,7 @@ document.addEventListener('input', (ev) => {
     else syncGhostCaretAndDom();
   } else if (el.id === 'library-search') {
     state.search = el.value;
+    state.pinnedDockedPromptId = null;
     patchLibraryResults();
   } else if (el.id === 'palette-input') {
     state.paletteQuery = el.value;
@@ -2530,6 +2614,7 @@ document.addEventListener('submit', async (ev) => {
   const init = activeEditor.initialValues || {};
   const fd = new FormData(form);
   const rawId = String(fd.get('id') || '').trim();
+  const submittedRawId = rawId;
 
   const curTitle = String(fd.get('title') || '');
   const curCat = String(fd.get('category') || 'build-code');
@@ -2622,9 +2707,11 @@ document.addEventListener('submit', async (ev) => {
 
     if (editedWhileSaving && res.prompt) {
       const idEl = document.getElementById('ed-id');
-      const liveIdVal = idEl ? idEl.value.trim() : '';
-      const userChangedIdWhileCreating =
-        state.editorModal.mode === 'create' && liveIdVal !== '' && liveIdVal !== res.prompt.id;
+      const liveRawId = idEl ? idEl.value.trim() : '';
+      const liveNorm = liveRawId ? normalizePromptId(liveRawId) : null;
+      const sameTargetId =
+        liveRawId === submittedRawId || Boolean(liveNorm?.ok && liveNorm.value === res.prompt.id);
+      const userChangedIdWhileCreating = state.editorModal.mode === 'create' && !sameTargetId;
 
       if (!userChangedIdWhileCreating) {
         state.editorModal.mode = 'edit';
@@ -2638,6 +2725,8 @@ document.addEventListener('submit', async (ev) => {
           tagsText: (res.prompt.tags || []).join(', '),
           prompt: String(res.prompt.prompt || ''),
         };
+        const titleEl = document.getElementById('editor-modal-title');
+        if (titleEl) titleEl.textContent = tr().modalEditTitle;
         if (idEl) {
           idEl.value = res.prompt.id;
           idEl.readOnly = true;
@@ -2648,16 +2737,20 @@ document.addEventListener('submit', async (ev) => {
       showToast(refreshFailed ? tr().errSaveRefreshFailed : tr().toastSavedKeepEditing, 'neutral', { ms: 4800 });
     } else if (sameSession) {
       const savedId = res.prompt?.id;
+      const wasTop = getTopOpenLayer() === 'editor';
       closeLayer('editor');
       showToast(refreshFailed ? tr().errSaveRefreshFailed : tr().toastSaved, refreshFailed ? 'neutral' : 'success', refreshFailed ? { ms: 5000 } : undefined);
-      if (state.drawerOpen) {
-        document.querySelector('[data-drawer-action="edit"]')?.focus();
-      } else {
-        const cardBtn = savedId
-          ? [...document.querySelectorAll('[data-open-prompt]')].find((el) => el.dataset.openPrompt === savedId)
-          : null;
-        const fallback = cardBtn || document.querySelector('[data-action="new-prompt"]') || document.getElementById('library-search') || document.querySelector('.topbar [data-tab]');
-        fallback?.focus();
+      const currentTop = getTopOpenLayer();
+      if (wasTop && (!currentTop || currentTop === 'drawer')) {
+        if (state.drawerOpen) {
+          document.querySelector('[data-drawer-action="edit"]')?.focus();
+        } else {
+          const cardBtn = savedId
+            ? [...document.querySelectorAll('[data-open-prompt]')].find((el) => el.dataset.openPrompt === savedId)
+            : null;
+          const fallback = cardBtn || document.querySelector('[data-action="new-prompt"]') || document.getElementById('library-search') || document.querySelector('.topbar [data-tab]');
+          fallback?.focus();
+        }
       }
     }
   } else {
@@ -2688,6 +2781,7 @@ document.addEventListener('compositionend', (ev) => {
   } else if (id === 'library-search') {
     state.searchComposing = false;
     state.search = ev.target.value;
+    state.pinnedDockedPromptId = null;
     patchLibraryResults();
   } else if (id === 'palette-input') {
     state.paletteComposing = false;
@@ -2803,7 +2897,7 @@ document.addEventListener('keydown', (ev) => {
       if (ev.metaKey || ev.ctrlKey) {
         pushPrompt(getRenderedPrompt(chosen).text, { enter: false, promptId: chosen.id, title: chosen.title });
       } else {
-        openPromptInspector(chosen.id, opener);
+        openPromptInspector(chosen.id, opener, { pinDocked: true });
       }
     }
     return;

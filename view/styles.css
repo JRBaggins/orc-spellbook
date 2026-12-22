@@ -1161,8 +1161,12 @@ html.dark:not([data-theme="light"]) .btn-danger:hover:not(:disabled),
 .pill-count {
   font-family: var(--font-mono);
   font-size: 10.5px;
-  opacity: 0.78;
+  color: var(--muted);
   font-variant-numeric: tabular-nums;
+}
+
+.pill-btn.active .pill-count {
+  color: var(--accent);
 }
 
 /* Structured Rewrite Preview */

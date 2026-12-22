@@ -752,13 +752,14 @@ export async function startWorker(
     }
     const expectedSeq = fresh.seq;
     const requestedWs = typeof input?.workspaceId === 'string' && input.workspaceId.trim() ? input.workspaceId.trim() : '';
-    const rows = await listWorkspaces();
-    const workspaceId = requestedWs
-      ? (rows.some((r) => r.id === requestedWs) || fresh.workspace?.id === requestedWs ? requestedWs : '')
-      : fresh.workspace?.id || '';
+    const activeWsId = fresh.workspace?.id || '';
+    if (requestedWs && (!activeWsId || requestedWs !== activeWsId)) {
+      return { ok: false, error: 'workspace_changed', ...(activeWsId ? { workspaceId: activeWsId } : {}) };
+    }
+    const workspaceId = activeWsId;
 
     if (!workspaceId) {
-      return { ok: false, error: requestedWs ? 'workspace_not_found' : 'no_workspace' };
+      return { ok: false, error: 'no_workspace' };
     }
     if (targetRefreshSeq !== expectedSeq || workspaceEpoch !== arrivalEpoch) {
       return { ok: false, error: 'targets_stale', workspaceId };
@@ -1108,8 +1109,17 @@ export async function startWorker(
     return recordRecent(rawId, input?.title, action);
   }
 
+  const activePolishControllers = new Set();
+  const activePolishPromises = new Set();
+
   async function handleAiPolish(input = {}) {
+    if (stopped) {
+      return { ok: false, error: 'worker_stopped' };
+    }
     const cfg = await readSettings(true);
+    if (stopped) {
+      return { ok: false, error: 'worker_stopped' };
+    }
     const draft = typeof input?.draft === 'string' ? input.draft.trim() : '';
     const style = typeof input?.style === 'string' ? input.style : cfg.defaultStyle;
     const lang = typeof input?.lang === 'string' ? input.lang : 'en';
@@ -1127,20 +1137,48 @@ export async function startWorker(
       return { ok: false, error: 'cli_disabled', fallback: safeFallback() };
     }
 
-    try {
-      const res = await aiPolishFn(draft, { cli: cfg.aiPolishCli, style, lang });
-      if (!res?.ok || !res.text) {
-        return { ok: false, error: res?.error || 'cli_failed', fallback: safeFallback() };
+    const ac = new AbortController();
+    activePolishControllers.add(ac);
+
+    let onAbort = null;
+    const work = (async () => {
+      try {
+        const abortPromise = new Promise((resolve) => {
+          onAbort = () => resolve({ ok: false, error: 'worker_stopped' });
+          if (ac.signal.aborted) onAbort();
+          else ac.signal.addEventListener('abort', onAbort, { once: true });
+        });
+        const polishPromise = Promise.resolve()
+          .then(() => aiPolishFn(draft, { cli: cfg.aiPolishCli, style, lang, signal: ac.signal }))
+          .catch((err) => {
+            if (stopped || ac.signal.aborted) return { ok: false, error: 'worker_stopped' };
+            log(`aiPolish threw: ${err?.message ?? err}`);
+            return { ok: false, error: 'cli_exception', thrown: true };
+          });
+        const res = await Promise.race([polishPromise, abortPromise]);
+        if (stopped || ac.signal.aborted) {
+          return { ok: false, error: 'worker_stopped' };
+        }
+        if (res?.thrown) {
+          return { ok: false, error: 'cli_exception' };
+        }
+        if (!res?.ok || !res.text) {
+          return { ok: false, error: res?.error || 'cli_failed', fallback: safeFallback() };
+        }
+        const out = { ok: true, cli: cfg.aiPolishCli, optimizedText: res.text };
+        if (exceedsIpcBudget(out)) {
+          return { ok: false, error: 'output_too_large', fallback: safeFallback() };
+        }
+        return out;
+      } finally {
+        if (onAbort) ac.signal.removeEventListener('abort', onAbort);
+        activePolishControllers.delete(ac);
+        activePolishPromises.delete(work);
       }
-      const out = { ok: true, cli: cfg.aiPolishCli, optimizedText: res.text };
-      if (exceedsIpcBudget(out)) {
-        return { ok: false, error: 'output_too_large', fallback: safeFallback() };
-      }
-      return out;
-    } catch (err) {
-      log(`aiPolish threw: ${err?.message ?? err}`);
-      return { ok: false, error: 'cli_exception', fallback: safeFallback() };
-    }
+    })();
+
+    activePolishPromises.add(work);
+    return work;
   }
 
   function scheduleTargetsNotify() {
@@ -1247,6 +1285,9 @@ export async function startWorker(
     async stop() {
       stopped = true;
       clearTimeout(notifyTimer);
+      for (const ac of [...activePolishControllers]) {
+        ac.abort();
+      }
       for (const d of disposables) {
         try {
           d.dispose();
@@ -1255,6 +1296,7 @@ export async function startWorker(
         }
       }
       await chain;
+      await Promise.allSettled([...activePolishPromises]);
     },
   };
 }

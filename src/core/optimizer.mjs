@@ -472,7 +472,7 @@ function buildLineDiff(beforeText, afterText) {
 }
 
 /**
- * Optimizes a draft prompt into one of 5 best-practice frameworks using named
+ * Optimizes a draft prompt into one of 6 best-practice frameworks using named
  * constraint references so scenario overrides never drop or shift guardrails.
  */
 export function optimizePrompt(draft, { style = 'claude-xml', lang = 'en' } = {}) {

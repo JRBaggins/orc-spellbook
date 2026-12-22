@@ -558,7 +558,48 @@ test('worker enforces arrival workspaceEpoch, focus rejection on null, mixed imp
     assert.equal(launchRes.ok, true);
     const launchCall = mock.calls.filter((c) => c.method === 'agent.launch').at(-1);
     assert.equal(launchCall.params.workspaceId, longWsId);
+
+    // P1 #1: Explicit stale workspaceId differing from active workspace must be rejected without launching.
+    const launchCountBefore = mock.calls.filter((c) => c.method === 'agent.launch').length;
+    mock.setReadContextOverride(undefined);
+    mock.setWorkspace('ws-2');
+    const staleLaunch = await mock.handlers.get('atlas.launchAgent')({ text: 'hello', workspaceId: 'ws-1' });
+    assert.equal(staleLaunch.ok, false);
+    assert.equal(staleLaunch.error, 'workspace_changed');
+    assert.equal(mock.calls.filter((c) => c.method === 'agent.launch').length, launchCountBefore);
   } finally {
     await worker.stop();
   }
+});
+
+test('worker stop aborts signal and settles pending aiPolish operations even if provider ignores signal', async () => {
+  const mock = createMockOrca({ settings: { aiPolishCli: 'codex' } });
+  let receivedSignal = null;
+  let startedResolve;
+  const started = new Promise((r) => { startedResolve = r; });
+
+  const worker = await startWorker(mock.orca, {
+    aiPolishFn: async (_draft, { signal }) => {
+      receivedSignal = signal;
+      startedResolve();
+      // Intentionally ignore signal to verify worker.stop() still settles promptly.
+      return new Promise(() => {});
+    },
+  });
+
+  const polishPromise = mock.handlers.get('atlas.aiPolish')({ draft: 'Fix flaky auth test', style: 'claude-xml', lang: 'en' });
+  await started;
+  assert.ok(receivedSignal);
+  assert.equal(receivedSignal.aborted, false);
+
+  await worker.stop();
+  assert.equal(receivedSignal.aborted, true);
+  const res = await polishPromise;
+  assert.equal(res.ok, false);
+  assert.equal(res.error, 'worker_stopped');
+
+  assert.equal(mock.handlers.has('atlas.aiPolish'), false);
+  const afterStop = await worker.aiPolish({ draft: 'More', style: 'claude-xml', lang: 'en' });
+  assert.equal(afterStop.ok, false);
+  assert.equal(afterStop.error, 'worker_stopped');
 });

@@ -107,10 +107,11 @@ async function readFileBounded(filePath, maxBytes) {
   }
 }
 
-function runProcess(cmd, args, { stdinText, cwd, timeoutMs, env }) {
+function runProcess(cmd, args, { stdinText, cwd, timeoutMs, env, signal }) {
   return new Promise((resolve) => {
     let settled = false;
     let timedOut = false;
+    let aborted = false;
     let stdoutOverflow = false;
     let stdoutBytes = 0;
     let stderrBytes = 0;
@@ -119,15 +120,28 @@ function runProcess(cmd, args, { stdinText, cwd, timeoutMs, env }) {
     const stdoutChunks = [];
     const stderrChunks = [];
 
+    let child;
+    const onAbort = () => {
+      aborted = true;
+      if (child) killGroup(child);
+      killTimer = setTimeout(() => finish({ ok: false, error: 'aborted' }), 1500);
+      killTimer.unref?.();
+    };
+
     const finish = (result) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
       clearTimeout(killTimer);
+      signal?.removeEventListener('abort', onAbort);
       resolve(result);
     };
 
-    let child;
+    if (signal?.aborted) {
+      finish({ ok: false, error: 'aborted' });
+      return;
+    }
+
     try {
       child = spawn(cmd, args, {
         cwd,
@@ -139,6 +153,8 @@ function runProcess(cmd, args, { stdinText, cwd, timeoutMs, env }) {
       finish({ ok: false, error: err?.code === 'ENOENT' ? 'cli_not_found' : err?.code || 'spawn_error' });
       return;
     }
+
+    signal?.addEventListener('abort', onAbort, { once: true });
 
     timer = setTimeout(() => {
       timedOut = true;
@@ -171,6 +187,10 @@ function runProcess(cmd, args, { stdinText, cwd, timeoutMs, env }) {
       finish({ ok: false, error: err?.code === 'ENOENT' ? 'cli_not_found' : err?.code || 'spawn_error' });
     });
     child.on('close', (code) => {
+      if (aborted) {
+        finish({ ok: false, error: 'aborted' });
+        return;
+      }
       if (timedOut) {
         finish({ ok: false, error: 'timeout' });
         return;
@@ -195,7 +215,7 @@ function runProcess(cmd, args, { stdinText, cwd, timeoutMs, env }) {
 
 export async function runAiDeepPolish(
   draft,
-  { cli = 'codex', style = 'claude-xml', lang = 'en', timeoutMs = DEFAULT_TIMEOUT_MS } = {}
+  { cli = 'codex', style = 'claude-xml', lang = 'en', timeoutMs = DEFAULT_TIMEOUT_MS, signal } = {}
 ) {
   const safeDraft = String(draft ?? '').trim();
   if (!safeDraft) return { ok: false, error: 'empty_draft' };
@@ -203,6 +223,7 @@ export async function runAiDeepPolish(
     return { ok: false, error: 'draft_too_long', limit: MAX_POLISH_DRAFT_CHARS };
   }
   if (cli !== 'codex' && cli !== 'claude') return { ok: false, error: 'invalid_cli' };
+  if (signal?.aborted) return { ok: false, error: 'aborted' };
   const safeStyle = ALLOWED_STYLES.has(style) ? style : 'claude-xml';
 
   const instruction = buildPolishInstruction(safeDraft, { style: safeStyle, lang });
@@ -218,6 +239,7 @@ export async function runAiDeepPolish(
   const outFile = join(workDir, 'last-message.txt');
 
   try {
+    if (signal?.aborted) return { ok: false, error: 'aborted' };
     if (cli === 'codex') {
       const res = await runProcess(
         'codex',
@@ -233,7 +255,7 @@ export async function runAiDeepPolish(
           outFile,
           '-',
         ],
-        { stdinText: instruction, cwd: workDir, timeoutMs, env }
+        { stdinText: instruction, cwd: workDir, timeoutMs, env, signal }
       );
       if (!res.ok) return res;
       const fileRes = await readFileBounded(outFile, MAX_OUTPUT_BYTES);
@@ -261,7 +283,7 @@ export async function runAiDeepPolish(
         '--disable-slash-commands',
         '--no-session-persistence',
       ],
-      { stdinText: instruction, cwd: workDir, timeoutMs, env }
+      { stdinText: instruction, cwd: workDir, timeoutMs, env, signal }
     );
     if (!res.ok) return res;
     if (!res.stdout) return { ok: false, error: 'empty_output' };

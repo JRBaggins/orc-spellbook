@@ -48,7 +48,7 @@ A bilingual BM25 + concept-boost matcher (`src/core/matcher.mjs`) surfaces match
 
 ### 4. Direct Copy, Push to Input, Push & Submit, and Launch Agent
 
-- **Target Selector** shows live agents and terminals in the active workspace with safe status dots and zero-truncation workspace labels.
+- **Target Selector** shows live agents and terminals in the active workspace with safe status dots and workspace labels sized cleanly for typical repository names (with ellipsis fallback for unusually long names).
 - **Copy** copies rendered prompts via native clipboard with safe fallback.
 - **Push to Input** inserts sanitized prompts without auto-submitting (uses bracketed paste only on confirmed coding-agent TUIs; flattens safely to a single line on unconfirmed shells).
 - **Push & Submit** strictly sends `enter: true` only when explicitly clicked.
