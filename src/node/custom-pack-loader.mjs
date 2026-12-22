@@ -108,6 +108,15 @@ export function createCustomPackLoader({ home = homedir(), reservedIds = null } 
         reservedIds,
         namespacePack: true,
       });
+      if (!validated.ok) {
+        return {
+          prompts: [],
+          meta: null,
+          warnings: validated.warnings.length > 0 ? validated.warnings : ['Custom prompt pack failed schema validation.'],
+          path: resolved,
+          readFailed: true,
+        };
+      }
       const result = {
         prompts: validated.prompts,
         meta: validated.meta,

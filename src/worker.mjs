@@ -304,6 +304,7 @@ export async function startWorker(
   function parseMigrationJournal(raw) {
     const map = new Map();
     const deleteOld = new Set();
+    let remapped = false;
     if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
       if (raw.map && typeof raw.map === 'object' && !Array.isArray(raw.map)) {
         for (const [k, v] of Object.entries(raw.map)) {
@@ -317,8 +318,9 @@ export async function startWorker(
           if (typeof k === 'string' && k) deleteOld.add(k);
         }
       }
+      remapped = raw.remapped === true;
     }
-    return { map, deleteOld };
+    return { map, deleteOld, remapped };
   }
 
   async function runCustomIdMigration() {
@@ -328,7 +330,7 @@ export async function startWorker(
       publishMigrationWarning(`Could not read custom ID migration journal (${pendingRes.error}).`);
       return { ok: false, error: pendingRes.error, migrated: [], warnings: migrationWarnings };
     }
-    const { map: pendingMap, deleteOld: pendingDelete } = parseMigrationJournal(pendingRes.value);
+    const { map: pendingMap, deleteOld: pendingDelete, remapped: journalRemapped } = parseMigrationJournal(pendingRes.value);
 
     // Phase 1: discover any remaining colliding reserved IDs in customIndex.
     const idxRes = await readCustomIndexStrict();
@@ -346,6 +348,7 @@ export async function startWorker(
     const usedIds = new Set([...idxRes.value, ...pendingMap.values()]);
     const dangling = new Set();
     const skippedInvalid = new Set();
+    const freshlyStaged = new Set();
     let nextIndex = [...idxRes.value];
     let stagedNew = false;
 
@@ -363,7 +366,9 @@ export async function startWorker(
         origin: 'custom',
         reservedIds: RESERVED_BUILTIN_IDS,
       });
-      return stagedCheck.ok ? { ok: true, recoveredId: targetId } : { ok: true, recoveredId: null };
+      return stagedCheck.ok && stagedCheck.prompt.id === targetId
+        ? { ok: true, recoveredId: targetId }
+        : { ok: true, recoveredId: null };
     }
 
     // Phase 2: stage migrated entries and persist durable journal BEFORE mutating customIndex.
@@ -437,6 +442,7 @@ export async function startWorker(
       pendingMap.set(oldId, newId);
       pendingDelete.add(oldId);
       usedIds.add(newId);
+      freshlyStaged.add(oldId);
       nextIndex = nextIndex.map((x) => (x === oldId ? newId : x));
       stagedNew = true;
     }
@@ -448,6 +454,49 @@ export async function startWorker(
         migrated: [],
         warnings: migrationWarnings,
       };
+    }
+
+    // Phase 2.5: verify every previously journaled replacement before remapping or deleting any legacy key.
+    for (const [oldId, targetId] of pendingMap.entries()) {
+      if (freshlyStaged.has(oldId)) continue;
+      const rec = await tryRecoverStagedReplacement(oldId);
+      if (!rec.ok) {
+        return { ok: false, error: rec.error, migrated: [], warnings: migrationWarnings };
+      }
+      if (rec.recoveredId) continue;
+
+      const oldEntryRes = await readStorageStrict(customPromptKey(oldId), null);
+      if (!oldEntryRes.ok) {
+        publishMigrationWarning(`Could not read legacy custom prompt "${oldId}" to rebuild "${targetId}" (${oldEntryRes.error}).`);
+        return { ok: false, error: oldEntryRes.error, migrated: [], warnings: migrationWarnings };
+      }
+      if (oldEntryRes.value === null) {
+        publishMigrationWarning(`Staged custom prompt "${targetId}" is missing or invalid and legacy "${oldId}" is unavailable.`);
+        return { ok: false, error: 'migration_recovery_failed', migrated: [], warnings: migrationWarnings };
+      }
+      const rawOld = validatePrompt(oldEntryRes.value, {
+        defaultSourceId: 'custom',
+        origin: 'custom',
+        reservedIds: null,
+      });
+      if (!rawOld.ok) {
+        publishMigrationWarning(`Both staged "${targetId}" and legacy "${oldId}" failed validation (${rawOld.error}).`);
+        return { ok: false, error: 'migration_recovery_failed', migrated: [], warnings: migrationWarnings };
+      }
+      const rebuilt = validatePrompt(
+        { ...oldEntryRes.value, id: targetId },
+        { defaultSourceId: 'custom', origin: 'custom', reservedIds: RESERVED_BUILTIN_IDS },
+      );
+      if (!rebuilt.ok) {
+        publishMigrationWarning(`Could not rebuild migrated prompt "${oldId}" -> "${targetId}" (${rebuilt.error}).`);
+        return { ok: false, error: rebuilt.error, migrated: [], warnings: migrationWarnings };
+      }
+      const rewrite = await writeStorageStrict(customPromptKey(targetId), rebuilt.prompt);
+      if (!rewrite.ok) {
+        publishMigrationWarning(`Failed restoring staged custom prompt "${targetId}" (${rewrite.error}).`);
+        return { ok: false, error: rewrite.error, migrated: [], warnings: migrationWarnings };
+      }
+      freshlyStaged.add(oldId);
     }
 
     if (dangling.size > 0) {
@@ -476,7 +525,7 @@ export async function startWorker(
     }
 
     // Phase 4: remap favorites and recents STRICTLY BEFORE deleting old keys or clearing journal.
-    if (pendingMap.size > 0) {
+    if (pendingMap.size > 0 && !journalRemapped) {
       const favRes = await readFavoritesStrict();
       if (!favRes.ok) {
         publishMigrationWarning(`Migrated custom IDs, but failed reading favorites (${favRes.error}).`);
@@ -543,9 +592,14 @@ export async function startWorker(
     }
 
     if (remainingDelete.length > 0) {
+      const remainingMap = {};
+      for (const oldId of remainingDelete) {
+        if (pendingMap.has(oldId)) remainingMap[oldId] = pendingMap.get(oldId);
+      }
       await writeStorageStrict(STORAGE_KEYS.migrationPending, {
-        map: {},
+        map: remainingMap,
         deleteOld: remainingDelete,
+        remapped: true,
       });
       publishMigrationWarning(`Migrated custom IDs, but failed removing ${remainingDelete.length} legacy prompt record${remainingDelete.length === 1 ? '' : 's'}.`);
       return { ok: false, error: 'storage_delete_failed', migrated: [], warnings: migrationWarnings };

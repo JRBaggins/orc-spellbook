@@ -7,6 +7,7 @@ import { PASTE_END, PASTE_START } from '../src/core/terminal-paste.mjs';
 import { BUILTIN_PROMPTS } from '../src/data/catalog.mjs';
 import { MAX_STORAGE_VALUE_BYTES } from '../src/data/schema.mjs';
 import { buildMinimalEnv, buildPolishInstruction, runAiDeepPolish } from '../src/node/ai-polish.mjs';
+import { createCustomPackLoader } from '../src/node/custom-pack-loader.mjs';
 import { countJsonObjects, startWorker } from '../src/worker.mjs';
 
 function createMockOrca({
@@ -983,6 +984,157 @@ test('listPromptsPage(pack) returns pack_read_failed when configured external pa
     assert.equal(page.ok, false);
     assert.equal(page.error, 'pack_read_failed');
     assert.ok(Array.isArray(page.warnings) && page.warnings.length > 0);
+  } finally {
+    await worker.stop();
+  }
+});
+
+test('Phase 4 interruption recovers missing, malformed, or mismatched staged replacement from valid original', async () => {
+  const collidingId = 'addy-spec-driven-development';
+  const expectedNewId = `custom-${collidingId}`;
+
+  for (const tamper of ['delete', 'malformed', 'mismatch-id']) {
+    const mock = createMockOrca();
+    mock.storage.set('atlas.customIndex', [collidingId]);
+    mock.storage.set(`atlas.custom.${collidingId}`, {
+      id: collidingId,
+      title: 'Original Valid',
+      prompt: 'Unique surviving body',
+      category: 'plan-spec',
+      sourceId: 'custom',
+      origin: 'custom',
+    });
+    mock.storage.set('atlas.favorites', [collidingId]);
+
+    const origSet = mock.orca.storage.set;
+    mock.orca.storage.set = async (k, v) => {
+      if (k === 'atlas.favorites') throw new Error('phase4_fav_fault');
+      return origSet(k, v);
+    };
+    const w1 = await startWorker(mock.orca);
+    const b1 = await mock.handlers.get('atlas.bootstrap')();
+    assert.equal(b1.customStorageUnavailable, true, tamper);
+    assert.deepEqual(mock.storage.get('atlas.customIndex'), [expectedNewId], tamper);
+    await w1.stop();
+
+    // Tamper staged replacement while keeping original colliding record intact.
+    mock.orca.storage.set = origSet;
+    if (tamper === 'delete') mock.storage.delete(`atlas.custom.${expectedNewId}`);
+    else if (tamper === 'malformed') mock.storage.set(`atlas.custom.${expectedNewId}`, { id: expectedNewId, title: '', prompt: 'Corrupt' });
+    else mock.storage.set(`atlas.custom.${expectedNewId}`, { id: 'unrelated', title: 'Other', prompt: 'Wrong ID', category: 'build-code', sourceId: 'custom', origin: 'custom' });
+
+    const w2 = await startWorker(mock.orca);
+    try {
+      const b2 = await mock.handlers.get('atlas.bootstrap')();
+      assert.equal(b2.customStorageUnavailable, false, tamper);
+      assert.equal(b2.customTotal, 1, tamper);
+      assert.equal(b2.customPrompts[0].id, expectedNewId, tamper);
+      assert.equal(b2.customPrompts[0].prompt, 'Unique surviving body', tamper);
+      assert.deepEqual(b2.favorites, [expectedNewId], tamper);
+      assert.equal(mock.storage.has(`atlas.custom.${collidingId}`), false, tamper);
+      assert.equal(mock.storage.has('atlas.migrationPending'), false, tamper);
+    } finally {
+      await w2.stop();
+    }
+  }
+});
+
+test('mismatched staged ID with malformed original fails closed and retains journal and legacy key', async () => {
+  const collidingId = 'addy-spec-driven-development';
+  const expectedNewId = `custom-${collidingId}`;
+  const mock = createMockOrca();
+  mock.storage.set('atlas.customIndex', [collidingId]);
+  mock.storage.set(`atlas.custom.${collidingId}`, {
+    id: collidingId,
+    title: 'Original',
+    prompt: 'Body',
+    category: 'plan-spec',
+    sourceId: 'custom',
+    origin: 'custom',
+  });
+
+  const origSet = mock.orca.storage.set;
+  mock.orca.storage.set = async (k, v) => {
+    if (k === 'atlas.customIndex') throw new Error('index_write_fault');
+    return origSet(k, v);
+  };
+  const w1 = await startWorker(mock.orca);
+  assert.equal((await mock.handlers.get('atlas.bootstrap')()).customStorageUnavailable, true);
+  await w1.stop();
+
+  mock.orca.storage.set = origSet;
+  mock.storage.set(`atlas.custom.${collidingId}`, { id: collidingId, title: '', prompt: 'Bad' });
+  mock.storage.set(`atlas.custom.${expectedNewId}`, { id: 'unrelated', title: 'Other', prompt: 'Wrong ID', category: 'build-code', sourceId: 'custom', origin: 'custom' });
+
+  const w2 = await startWorker(mock.orca);
+  try {
+    const page = await mock.handlers.get('atlas.listPromptsPage')({ source: 'custom', offset: 0, limit: 20 });
+    assert.equal(page.ok, false);
+    assert.equal(page.error, 'invalid_legacy_record');
+    assert.equal(mock.storage.has(`atlas.custom.${collidingId}`), true);
+    assert.equal(mock.storage.has('atlas.migrationPending'), true);
+  } finally {
+    await w2.stop();
+  }
+});
+
+test('null original with valid staged replacement recovers cleanly after Phase 3 interruption', async () => {
+  const collidingId = 'addy-spec-driven-development';
+  const expectedNewId = `custom-${collidingId}`;
+  const mock = createMockOrca();
+  mock.storage.set('atlas.customIndex', [collidingId]);
+  mock.storage.set(`atlas.custom.${collidingId}`, {
+    id: collidingId,
+    title: 'Original',
+    prompt: 'Preserved staged body',
+    category: 'plan-spec',
+    sourceId: 'custom',
+    origin: 'custom',
+  });
+  mock.storage.set('atlas.favorites', [collidingId]);
+
+  const origSet = mock.orca.storage.set;
+  mock.orca.storage.set = async (k, v) => {
+    if (k === 'atlas.customIndex') throw new Error('index_write_fault');
+    return origSet(k, v);
+  };
+  const w1 = await startWorker(mock.orca);
+  assert.equal((await mock.handlers.get('atlas.bootstrap')()).customStorageUnavailable, true);
+  await w1.stop();
+
+  mock.orca.storage.set = origSet;
+  mock.storage.delete(`atlas.custom.${collidingId}`);
+
+  const w2 = await startWorker(mock.orca);
+  try {
+    const b2 = await mock.handlers.get('atlas.bootstrap')();
+    assert.equal(b2.customStorageUnavailable, false);
+    assert.equal(b2.customTotal, 1);
+    assert.equal(b2.customPrompts[0].id, expectedNewId);
+    assert.equal(b2.customPrompts[0].prompt, 'Preserved staged body');
+    assert.deepEqual(b2.favorites, [expectedNewId]);
+    assert.equal(mock.storage.has('atlas.migrationPending'), false);
+  } finally {
+    await w2.stop();
+  }
+});
+
+test('schema-invalid JSON pack returns readFailed: true without caching and fails listPromptsPage(pack)', async () => {
+  const pkgPath = new URL('../package.json', import.meta.url).pathname;
+  const loader = createCustomPackLoader();
+  const a = await loader.load(pkgPath);
+  const b = await loader.load(pkgPath);
+  assert.equal(a.readFailed, true);
+  assert.equal(b.readFailed, true);
+  assert.notEqual(a, b);
+  assert.ok(a.warnings.length > 0);
+
+  const mock = createMockOrca({ settings: { customPackPath: pkgPath } });
+  const worker = await startWorker(mock.orca);
+  try {
+    const page = await mock.handlers.get('atlas.listPromptsPage')({ source: 'pack', offset: 0, limit: 20 });
+    assert.equal(page.ok, false);
+    assert.equal(page.error, 'pack_read_failed');
   } finally {
     await worker.stop();
   }
