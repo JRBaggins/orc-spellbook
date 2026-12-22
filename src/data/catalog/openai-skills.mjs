@@ -1117,10 +1117,13 @@ Checks command (if applicable):
 Execute this end-to-end shipping flow ONLY when explicitly requested:
 1. Preflight: verify \`gh --version\` and \`gh auth status\`; stop and ask user to install/authenticate if either fails.
 2. Branch: if on main/master/default, create \`git checkout -b "{{change_summary}}"\`; otherwise stay on the current branch.
-3. Inspect \`git status -sb\`, stage changes, commit tersely with "{{change_summary}}", and run {{checks_cmd}} (if missing deps fail checks, install once and re-run).
+3. Inspect \`git status -sb\`, stage changes, commit tersely with the change description above, and run {{checks_cmd}} (if missing deps fail checks, install once and re-run).
 4. Push with tracking: \`git push -u origin $(git branch --show-current)\`.
 5. Discover PR template from repo root in order: \`.github/pull_request_template.md\`, \`.github/PULL_REQUEST_TEMPLATE.md\`, or single \`*.md\` inside those folders. If multiple exist, stop and ask which to use.
-6. Check \`gh pr view <branch> --json number,isDraft,url\`: update existing PR in place (keeping draft/ready state), OR open a new draft PR with non-interactive \`GH_PROMPT_DISABLED=1 GIT_TERMINAL_PROMPT=0 gh pr create --draft\`. Summarize net diff (Why / What Changed) and link related issues without self-referencing.`,
+6. Check \`gh pr view "$(git branch --show-current)" --json number,isDraft,url\`: update existing PR in place (keeping draft/ready state), OR open a new draft PR non-interactively:
+   - With one template: \`GH_PROMPT_DISABLED=1 GIT_TERMINAL_PROMPT=0 gh pr create --draft --fill --template "$template" --head "$(git branch --show-current)"\`
+   - Without a template: \`GH_PROMPT_DISABLED=1 GIT_TERMINAL_PROMPT=0 gh pr create --draft --fill --head "$(git branch --show-current)"\`
+   Update PR title and body from a temp file via \`--body-file\` / \`gh pr edit --body-file\` (avoiding escaped \`\\n\`) to summarize net diff (Why / What Changed) and link related issues without self-referencing.`,
     variables: [
       { name: 'change_summary', label: 'Change description', placeholder: 'fix-retry-backoff-jitter' },
       { name: 'checks_cmd', label: 'Checks command', placeholder: 'npm test && npm run lint' },

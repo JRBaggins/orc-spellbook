@@ -726,7 +726,7 @@ Structure the brief into:
     ],
     tags: ['research', 'synthesis', 'first-principles', 'x-viral'],
     originNote: 'Community-adapted pattern (no single canonical post) distilled from primary-source research briefing workflows.',
-    sourceUrl: 'https://en.wikipedia.org/wiki/First_principle',
+    sourceUrl: 'https://en.wikipedia.org/wiki/Systematic_review',
     version: '1.0',
     origin: 'builtin',
   },

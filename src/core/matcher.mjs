@@ -29,7 +29,7 @@ const SYNONYM_GROUPS = [
   { concept: 'liu-xiaopai', terms: ['liuxiaopai', 'xiaopai', 'raphael', 'indie', 'saas', 'seo', 'creem', 'starterkit', '刘小排', '出海', '独立开发', '一人公司', '落地页'] },
   { concept: 'retro', terms: ['retro', 'retrospective', 'postmortem', 'debrief', 'reflection', 'mistakes', 'blindspots', 'grai', '复盘', '反思', '事后复盘', '周复盘', '月复盘', '项目复盘', '故障复盘', '总结', '盲区'] },
   { concept: 'cookbook', terms: ['cookbook', 'tutorial', 'course', 'eval', 'evals', 'grader', 'rubric', 'rag', 'embeddings', 'mcp', '教程', '评测', '评估', '打分'] },
-  { concept: 'community-patterns', terms: ['fabric', 'superpowers', 'miessler', 'obra', 'brainstorming', 'wisdom', 'extract_wisdom', '模式库', '智慧提取'] },
+  { concept: 'community-patterns', terms: ['fabric', 'superpowers', 'miessler', 'obra', 'brainstorming', 'wisdom', '模式库', '智慧提取'] },
 ];
 
 const ASCII_TERM_TO_CONCEPTS = new Map();

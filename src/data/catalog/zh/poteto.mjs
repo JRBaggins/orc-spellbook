@@ -477,7 +477,7 @@ export const POTETO_ZH = {
 4. **交付精炼胶囊**：当前真相、不要再踩的历史死胡同、未决决策与推荐下一步。`,
     variables: [
       { name: 'topic', label: '主题 / 功能 / 模块', placeholder: '提示词包导入上限与缓存策略' },
-      { name: 'time_window', label: '检索时间窗', placeholder: '最近 7 天', defaultValue: 'last 7 days' },
+      { name: 'time_window', label: '检索时间窗', placeholder: '最近 7 天', defaultValue: '最近 7 天' },
     ],
     anatomy: [
       { label: '双轨历史交叉', explanation: '抓回散落在 PR 和事故单里、个人聊天里看不到的回滚史。' },

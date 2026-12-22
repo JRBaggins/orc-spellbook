@@ -439,7 +439,7 @@ export const ANTHROPIC_COOKBOOK_AGENTS_ZH = {
     variables: [
       { name: 'current_branch', label: '当前分支', placeholder: 'main' },
       { name: 'git_status', label: 'git status 输出', placeholder: '粘贴 git status 输出' },
-      { name: 'git_diff', label: 'git diff HEAD', placeholder: '粘贴 git diff HEAD 摘要或全文' },
+      { name: 'git_diff', label: 'Git 变更摘要（git diff HEAD）', placeholder: '粘贴 git diff HEAD 摘要或全文' },
     ],
     anatomy: [
       { label: '快照前置注入', explanation: '免去先调几轮只读命令，把上下文一次性喂齐。' },

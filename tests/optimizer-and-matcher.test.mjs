@@ -154,6 +154,9 @@ test('matchRelatedPrompts finds Li Jigang humanities and engineering prompts acc
 
   const fabHits = matchRelatedPrompts('fabric extract wisdom', catalog, { limit: 5 });
   assert.ok(fabHits.some((h) => h.prompt.id === 'fab-extract-wisdom'));
+  assert.equal(matchRelatedPrompts('extract_wisdom', catalog, { limit: 5 })[0]?.prompt?.id, 'fab-extract-wisdom');
+  assert.equal(matchRelatedPrompts('extract_wisdom', zhCatalog, { limit: 5 })[0]?.prompt?.id, 'fab-extract-wisdom');
+  assert.ok(matchRelatedPrompts('extract wisdom', zhCatalog, { limit: 5 }).some((h) => h.prompt.id === 'fab-extract-wisdom'));
 
   matchRelatedPrompts('warmup query', catalog, { limit: 5 });
   const t0 = performance.now();

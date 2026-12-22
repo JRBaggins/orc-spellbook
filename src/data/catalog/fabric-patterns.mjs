@@ -37,7 +37,7 @@ If the source is short, extract every genuine item without padding or fabricatin
       { label: 'Tight bullet compression', explanation: 'Aiming for ~16-word bullets forces crisp synthesis instead of paragraph bloat.' },
       { label: 'No-padding guardrail', explanation: 'Prevents inventing fake quotes or filler facts when the source text is brief.' },
     ],
-    tags: ['fabric', 'summarization', 'knowledge-extraction', 'notes', 'learning'],
+    tags: ['fabric', 'extract_wisdom', 'wisdom', 'summarization', 'knowledge-extraction', 'notes'],
     originNote: 'Adapted from danielmiessler/Fabric (data/patterns/extract_wisdom/system.md, commit 6a95da8).',
     sourceUrl: 'https://github.com/danielmiessler/Fabric/blob/6a95da89f3dbd0115c18d6367efb3478b5c81a65/data/patterns/extract_wisdom/system.md',
     version: '1.0',
@@ -684,7 +684,7 @@ Residual risks, assumptions, and deployment controls.`,
     prompt: `Concept, process, or text to visualize:
 {{source_concept}}
 
-Produce a standalone, high-contrast black-and-white Mermaid diagram that fully conveys the core ideas and relationships in {{source_concept}}:
+Produce a standalone, high-contrast black-and-white Mermaid diagram that fully conveys the core ideas and relationships above:
 1. Choose the cleanest Mermaid diagram type (\`flowchart TD/LR\`, \`sequenceDiagram\`, \`stateDiagram-v2\`, or \`classDiagram\`). Quote node labels that contain parentheses, brackets, or punctuation so syntax never breaks.
 2. Scale detail to complexity; if the input has too many branches, distill the primary takeaway cleanly rather than drawing an unreadable spaghetti graph.
 3. Style nodes for crisp high-contrast monochrome readability (black strokes, white fills, clear edge labels).

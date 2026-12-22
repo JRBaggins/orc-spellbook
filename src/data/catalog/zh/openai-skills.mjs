@@ -843,7 +843,10 @@ PR 编号、URL 或当前分支：{{pr_ref}}
 3. 核对 \`git status -sb\`，暂存改动，用简短描述提交，并运行 {{checks_cmd}}（若缺依赖失败则补装后重跑一次）。
 4. 追踪推送：\`git push -u origin $(git branch --show-current)\`。
 5. 从仓库根目录按序查找 PR 模板：\`.github/pull_request_template.md\`、\`.github/PULL_REQUEST_TEMPLATE.md\` 或同名目录下的单个 \`*.md\`；若发现多个模板则停下询问选哪个。
-6. 先查 \`gh pr view <branch> --json number,isDraft,url\`：已有 PR 则原地更新（保留草稿/就绪状态）；没有则用非交互参数 \`GH_PROMPT_DISABLED=1 GIT_TERMINAL_PROMPT=0 gh pr create --draft\` 新建草稿 PR。按“Why / What Changed”写清净变更，关联相关 Issue 且不要在正文自引用当前 PR。`,
+6. 先查 \`gh pr view "$(git branch --show-current)" --json number,isDraft,url\`：已有 PR 则原地更新（保留草稿/就绪状态）；没有则按非交互参数新建草稿 PR：
+   - 若找到单个模板：\`GH_PROMPT_DISABLED=1 GIT_TERMINAL_PROMPT=0 gh pr create --draft --fill --template "$template" --head "$(git branch --show-current)"\`
+   - 若无模板：\`GH_PROMPT_DISABLED=1 GIT_TERMINAL_PROMPT=0 gh pr create --draft --fill --head "$(git branch --show-current)"\`
+   随后将真实换行的 PR 描述写入临时文件并通过 \`--body-file\` 或 \`gh pr edit --body-file\` 更新标题与正文（避免转义 \`\\n\`），按“Why / What Changed”写清净变更，关联相关 Issue 且不要自引用当前 PR。`,
     variables: [
       { name: 'change_summary', label: '变更摘要', placeholder: 'fix-retry-backoff-jitter' },
       { name: 'checks_cmd', label: '检查命令', placeholder: 'npm test && npm run lint' },

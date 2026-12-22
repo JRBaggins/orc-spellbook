@@ -173,7 +173,7 @@ export const OPENAI_COOKBOOK_AGENTS_EVALS_ZH = {
 - 仅引用存在于白名单中的文件路径；严禁编造行号，严禁把扫描任务失败当成“零漏洞”。
 - 为每项提供 1-2 行可直接落地的修复方向，供后续补丁评审使用。`,
     variables: [
-      { name: 'output_mode', label: '输出模式', placeholder: 'Markdown 安全优先级表' },
+      { name: 'output_mode', label: '输出模式', placeholder: 'Markdown 安全优先级表', defaultValue: 'Markdown 安全优先级表' },
       { name: 'file_allowlist', label: '真实文件白名单', placeholder: 'src/api/orders.ts\nsrc/db/query.ts' },
       { name: 'scan_report', label: '原始扫描报告片段', placeholder: '粘贴 gl-sast-report.json 或扫描结果……' },
     ],
@@ -989,7 +989,7 @@ Agent 目标与当前配置摘要：{{agent_summary}}
 5. **计费边界免责清单**：显式列明未纳入本预算的费用（托管工具调用费、流式/后台队列任务、存储及非默认服务档位）。`,
     variables: [
       { name: 'runtime_stack', label: '运行栈与接口封装', placeholder: '基于同步非流式 Responses API 的 Python 封装' },
-      { name: 'run_budget_usd', label: '单任务预算上限', placeholder: '每张客服工单 $0.02' },
+      { name: 'run_budget_usd', label: '单任务预算上限', placeholder: '每张客服工单 $0.02', defaultValue: '每次任务 $0.05' },
     ],
     anatomy: [
       { label: '最坏价预先锁定', explanation: '不赌缓存命中率，确保单次调用绝不会在返回后超支。' },

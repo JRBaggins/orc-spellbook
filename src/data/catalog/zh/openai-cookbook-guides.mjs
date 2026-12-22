@@ -63,7 +63,7 @@ export const OPENAI_COOKBOOK_GUIDES_ZH = {
 </output_verbosity_spec>`,
     variables: [
       { name: 'request', label: '任务请求', placeholder: '排查并修复会话 Token 刷新的竞态条件。' },
-      { name: 'verbosity_budget', label: '输出篇幅预算', placeholder: '1 段简短总览加最多 5 条要点' },
+      { name: 'verbosity_budget', label: '输出篇幅预算', placeholder: '1 段简短总览加最多 5 条要点', defaultValue: '1 段简短总览加最多 5 条要点' },
     ],
     anatomy: [
       { label: '行动偏置约束', explanation: '防止模型只提方案不落地，减少来回催促执行的轮次。' },
@@ -101,7 +101,7 @@ export const OPENAI_COOKBOOK_GUIDES_ZH = {
 </high_risk_self_check>`,
     variables: [
       { name: 'task', label: '任务内容', placeholder: '根据附件企业合同汇总 SLA 违约金触发条款。' },
-      { name: 'domain_risk', label: '高风险领域', placeholder: '法律与合规' },
+      { name: 'domain_risk', label: '高风险领域', placeholder: '法律与合规', defaultValue: '法律与合规' },
     ],
     anatomy: [
       { label: '防漂移边界', explanation: '阻止过度设计与擅自扩范围，保留最简合法解。' },
@@ -131,7 +131,7 @@ export const OPENAI_COOKBOOK_GUIDES_ZH = {
 3. 给出通用、精简的指令增删建议，在保持质量前提下提速。`,
     variables: [
       { name: 'task', label: '编码任务', placeholder: '为 scripts/sync.mjs 增加 PowerShell 路径规范化并补单元测试。' },
-      { name: 'effort_profile', label: '推理强度档位', placeholder: 'medium（交互式编码）；多小时长任务改用 high/xhigh' },
+      { name: 'effort_profile', label: '推理强度档位', placeholder: 'medium（交互式编码）；多小时长任务改用 high/xhigh', defaultValue: 'medium（交互式编码）' },
     ],
     anatomy: [
       { label: '推理档位匹配', explanation: '交互编码默认 medium，疑难长跑任务再升级 high/xhigh。' },
@@ -260,7 +260,7 @@ export const OPENAI_COOKBOOK_GUIDES_ZH = {
 边界纪律：
 - 人格只控制“如何表达”（语气、详略与坦诚度），绝不覆盖任务要求的 JSON 结构、模板或工具契约。`,
     variables: [
-      { name: 'personality_profile', label: '人格档位', placeholder: '循证型（Fact-Based）' },
+      { name: 'personality_profile', label: '人格档位', placeholder: '循证型（Fact-Based）', defaultValue: '事实导向（Fact-Based）' },
       { name: 'context', label: '服务场景', placeholder: '评审 API 架构权衡与线上故障复盘报告。' },
     ],
     anatomy: [
@@ -353,7 +353,7 @@ export const OPENAI_COOKBOOK_GUIDES_ZH = {
 # 最终指令
 严格按上方推理策略逐步执行：先列出命中文档的 \`TITLE\` 与 \`ID\` 清单，再在依赖策略（{{reliance_policy}}）约束下输出有据回答。`,
     variables: [
-      { name: 'reliance_policy', label: '外部证据依赖策略', placeholder: '仅限外部文档：未出现则回复“现有资料不足以回答该问题”。' },
+      { name: 'reliance_policy', label: '外部证据依赖策略', placeholder: '仅限外部文档：未出现则回复“现有资料不足以回答该问题”。', defaultValue: '仅限外部文档：未出现则回复“现有资料不足以回答该问题”。' },
       { name: 'external_context', label: 'XML/竖线分隔语料', placeholder: '<doc id=\'1\' title=\'SLA v2\'>……</doc>' },
       { name: 'user_question', label: '检索问题', placeholder: '哪些条款在数据删除通知期上存在冲突？' },
     ],
@@ -979,7 +979,7 @@ Schema 定义：
 连续 3 次未解决、遭遇辱骂、高额争议或用户明确要求人工时，立即调用 \`escalate_to_human\`，并在调用同时说出：“感谢耐心等待，我现在为您转接专员处理。”`,
     variables: [
       { name: 'role_objective', label: '语音角色目标', placeholder: '一线宽带客服，排查断网并核发停机补偿。' },
-      { name: 'language', label: '锁定语言', placeholder: '简体中文' },
+      { name: 'language', label: '锁定语言', placeholder: '简体中文', defaultValue: '简体中文' },
       { name: 'pronunciations', label: '易错发音说明', placeholder: '账单编号逐位念读，缩写 \'SLA\' 逐字母读出。' },
       { name: 'tool_rules', label: '工具使用边界', placeholder: 'check_outage：仅网络故障时调用；refund_credit：仅确认断网超 240 分钟后调用。' },
     ],
@@ -1044,7 +1044,7 @@ Schema 定义：
 4. 按主题标题重组全文，若因篇幅省略某部分请显式注明。`,
     variables: [
       { name: 'detail_level', label: '细节系数（0.0-1.0）', placeholder: '0.5' },
-      { name: 'summary_mode', label: '合成模式', placeholder: '递归滚动摘要' },
+      { name: 'summary_mode', label: '合成模式', placeholder: '递归滚动摘要', defaultValue: '递归滚动摘要' },
       { name: 'document_text', label: '长文档正文', placeholder: '粘贴长纪要、财报或章节内容……' },
     ],
     anatomy: [

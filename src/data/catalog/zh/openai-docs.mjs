@@ -872,7 +872,7 @@ Git 与并发改动安全：
 - **Commit & Pull Request Guidelines**：从真实 Git 历史归纳提交风格与 PR 要求。
 - 可选：安全/配置提示、架构概览或 Agent 专属不变量。`,
     variables: [
-      { name: 'repo_root', label: '目标目录', placeholder: '当前工作目录' },
+      { name: 'repo_root', label: '目标目录', placeholder: '当前工作目录', defaultValue: '当前工作目录' },
     ],
     anatomy: [
       { label: '禁覆盖保护锁', explanation: '避免一键初始化误冲掉团队手工打磨的规范。' },

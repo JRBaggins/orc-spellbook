@@ -19,12 +19,12 @@ export const ANTHROPIC_COURSES_ZH = {
 
 请完整输出以下 4 部分内容，确保开发者拿到即可粘贴进代码验证：
 1. 系统提示词（system 字段）：承载持久有效的角色设定、行为规则、语气与安全边界，与对话 messages 列表严格分离。
-2. 对话轮次数组（messages 字段）：必须以 user 角色开头，并严格保持 user 与 assistant 交替排列；若涉及多轮引导，至少给出 1 组完整的示范问答轮次。
+2. 对话轮次数组（messages 字段）：必须以 user 角色开头（多轮引导时至少给出 1 组示范问答；注：早期教程强调严格交替以保持清晰，现行 Messages API 会自动合并连续 user 消息）。
 3. 推荐运行时参数与取舍说明：
    - model：建议的模型档位及选型理由（延迟、成本与推理深度权衡）；
    - max_tokens：安全的输出上限，并提醒这是硬性截断上限，可能截断在句中；
    - temperature：确定性任务优先设 0.0，需要多样性时再酌情上调。
-4. 两个最常见的请求格式错误提醒（缺少 role/content 字段，以及连续出现两个 user 消息）。
+4. 两个最常见的请求格式错误提醒（缺少 role/content 字段，或消息数组以 assistant 角色开头）。
 
 请使用干净可复制的 JSON 骨架，动态占位符统一写成尖括号形式（如 <user_input>），不要使用双花括号。`,
     variables: [
@@ -33,7 +33,7 @@ export const ANTHROPIC_COURSES_ZH = {
     ],
     anatomy: [
       { label: 'system 与轮次分离', explanation: '把长期规则放在顶层 system 字段中，避免多轮对话里规则权重被稀释。' },
-      { label: '严格交替角色不变量', explanation: '提前规避 Messages API 最常见的两类报错：缺字段与连续同角色消息。' },
+      { label: '合法消息角色校验', explanation: '规避真正会触发报错的缺字段与 assistant 开头问题，并说明现行 API 会自动合并连续 user 消息。' },
       { label: '硬截断预算意识', explanation: '明确 max_tokens 属于硬停机限制，帮助调用方合理预留输出空间。' },
     ],
     tags: ['官方教程', '系统提示词', '接口结构', '基础规范'],
@@ -147,9 +147,9 @@ export const ANTHROPIC_COURSES_ZH = {
   },
   'cc-tut-05-format-prefill': {
     title: 'XML 输出封装与 Assistant 预填充规范',
-    summary: '结合 XML 容器标签、assistant 轮次预填充与 stop_sequences 截断，零废话稳定提取结构化结果。',
+    summary: '用 XML 容器标签与 stop_sequences 提取干净载荷，并明确区分旧版 Claude 3.x 预填充与 Claude 4.6 的 HTTP 400 限制。',
     whenToUse: '下游程序需要直接用正则或 JSON 解析模型输出，绝不容许夹带开场寒暄或收尾总结时。',
-    avoidWhen: '所用接口或模型不支持 assistant 预填充，或已启用原生结构化 JSON Schema 工具输出时。',
+    avoidWhen: '向 Claude Sonnet 4.6 或 Opus 4.6 发送末尾 assistant 预填充（会返回 HTTP 400）；4.6+ 请改用严格 XML 指令或原生结构化输出。',
     prompt: `请处理以下输入内容，并严格将最终结果封装在指定的输出容器内。
 
 <input>
@@ -161,10 +161,11 @@ export const ANTHROPIC_COURSES_ZH = {
 - 外层标签或起始定界符：{{opening_delimiter}}
 - 容器外部严禁输出任何问候语、解释说明或多余的 Markdown 代码块围栏。
 
-通过 Messages API 集成时，请同步应用以下工程技巧：
-1. Assistant 预填充（Prefill）：在末尾追加一条 role 为 "assistant" 的消息，直接填入起始定界符（如 "<result>" 或左花括号），迫使模型跳过寒暄、直接从载荷内部开始续写。
-2. 终止序列（stop_sequences）：把对应的闭合标签（如 "</result>"）传入 stop_sequences 参数，让模型在生成完目标内容后立刻停机，既省 Token 又降低末尾脏文本风险。
-3. 下游提取：解析时先校验容器是否完整闭合，避免因 max_tokens 截断导致半截 JSON 或未闭合标签被误用。
+通过 Messages API 集成时，请按模型代际正确选型：
+1. 仅限支持预填充的旧版模型（如 Claude 3.x）：可在末尾追加一条 role 为 "assistant" 的消息填入起始定界符（如 "<result>" 或左花括号），迫使模型直接从载荷内部开始续写。
+2. Claude Sonnet 4.6 / Opus 4.6 及更新模型：严禁发送末尾 assistant 预填充——这些模型会直接返回 HTTP 400。请改用严格 XML 容器指令或原生结构化输出。
+3. 终止序列（stop_sequences）：在接口支持时将闭合标签（如 "</result>"）传入 stop_sequences，及时停机以节省 Token 并降低末尾脏文本风险。
+4. 下游提取：解析时先校验容器是否完整闭合，避免因 max_tokens 截断导致半截 JSON 或未闭合标签被误用。
 
 现在请直接产出符合上述规范的结果。`,
     variables: [
@@ -174,7 +175,7 @@ export const ANTHROPIC_COURSES_ZH = {
     ],
     anatomy: [
       { label: '稳定提取契约', explanation: '为下游正则或 JSON 解析器划定无歧义边界，消除人工清洗成本。' },
-      { label: '替模型先说首字', explanation: '利用 assistant 预填充彻底堵死“以下是您的结果”之类的多余开场白。' },
+      { label: '模型代际预填充护栏', explanation: '将 assistant 预填充限定在旧版 Claude 3.x，明确避开 Sonnet 4.6 / Opus 4.6 的 HTTP 400 拒绝。' },
       { label: 'stop_sequences 降本', explanation: '落地章节彩蛋技巧，在闭合标签处即时停止采样，节省延迟与费用。' },
     ],
     tags: ['官方教程', '预填充', '格式控制', '停止序列'],

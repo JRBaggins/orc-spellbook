@@ -4,10 +4,11 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { BUILTIN_PROMPTS, CATEGORIES, SOURCES, getLocalizedCatalog } from '../src/data/catalog.mjs';
 import { MAX_PROMPT_LENGTH, SCENARIO_IDS, SOURCE_IDS, validatePrompt, validatePromptPack } from '../src/data/schema.mjs';
-import { MAX_TERMINAL_TEXT_CHARS } from '../src/core/terminal-paste.mjs';
-import { extractVariables } from '../src/core/templates.mjs';
+import { MAX_TERMINAL_TEXT_CHARS, formatTerminalPayload } from '../src/core/terminal-paste.mjs';
+import { extractVariables, renderPromptTemplate, resolveVariableDefs } from '../src/core/templates.mjs';
+import { ZH_SAMPLES } from './fixtures/bilingual-samples-zh.mjs';
 
-test('built-in catalog delivers 500+ primary-source prompts across 14 curated sources and 7 scenarios', () => {
+test('built-in catalog delivers 500+ curated prompts across 14 curated sources and 7 scenarios', () => {
   const expectedSources = [
     'anthropic-docs',
     'anthropic-cookbook',
@@ -89,13 +90,19 @@ test('every built-in prompt passes strict schema validation, push cap, dedupe, v
     assert.ok(raw.anatomy.length >= 2, `${raw.id} needs >=2 anatomy items`);
     assert.ok(raw.bestModels.length >= 1, `${raw.id} needs bestModels`);
     assert.ok(raw.prompt.length <= MAX_TERMINAL_TEXT_CHARS, `${raw.id} exceeds push cap (${raw.prompt.length})`);
+    const enRendered = renderPromptTemplate(raw.prompt, {}, resolveVariableDefs(raw)).text;
+    const enPayload = formatTerminalPayload(enRendered, { pasteMode: 'bracketed', supportsBracketedPaste: true });
+    assert.equal(enPayload.exceedsLimit, false, `${raw.id} EN default bracketed payload exceeds push cap (${enPayload.charsSent})`);
+    assert.ok(enPayload.text.length <= MAX_TERMINAL_TEXT_CHARS, `${raw.id} EN default bracketed payload exceeds push cap (${enPayload.text.length})`);
     const declaredVars = raw.variables.map((v) => v.name).sort();
     const usedVars = extractVariables(raw.prompt).sort();
     assert.deepEqual(usedVars, declaredVars, `${raw.id} EN variable declaration mismatch`);
     assert.equal(/\s/.test(raw.sourceUrl), false, `${raw.id} sourceUrl contains whitespace`);
     for (const repo of pinnedRepos) {
-      assert.equal(raw.sourceUrl.includes(`github.com/${repo}/blob/main/`), false, `${raw.id} uses floating main URL for ${repo}`);
-      assert.equal(raw.sourceUrl.includes(`github.com/${repo}/blob/master/`), false, `${raw.id} uses floating master URL for ${repo}`);
+      if (raw.sourceUrl.includes(`github.com/${repo}/blob/`)) {
+        const re = new RegExp(`^https://github\\.com/${repo.replace('/', '\\/')}/blob/[0-9a-f]{40}/`);
+        assert.match(raw.sourceUrl, re, `${raw.id} must pin full 40-char commit SHA for ${repo}`);
+      }
     }
     assert.match(raw.sourceUrl, /^https?:\/\//, `${raw.id} missing valid http(s) sourceUrl`);
   }
@@ -121,6 +128,13 @@ test('localized zh-CN catalog overlays every built-in prompt and preserves varia
   }
 
   const zhBodies = new Set();
+  const varOccurrences = (text) => [...text.matchAll(/\{\{\s*(\w+)\s*\}\}/g)].map((m) => m[1]).sort();
+  const allowedTechDefaults = new Set([
+    'PDF + PNG',
+    'TypeScript SDK v2, stdio',
+    'React, Tailwind CSS, Lucide icons',
+    'en, es, ja, fr, zh-CN',
+  ]);
   for (let i = 0; i < en.prompts.length; i++) {
     const ep = en.prompts[i];
     const zp = zh.prompts[i];
@@ -136,8 +150,31 @@ test('localized zh-CN catalog overlays every built-in prompt and preserves varia
     assert.ok(zp.tags.some((t) => /[\u4e00-\u9fff]/.test(t)), `${zp.id} tags missing Han localization`);
     assert.ok(zp.tags.length <= 14, `${zp.id} merged tags exceed 14 (${zp.tags.length})`);
     assert.ok(zp.prompt.length <= MAX_TERMINAL_TEXT_CHARS, `${zp.id} zh exceeds push cap (${zp.prompt.length})`);
-    assert.deepEqual(extractVariables(zp.prompt).sort(), extractVariables(ep.prompt).sort(), `${zp.id} variable mismatch in zh-CN`);
+    for (const v of zp.variables) {
+      assert.match(v.label, /[\u4e00-\u9fff]/, `${zp.id}.${v.name} ZH label missing Han`);
+      if (v.defaultValue && !/[\u4e00-\u9fff]/.test(v.defaultValue) && !allowedTechDefaults.has(v.defaultValue)) {
+        const words = v.defaultValue.trim().split(/\s+/);
+        assert.notEqual(v.defaultValue, 'English', `${zp.id}.${v.name} inherited English default`);
+        assert.ok(words.length < 3 || /[/_.:]/.test(v.defaultValue), `${zp.id}.${v.name} inherited English prose default: ${v.defaultValue}`);
+      }
+    }
+    for (const a of zp.anatomy) {
+      assert.match(a.label, /[\u4e00-\u9fff]/, `${zp.id} ZH anatomy label missing Han`);
+      assert.match(a.explanation, /[\u4e00-\u9fff]/, `${zp.id} ZH anatomy explanation missing Han`);
+    }
+    const zhRendered = renderPromptTemplate(zp.prompt, {}, resolveVariableDefs(zp)).text;
+    const zhPayload = formatTerminalPayload(zhRendered, { pasteMode: 'bracketed', supportsBracketedPaste: true });
+    assert.equal(zhPayload.exceedsLimit, false, `${zp.id} ZH default bracketed payload exceeds push cap (${zhPayload.charsSent})`);
+    assert.ok(zhPayload.text.length <= MAX_TERMINAL_TEXT_CHARS, `${zp.id} ZH default bracketed payload exceeds push cap (${zhPayload.text.length})`);
+    assert.deepEqual(varOccurrences(zp.prompt), varOccurrences(ep.prompt), `${zp.id} variable occurrence mismatch in zh-CN`);
   }
+
+  const zhRealtime = zh.prompts.find((p) => p.id === 'oai-cb-realtime-prompting');
+  const zhRealtimeRendered = renderPromptTemplate(zhRealtime.prompt, {}, resolveVariableDefs(zhRealtime)).text;
+  assert.ok(zhRealtimeRendered.includes(ZH_SAMPLES.zhRealtimeLangDefault) && !zhRealtimeRendered.includes('English'), 'ZH realtime prompt must render Chinese language default');
+  const zhLongCtx = zh.prompts.find((p) => p.id === 'oai-cb-gpt41-long-context');
+  const zhLongCtxRendered = renderPromptTemplate(zhLongCtx.prompt, {}, resolveVariableDefs(zhLongCtx)).text;
+  assert.ok(zhLongCtxRendered.includes(ZH_SAMPLES.zhLongCtxRelianceDefault) && !zhLongCtxRendered.includes('Strict external-only'), 'ZH long-context prompt must render Chinese reliance policy default');
 
   const zhReview = zh.prompts.find((p) => p.id === 'oai-codex-findings-review');
   assert.ok(zhReview.prompt.includes('P0') && zhReview.prompt.includes('P1') && zhReview.prompt.includes('P2'));

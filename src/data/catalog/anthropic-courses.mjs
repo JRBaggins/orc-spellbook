@@ -29,12 +29,12 @@ export const ANTHROPIC_COURSES_PROMPTS = [
 
 Produce:
 1. A system prompt containing durable instructions, tone, and boundaries (separate from conversation turns).
-2. A messages array starting with a "user" role and strictly alternating "user" and "assistant" turns (show at least one example turn pair when multi-turn behavior matters).
+2. A messages array starting with a "user" role (show at least one example user/assistant turn pair when multi-turn behavior matters; note that while this historical tutorial taught strict alternation for clarity, the current Messages API automatically combines consecutive user turns).
 3. Recommended runtime parameters:
    - model: target model tier and brief rationale
    - max_tokens: safe ceiling acknowledging it is a hard stop that can cut mid-sentence
    - temperature: 0.0 for deterministic tasks or higher for creative variance
-4. Two common formatting errors to avoid (missing role/content keys or consecutive user turns).
+4. Two common formatting errors to avoid (missing role/content keys or starting the messages array with an assistant role).
 
 Keep the payload copy-ready JSON with angle-bracket placeholders like <user_input> instead of double braces.`,
     variables: [
@@ -43,7 +43,7 @@ Keep the payload copy-ready JSON with angle-bracket placeholders like <user_inpu
     ],
     anatomy: [
       { label: 'System vs turn split', explanation: 'Moves persistent policy into the top-level system field so rule adherence stays strong across turns.' },
-      { label: 'Alternating-role invariant', explanation: 'Prevents the two classic Messages API schema errors: missing role/content fields and back-to-back user messages.' },
+      { label: 'Message-role validity', explanation: 'Prevents genuine Messages API errors (missing role/content keys or starting with assistant) while noting that consecutive user turns are auto-combined by current API versions.' },
       { label: 'Hard-stop token awareness', explanation: 'Documents max_tokens as a hard cutoff so callers size budgets intentionally.' },
     ],
     tags: ['messages-api', 'system-prompt', 'tutorial', 'fundamentals', 'api-design'],
@@ -192,10 +192,10 @@ Return only the processed result with no wrapper explanation unless <instruction
     authorHandle: '@AnthropicAI',
     category: 'build-code',
     difficulty: 'starter',
-    bestModels: ['Claude Sonnet 4.6', 'Claude Haiku 4.5', 'Claude Opus 4.6'],
-    summary: 'Combine XML output tags, assistant-turn prefilling, and stop sequences to extract clean payloads with zero chatter.',
+    bestModels: ['Claude 3.7 Sonnet (Prefill)', 'Claude 3.5 Sonnet (Prefill)', 'Claude Sonnet 4.6 (XML/JSON Only)'],
+    summary: 'Wrap outputs in XML/JSON tags and stop sequences; notes legacy Claude 3.x prefill vs Claude 4.6 HTTP 400 rejection.',
     whenToUse: 'Downstream code parses model outputs into XML blocks or JSON objects and cannot tolerate intro/outro prose.',
-    avoidWhen: 'Using models or endpoints that disallow assistant prefills, or when native JSON schema tool output is available.',
+    avoidWhen: 'Sending trailing assistant prefills to Claude Sonnet 4.6 or Opus 4.6 (rejected with HTTP 400); use XML instructions or native structured outputs instead.',
     prompt: `Process the input below and emit the result strictly inside the requested format container.
 
 <input>
@@ -208,8 +208,9 @@ Output specification:
 - Emit no greetings, commentary, or markdown fences outside the container.
 
 When integrating via the Messages API:
-1. Seed the terminal assistant message with the opening delimiter (for example "<result>" or a single opening brace) so generation starts directly inside the payload.
-2. Add the matching closing tag (for example "</result>") to stop_sequences to cut off trailing remarks and save output tokens.
+1. Legacy prefill-capable models (e.g., Claude 3.x) only: you may seed the terminal assistant message with the opening delimiter (for example "<result>" or a single opening brace) so generation starts directly inside the payload.
+2. Claude Sonnet 4.6 / Opus 4.6 and later: do NOT send a trailing assistant prefill — those models reject assistant prefills with HTTP 400. Rely on strict XML wrapper instructions or native structured outputs instead.
+3. Add the matching closing tag (for example "</result>") to stop_sequences when supported to cut off trailing remarks and save output tokens.
 
 Now produce the exact formatted output.`,
     variables: [
@@ -219,7 +220,7 @@ Now produce the exact formatted output.`,
     ],
     anatomy: [
       { label: 'XML/JSON extraction contract', explanation: 'Guarantees downstream regex or JSON parsers can pull the exact payload reliably.' },
-      { label: 'Assistant prefill guidance', explanation: 'Speaks the opening token for Claude to eliminate unwanted preambles.' },
+      { label: 'Model-version prefill guard', explanation: 'Scopes assistant prefill to legacy Claude 3.x models because Claude Sonnet 4.6 and Opus 4.6 return HTTP 400 on trailing assistant prefills.' },
       { label: 'Stop-sequence cost tip', explanation: 'Applies the chapter bonus lesson to halt generation right after the closing tag.' },
     ],
     tags: ['prefill', 'output-formatting', 'stop-sequences', 'xml-tags', 'tutorial'],

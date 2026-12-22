@@ -103,7 +103,7 @@ export const LI_JIGANG_ZH = {
 (讲透概念 "{{concept}}" "{{audience}}")`,
     variables: [
       { name: 'concept', label: '待讲解概念', placeholder: '前缀缓存 / CRDT / 背压' },
-      { name: 'audience', label: '目标读者', placeholder: '聪明但没有系统底层背景的产品设计师' },
+      { name: 'audience', label: '目标读者', placeholder: '聪明但没有系统底层背景的产品设计师', defaultValue: '好奇但零背景的聪明新手' },
     ],
     anatomy: [
       { label: '通俗但不失真', explanation: '日常故事与真实机制并列，杜绝为了好懂而讲错。' },
@@ -433,7 +433,7 @@ export const LI_JIGANG_ZH = {
 (翻译 "{{passage}}")`,
     variables: [
       { name: 'passage', label: '待翻译原文', placeholder: 'Simplicity is about subtracting the obvious and adding the meaningful.' },
-      { name: 'target_style', label: '“雅”的表达风格', placeholder: '诗经 / 鲁迅短句 / 宋词雅韵' },
+      { name: 'target_style', label: '“雅”的表达风格', placeholder: '诗经 / 鲁迅短句 / 宋词雅韵', defaultValue: '凝练警句体散文' },
     ],
     anatomy: [
       { label: '三关链式递进', explanation: '先锁字面之信再通语境之达，最后升华至雅，避免凭空改写原意。' },

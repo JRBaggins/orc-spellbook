@@ -10,7 +10,7 @@ It ships with **528 curated prompts** across **14 source groups** and **7 scenar
 
 ### 1. Curated 528-Prompt Library (14 Sources × 7 Scenarios)
 
-Built-in prompts combine direct adaptations from official docs and open repositories (with pinned commit SHA links where upstream `main`/`master` paths move), clearly labeled third-party reverse-engineered references (such as `asgeirtj/system_prompts_leaks`), and curated community syntheses. Each prompt is structured with `{{variable}}` slots, annotated with **When to Use / Avoid When / Why It Works / Source & Attribution** notes and direct jump links, kept strictly under Orca's `4,096`-character push ceiling, and maintained in full EN/zh-CN parity (`src/data/catalog/*.mjs` + `src/data/catalog/zh/*.mjs`).
+Built-in prompts combine direct adaptations from official docs and open repositories (with pinned commit SHA links where upstream `main`/`master` paths move), clearly labeled third-party reverse-engineered references (such as `asgeirtj/system_prompts_leaks`), and curated community syntheses. Most prompts include `{{variable}}` slots (3 are ready-to-use zero-variable templates), annotated with **When to Use / Avoid When / Why It Works / Source & Attribution** notes and direct jump links, kept strictly under Orca's `4,096`-character push ceiling, and maintained in full EN/zh-CN parity (`src/data/catalog/*.mjs` + `src/data/catalog/zh/*.mjs`).
 
 **Source Groups (14 built-in + Custom):**
 - **Claude Code Docs & Skills** (`anthropic-docs`, 22) — Official Anthropic prompting guides and `anthropics/skills` repository workflows.

@@ -217,7 +217,7 @@ export const LIU_XIAOPAI_ZH = {
       { name: 'job_description', label: '重复性任务', placeholder: '为 40 个落地页生成本地化 SEO 标题、描述与 FAQ' },
       { name: 'input_source', label: '输入文件/目录', placeholder: 'content/pages-manifest.json' },
       { name: 'output_dir', label: '输出目录', placeholder: 'content/generated/' },
-      { name: 'budget_limit', label: '数量与止损上限', placeholder: '最多 40 条；校验失败超 5 条即暂停' },
+      { name: 'budget_limit', label: '数量与止损上限', placeholder: '最多 40 条；校验失败超 5 条即暂停', defaultValue: '最多 25 条；失败率超 20% 立即暂停' },
     ],
     anatomy: [
       { label: '断点续跑队列', explanation: '避免长跑中途中断后重新烧一遍 Token。' },
@@ -396,7 +396,7 @@ export const LIU_XIAOPAI_ZH = {
       { name: 'product', label: 'AI 产品及核心动作', placeholder: 'AI 中文起名与 PDF 证书生成' },
       { name: 'unit_cost', label: '单次调用成本', placeholder: 'LLM $0.03 + TTS $0.01' },
       { name: 'free_allowance', label: '免费试用策略', placeholder: '注册送 3 积分 + IP 限流' },
-      { name: 'processor_fee', label: '渠道手续费假设', placeholder: '每笔 3.9% + $0.40' },
+      { name: 'processor_fee', label: '渠道手续费假设', placeholder: '每笔 3.9% + $0.40', defaultValue: '每笔 3.9% + $0.40' },
     ],
     anatomy: [
       { label: '满载最坏毛利底线', explanation: '拒绝乐观均值幻想，保证最猛的付费用户也能让你稳赚。' },
@@ -429,7 +429,7 @@ export const LIU_XIAOPAI_ZH = {
     variables: [
       { name: 'product_pitch', label: '产品简介', placeholder: '15 秒把 Etsy 卖家手机拍图变成干净棚拍商品图' },
       { name: 'first_buyer', label: '首批目标付费用户', placeholder: '在 Etsy 和 Shopify 独立上架手作商品的个人店主' },
-      { name: 'hours_per_week', label: '每周可投入时长', placeholder: '每周 10 小时（并行迭代产品）' },
+      { name: 'hours_per_week', label: '每周可投入时长', placeholder: '每周 10 小时（并行迭代产品）', defaultValue: '每周 10 小时' },
     ],
     anatomy: [
       { label: '重分发胜于空写代码', explanation: '契合 Idea-To-Business 核心原则：上线只是起点，分发才验证生意。' },
