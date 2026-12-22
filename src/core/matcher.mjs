@@ -16,16 +16,17 @@ const SYNONYM_GROUPS = [
   { concept: 'verify', terms: ['verify', 'verification', 'test', 'check', 'proof', 'evidence', 'assert', 'ci', 'lint', 'gate', 'critic', 'gauntlet', '验证', '验收', '测试', '检查', '证据', '闭环', '门禁', '盲审'] },
   { concept: 'review', terms: ['review', 'audit', 'critique', 'red-team', 'redteam', 'steelman', 'pr', 'diff', 'findings', '审查', '评审', '红队', '审计', '批评', '挑刺'] },
   { concept: 'refactor', terms: ['refactor', 'clean', 'cleanup', 'simplify', 'slop', 'bloat', 'prose', 'dead', 'minimal', 'surgical', 'delete', '重构', '清理', '简化', '瘦身', '冗余', '删除', '小作文', '负资产', '极简'] },
-  { concept: 'frontend', terms: ['ui', 'ux', 'frontend', 'page', 'css', 'layout', 'editorial', 'visual', 'screenshot', 'playwright', 'responsive', 'theme', 'dark', 'light', 'animation', 'motion', 'component', 'panel', 'sidebar', '前端', '界面', '页面', '样式', '排版', '审美', '视觉', '截图', '响应式', '侧栏', '动效', '组件', '主题'] },
-  { concept: 'harness', terms: ['prompt', 'system', 'claude.md', 'agents.md', 'cursorrules', 'cache', 'caching', 'prefix', 'xml', 'json', 'schema', 'model', 'opus', 'sonnet', 'haiku', 'codex', 'effort', 'counterweight', 'safety', 'blast', '提示词', '系统提示词', '缓存', '结构化', '多模型', '配重', '安全', '规则', '上下文', '省token'] },
-  { concept: 'poteto', terms: ['poteto', 'petto', 'potato', 'pstack', 'no-prose', 'in-your-own-words', 'poteto-mode', '土豆姐', '土豆', '复述'] },
+  { concept: 'frontend', terms: ['ui', 'ux', 'frontend', 'page', 'css', 'layout', 'editorial', 'visual', 'screenshot', 'playwright', 'responsive', 'theme', 'dark', 'light', 'animation', 'motion', 'component', 'panel', 'sidebar', 'claude-design', 'design-system', 'tokens', 'wcag', '前端', '界面', '页面', '样式', '排版', '审美', '视觉', '截图', '响应式', '侧栏', '动效', '组件', '主题', '设计系统'] },
+  { concept: 'harness', terms: ['prompt', 'system', 'claude.md', 'agents.md', 'cursorrules', 'cache', 'caching', 'prefix', 'xml', 'json', 'schema', 'model', 'opus', 'sonnet', 'haiku', 'codex', 'effort', 'counterweight', 'safety', 'blast', 'insights', 'facets', 'autodream', 'compact', '提示词', '系统提示词', '缓存', '结构化', '多模型', '配重', '安全', '规则', '上下文', '省token', '复盘', '压缩'] },
+  { concept: 'poteto', terms: ['poteto', 'petto', 'potato', 'pstack', 'noodle', 'no-prose', 'in-your-own-words', 'poteto-mode', '土豆姐', '土豆', '复述'] },
   { concept: 'karpathy', terms: ['karpathy', 'autoresearch', 'surgical', 'simplicity', 'pillar', 'benchmark', 'metric', '实验', '指标', '爬山'] },
   { concept: 'matt', terms: ['matt', 'pocock', 'shumer', 'grill-me', 'tracer', 'gauntlet', 'meta-prompt', '曳光弹', '元提示词'] },
   { concept: 'thariq', terms: ['thariq', 'trq212', 'implementation-notes', 'notes', 'artifact', '决策日志', '工件'] },
   { concept: 'tibo', terms: ['tibo', 'thsottiaux', 'taste', 'scaffolding', '品味', '脚手架'] },
-  { concept: 'oddy', terms: ['oddy', 'viktoroddy', 'viktor', 'editorial', 'one-shot', '杂志', '高定'] },
+  { concept: 'addy', terms: ['addy', 'osmani', 'addyosmani', 'chrome', 'webperf', 'a11y', 'spec-driven', 'doubt-driven', 'accessibility', '无障碍', '性能审计'] },
   { concept: 'humanities', terms: ['humanities', 'lisp', 'metaphor', 'socratic', 'feynman', 'etymology', 'philosophy', 'essay', 'writing', 'story', 'card', 'svg', '新解', '人文', '隐喻', '苏格拉底', '费曼', '说人话', '方法论', '卡片', '写作', '本质', '词根', '故事'] },
   { concept: 'li-jigang', terms: ['lijigang', 'li-jigang', 'xinjie', 'hanyu', '李继刚', '汉语新解', '问题之锤', '说人话', '方法论大师'] },
+  { concept: 'liu-xiaopai', terms: ['liuxiaopai', 'xiaopai', 'raphael', 'indie', 'saas', 'seo', 'creem', 'starterkit', '刘小排', '出海', '独立开发', '一人公司', '落地页'] },
 ];
 
 const ASCII_TERM_TO_CONCEPTS = new Map();
@@ -162,6 +163,24 @@ function inferPreferredCategories(concepts) {
   return cats;
 }
 
+const PROMPT_DOC_CACHE = new WeakMap();
+
+function getCachedPromptDoc(p) {
+  const sig = `${p.title || ''}\0${p.summary || ''}\0${p.prompt?.length || 0}\0${p.whenToUse || ''}\0${Array.isArray(p.tags) ? p.tags.join(',') : ''}`;
+  const cached = p && typeof p === 'object' ? PROMPT_DOC_CACHE.get(p) : null;
+  if (cached && cached.sig === sig) return cached.doc;
+  const raw = buildDocText(p);
+  const titleTokens = new Set(tokenize(p.title || ''));
+  const tagTokens = new Set(tokenize(Array.isArray(p.tags) ? p.tags.join(' ') : ''));
+  const tokens = tokenize(raw);
+  const tf = new Map();
+  for (const tok of tokens) tf.set(tok, (tf.get(tok) || 0) + 1);
+  const concepts = extractConcepts(raw);
+  const doc = { prompt: p, tf, len: Math.max(1, tokens.length), titleTokens, tagTokens, concepts };
+  if (p && typeof p === 'object') PROMPT_DOC_CACHE.set(p, { sig, doc });
+  return doc;
+}
+
 /**
  * Matches a user draft against the prompt catalog.
  * Returns top `limit` entries sorted by relevance descending:
@@ -175,16 +194,7 @@ export function matchRelatedPrompts(draft, prompts = [], { limit = 5 } = {}) {
   const qConcepts = extractConcepts(queryText);
   if (qTokens.length === 0 && qConcepts.size === 0) return [];
 
-  const docs = prompts.map((p) => {
-    const raw = buildDocText(p);
-    const titleTokens = new Set(tokenize(p.title || ''));
-    const tagTokens = new Set(tokenize(Array.isArray(p.tags) ? p.tags.join(' ') : ''));
-    const tokens = tokenize(raw);
-    const tf = new Map();
-    for (const tok of tokens) tf.set(tok, (tf.get(tok) || 0) + 1);
-    const concepts = extractConcepts(raw);
-    return { prompt: p, tf, len: Math.max(1, tokens.length), titleTokens, tagTokens, concepts };
-  });
+  const docs = prompts.map((p) => getCachedPromptDoc(p));
 
   const N = docs.length;
   const avgLen = docs.reduce((s, d) => s + d.len, 0) / Math.max(1, N);

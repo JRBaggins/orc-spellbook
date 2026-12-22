@@ -38,6 +38,7 @@ const overlayRootEl = document.getElementById('overlay-root');
 const toastRootEl = document.getElementById('toast-root');
 
 const OVERLAY_ORDER = ['drawer', 'pack', 'editor', 'palette', 'confirm'];
+const LIBRARY_PAGE_STEP = 60;
 const utf8Encoder = typeof TextEncoder === 'function' ? new TextEncoder() : null;
 
 const ICON_BRAND = '<svg viewBox="0 0 20 20" aria-hidden="true"><path fill-rule="evenodd" clip-rule="evenodd" fill="currentColor" d="M9.35 4.75C7.6 3.78 5.15 3.45 2.75 3.72C2.28 3.77 1.9 4.16 1.9 4.64V14.92C1.9 15.4 2.3 15.77 2.78 15.72C5.15 15.47 7.6 15.82 9.35 16.75V4.75ZM4.35 7.2L7.45 9.8L4.35 12.4L3.5 11.45L5.5 9.8L3.5 8.15L4.35 7.2Z"/><path fill="none" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round" d="M11.25 5.42C12.88 4.52 15.12 4.22 17.32 4.46C17.4 4.47 17.42 4.55 17.42 4.65V14.92C17.42 15.02 17.38 15.1 17.3 15.09C15.1 14.86 12.88 15.18 11.25 16.06V5.42Z"/><path fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" d="M13.25 8.55H15.55M13.25 11.25H14.75"/></svg>';
@@ -99,6 +100,7 @@ const state = {
   searchComposing: false,
   categoryFilter: 'all', // 'all' | 'favorites' | 'custom' | scenarioId
   sourceFilter: 'all',
+  libraryVisibleLimit: LIBRARY_PAGE_STEP,
   // Inspector / Drawer
   selectedPromptId: null,
   pinnedDockedPromptId: null,
@@ -1167,8 +1169,11 @@ function renderLibraryResultsInner(filtered) {
     .map((w) => `<div class="notice-bar">${esc(t.packWarningPrefix)} ${esc(w)}</div>`)
     .join('');
 
+  const visible = filtered.slice(0, state.libraryVisibleLimit);
+  const remainingFiltered = Math.max(0, filtered.length - visible.length);
+
   const cardsHtml = filtered.length > 0
-    ? `<div class="cards-grid">${filtered
+    ? `<div class="cards-grid">${visible
         .map((p) => {
           const src = getSourceMeta(p.sourceId);
           const cm = getCategoryMeta(p.category);
@@ -1200,6 +1205,7 @@ function renderLibraryResultsInner(filtered) {
     : `<div class="panel-card empty-state">${esc(t.libraryEmpty)} <button type="button" class="link-btn" data-action="clear-filters">${esc(t.libraryClearFilters)}</button></div>`;
 
   const loadMoreHtml = [
+    remainingFiltered > 0 ? `<button type="button" class="btn btn-sm" data-action="show-more-library">${esc(t.showMorePrompts(remainingFiltered))}</button>` : '',
     remainingCustom > 0 ? `<button type="button" class="btn btn-sm" data-load-more="custom">${esc(t.loadMore(remainingCustom))} (${esc(t.filterCustom)})</button>` : '',
     remainingPack > 0 ? `<button type="button" class="btn btn-sm" data-load-more="pack">${esc(t.loadMore(remainingPack))} (${esc(t.btnImportExport)})</button>` : '',
   ].filter(Boolean).join(' ');
@@ -2106,6 +2112,7 @@ document.addEventListener('click', async (ev) => {
   if (catBtn) {
     state.categoryFilter = catBtn.dataset.cat;
     state.pinnedDockedPromptId = null;
+    state.libraryVisibleLimit = Math.max(LIBRARY_PAGE_STEP, state.customPrompts.length + 40);
     renderApp({ preserveOverlays: true });
     return;
   }
@@ -2114,6 +2121,7 @@ document.addEventListener('click', async (ev) => {
   if (srcBtn) {
     state.sourceFilter = srcBtn.dataset.src;
     state.pinnedDockedPromptId = null;
+    state.libraryVisibleLimit = Math.max(LIBRARY_PAGE_STEP, state.customPrompts.length + 40);
     renderApp({ preserveOverlays: true });
     return;
   }
@@ -2277,6 +2285,7 @@ document.addEventListener('click', async (ev) => {
           }
           if (state.staleEvictedCustomIds.size === 0 && state.customPrompts.length >= state.customTotal) {
             state.customListStale = false;
+            state.libraryVisibleLimit = Math.max(state.libraryVisibleLimit, state.customPrompts.length + 40);
             patchLibraryResults();
             reconcileOpenPalette();
             return;
@@ -2321,12 +2330,14 @@ document.addEventListener('click', async (ev) => {
             if (state.staleEvictedCustomIds.size === 0 && state.customPrompts.length >= state.customTotal) {
               state.customListStale = false;
             }
+            state.libraryVisibleLimit = Math.max(state.libraryVisibleLimit, state.customPrompts.length + 40);
             patchLibraryResults();
             reconcileOpenPalette();
           } else {
             showToast(translateWorkerError(res).msg, 'error');
           }
         } else {
+          state.libraryVisibleLimit = Math.max(state.libraryVisibleLimit, state.customPrompts.length + 40);
           patchLibraryResults();
           reconcileOpenPalette();
         }
@@ -2611,11 +2622,15 @@ document.addEventListener('click', async (ev) => {
   } else if (act === 'submit-import-pack') {
     const raw = document.getElementById('pack-import-json')?.value || '';
     await handleImportPackFromText(raw);
+  } else if (act === 'show-more-library') {
+    state.libraryVisibleLimit += LIBRARY_PAGE_STEP;
+    patchLibraryResults();
   } else if (act === 'clear-filters') {
     state.search = '';
     state.categoryFilter = 'all';
     state.sourceFilter = 'all';
     state.pinnedDockedPromptId = null;
+    state.libraryVisibleLimit = Math.max(LIBRARY_PAGE_STEP, state.customPrompts.length + 40);
     renderApp({ preserveOverlays: true });
   }
 });
@@ -2639,6 +2654,7 @@ document.addEventListener('input', (ev) => {
   } else if (el.id === 'library-search') {
     state.search = el.value;
     state.pinnedDockedPromptId = null;
+    state.libraryVisibleLimit = Math.max(LIBRARY_PAGE_STEP, state.customPrompts.length + 40);
     patchLibraryResults();
   } else if (el.id === 'palette-input') {
     state.paletteQuery = el.value;
@@ -2872,6 +2888,7 @@ document.addEventListener('compositionend', (ev) => {
     state.searchComposing = false;
     state.search = ev.target.value;
     state.pinnedDockedPromptId = null;
+    state.libraryVisibleLimit = Math.max(LIBRARY_PAGE_STEP, state.customPrompts.length + 40);
     patchLibraryResults();
   } else if (id === 'palette-input') {
     state.paletteComposing = false;

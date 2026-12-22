@@ -82,6 +82,7 @@ export const UI_STRINGS = {
     libraryEmpty: 'No prompts match your current search and filters.',
     libraryClearFilters: 'Clear filters',
     loadMore: (remaining) => `Load more (${remaining} left)`,
+    showMorePrompts: (remaining) => `Show more (${remaining} remaining)`,
     packWarningPrefix: 'Notice:',
     // Inspector / Drawer
     drawerSelectHint: 'Select a prompt to fill variables, inspect syntax, and see why it works.',
@@ -288,6 +289,7 @@ export const UI_STRINGS = {
     libraryEmpty: '没有匹配当前搜索与筛选条件的提示词。',
     libraryClearFilters: '清除筛选',
     loadMore: (remaining) => `加载更多（剩余 ${remaining}）`,
+    showMorePrompts: (remaining) => `展开更多（剩余 ${remaining} 条）`,
     packWarningPrefix: '提示：',
     // Inspector / Drawer
     drawerSelectHint: '选择任意提示词，即可填写变量、查看高亮正文与设计原理。',

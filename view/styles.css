@@ -87,6 +87,8 @@ html.light:not([data-theme="dark"]),
   --src-poteto: #db2777;
   --src-leaders: #4f46e5;
   --src-lijigang: #7c3aed;
+  --src-addy: #0284c7;
+  --src-liuxiaopai: #ea580c;
   --src-custom: #64748b;
 
   /* Scrollbars & floating shadow */
@@ -171,6 +173,8 @@ html.light:not([data-theme="dark"]),
     --src-poteto: #f472b6;
     --src-leaders: #a5b4fc;
     --src-lijigang: #c4b5fd;
+    --src-addy: #38bdf8;
+    --src-liuxiaopai: #fb923c;
     --src-custom: #94a3b8;
     --scroll-thumb: rgba(237, 237, 241, 0.20);
     --scroll-thumb-hover: rgba(237, 237, 241, 0.36);
@@ -236,6 +240,8 @@ html.dark:not([data-theme="light"]),
   --src-poteto: #f472b6;
   --src-leaders: #a5b4fc;
   --src-lijigang: #c4b5fd;
+  --src-addy: #38bdf8;
+  --src-liuxiaopai: #fb923c;
   --src-custom: #94a3b8;
   --scroll-thumb: rgba(237, 237, 241, 0.20);
   --scroll-thumb-hover: rgba(237, 237, 241, 0.36);
@@ -1515,6 +1521,8 @@ body[data-mode="panel"] .source-row::-webkit-scrollbar {
 .src-badge.src-poteto { --src-dot: var(--src-poteto); }
 .src-badge.src-thought-leaders { --src-dot: var(--src-leaders); }
 .src-badge.src-li-jigang { --src-dot: var(--src-lijigang); }
+.src-badge.src-addy-osmani { --src-dot: var(--src-addy); }
+.src-badge.src-liu-xiaopai { --src-dot: var(--src-liuxiaopai); }
 .src-badge.src-custom { --src-dot: var(--src-custom); }
 
 .card-title {

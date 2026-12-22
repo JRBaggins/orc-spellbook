@@ -1,42 +1,59 @@
 import assert from 'node:assert/strict';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import test from 'node:test';
 import { BUILTIN_PROMPTS, CATEGORIES, SOURCES, getLocalizedCatalog } from '../src/data/catalog.mjs';
 import { MAX_PROMPT_LENGTH, SCENARIO_IDS, SOURCE_IDS, validatePrompt, validatePromptPack } from '../src/data/schema.mjs';
+import { MAX_TERMINAL_TEXT_CHARS } from '../src/core/terminal-paste.mjs';
 import { extractVariables } from '../src/core/templates.mjs';
 
-test('built-in catalog covers all 8 curated source groups (including Li Jigang) and 7 scenarios', () => {
+test('built-in catalog delivers 200+ primary-source prompts across 10 curated sources and 7 scenarios', () => {
   const expectedSources = [
     'anthropic-docs',
     'openai-docs',
     'claude-code-internals',
-    'x-viral',
+    'addy-osmani',
     'matt',
     'poteto',
     'thought-leaders',
+    'x-viral',
     'li-jigang',
+    'liu-xiaopai',
   ];
-  assert.equal(BUILTIN_PROMPTS.length, 40);
+  assert.ok(BUILTIN_PROMPTS.length >= 200, `Expected >=200 built-in prompts, got ${BUILTIN_PROMPTS.length}`);
+  assert.equal(SOURCES.length, 11);
   assert.equal(CATEGORIES.length, 7);
   assert.deepEqual(CATEGORIES.map((c) => c.id), SCENARIO_IDS);
 
   for (const src of expectedSources) {
     const count = BUILTIN_PROMPTS.filter((p) => p.sourceId === src).length;
-    assert.ok(count >= 4, `Expected >=4 prompts for source ${src}, got ${count}`);
+    assert.ok(count >= 12, `Expected >=12 prompts for source ${src}, got ${count}`);
   }
   for (const cat of SCENARIO_IDS) {
     const count = BUILTIN_PROMPTS.filter((p) => p.category === cat).length;
-    assert.ok(count >= 2, `Expected >=2 prompts for category ${cat}, got ${count}`);
+    assert.ok(count >= 5, `Expected >=5 prompts for category ${cat}, got ${count}`);
   }
+
+  // Verify Addy Osmani replaced Viktor Oddy completely.
+  const allText = JSON.stringify(BUILTIN_PROMPTS);
+  assert.equal(/\bviktor\s*oddy\b|@viktoroddy|leader-oddy/i.test(allText), false, 'Stale Viktor Oddy reference found');
+  assert.ok(BUILTIN_PROMPTS.some((p) => p.sourceId === 'addy-osmani' && p.authorHandle === '@addyosmani'));
+  assert.ok(BUILTIN_PROMPTS.some((p) => p.sourceId === 'liu-xiaopai'));
+  assert.ok(BUILTIN_PROMPTS.some((p) => p.id === 'cc-int-insights-facets'));
+  assert.ok(BUILTIN_PROMPTS.some((p) => p.id === 'cc-design-html-artifact'));
+  assert.ok(BUILTIN_PROMPTS.some((p) => p.id === 'cc-design-system-extract'));
+
   const leaderHandles = BUILTIN_PROMPTS.filter((p) => p.sourceId === 'thought-leaders').map((p) => p.authorHandle);
-  for (const handle of ['@thsottiaux', '@karpathy', '@trq212', '@viktoroddy']) {
+  for (const handle of ['@thsottiaux', '@karpathy', '@trq212']) {
     assert.ok(leaderHandles.includes(handle), `Missing verified handle: ${handle}`);
   }
+
   const ljgPrompts = BUILTIN_PROMPTS.filter((p) => p.sourceId === 'li-jigang');
-  assert.equal(ljgPrompts.length, 5);
+  assert.ok(ljgPrompts.length >= 16);
   assert.ok(ljgPrompts.every((p) => p.category === 'humanities-thinking' && p.prompt.includes('(defun ')));
 });
 
-test('every built-in prompt passes strict schema validation with unique IDs', () => {
+test('every built-in prompt passes strict schema validation, push cap, and English-only module rule', () => {
   const ids = new Set();
   for (const raw of BUILTIN_PROMPTS) {
     assert.ok(!ids.has(raw.id), `Duplicate prompt id: ${raw.id}`);
@@ -48,6 +65,13 @@ test('every built-in prompt passes strict schema validation with unique IDs', ()
     assert.ok(raw.avoidWhen.length > 10, `${raw.id} missing avoidWhen`);
     assert.ok(raw.anatomy.length >= 2, `${raw.id} needs >=2 anatomy items`);
     assert.ok(raw.bestModels.length >= 1, `${raw.id} needs bestModels`);
+    assert.ok(raw.prompt.length <= MAX_TERMINAL_TEXT_CHARS, `${raw.id} exceeds push cap (${raw.prompt.length})`);
+  }
+
+  const enDir = new URL('../src/data/catalog/', import.meta.url);
+  for (const file of readdirSync(enDir).filter((f) => f.endsWith('.mjs'))) {
+    const content = readFileSync(join(enDir.pathname, file), 'utf8');
+    assert.equal(/[\u4e00-\u9fff]/.test(content), false, `Han character leaked in EN module ${file}`);
   }
 });
 
@@ -62,13 +86,13 @@ test('localized zh-CN catalog overlays every built-in prompt and preserves varia
     assert.equal(zp.id, ep.id);
     assert.match(zp.title, /[\u4e00-\u9fff]/, `${zp.id} title not localized`);
     assert.match(zp.summary, /[\u4e00-\u9fff]/, `${zp.id} summary not localized`);
+    assert.ok(zp.prompt.length <= MAX_TERMINAL_TEXT_CHARS, `${zp.id} zh exceeds push cap (${zp.prompt.length})`);
     assert.deepEqual(extractVariables(zp.prompt).sort(), extractVariables(ep.prompt).sort(), `${zp.id} variable mismatch in zh-CN`);
   }
 
   const zhReview = zh.prompts.find((p) => p.id === 'oai-codex-findings-review');
   assert.ok(zhReview.prompt.includes('P0') && zhReview.prompt.includes('P1') && zhReview.prompt.includes('P2'));
   assert.ok(zhReview.prompt.includes('VERDICT: PASS') && zhReview.prompt.includes('VERDICT: FAIL'));
-  assert.equal(SOURCES.length, 9);
 });
 
 test('validatePrompt rejects oversized bodies, >96-char IDs, pack-- spoofing, and built-in collisions', () => {

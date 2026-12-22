@@ -126,4 +126,23 @@ test('matchRelatedPrompts finds Li Jigang humanities and engineering prompts acc
 
   const reviewHits = matchRelatedPrompts('review this PR for security bugs with severity', catalog, { limit: 5 });
   assert.ok(reviewHits.some((h) => h.prompt.id === 'oai-codex-findings-review'));
+
+  // Verify new sources (Addy Osmani, /insights, Claude Design, Liu Xiaopai) and WeakMap cache speed across 200+ prompts.
+  const addyHits = matchRelatedPrompts('addy osmani spec driven accessibility', catalog, { limit: 5 });
+  assert.ok(addyHits.some((h) => h.prompt.sourceId === 'addy-osmani'));
+
+  const insightHits = matchRelatedPrompts('claude code insights session facets extraction', catalog, { limit: 5 });
+  assert.ok(insightHits.some((h) => h.prompt.id === 'cc-int-insights-facets'));
+
+  const designHits = matchRelatedPrompts('claude design html artifact design system tokens', catalog, { limit: 5 });
+  assert.ok(designHits.some((h) => h.prompt.id.startsWith('cc-design-')));
+
+  const lxpHits = matchRelatedPrompts('raphael creem saas starterkit seo', catalog, { limit: 5 });
+  assert.ok(lxpHits.some((h) => h.prompt.sourceId === 'liu-xiaopai'));
+
+  matchRelatedPrompts('warmup query', catalog, { limit: 5 });
+  const t0 = performance.now();
+  matchRelatedPrompts('debug flaky auth test and review diff', catalog, { limit: 5 });
+  const elapsed = performance.now() - t0;
+  assert.ok(elapsed < 25, `Warm matchRelatedPrompts across ${catalog.length} prompts took ${elapsed.toFixed(1)}ms`);
 });

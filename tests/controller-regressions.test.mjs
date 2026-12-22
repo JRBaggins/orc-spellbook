@@ -2,6 +2,7 @@
 // controller in both panel and full-tab modes.
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { BUILTIN_PROMPTS } from '../src/data/catalog.mjs';
 import { validatePrompt } from '../src/data/schema.mjs';
 import { startWorker } from '../src/worker.mjs';
 import { makeBootstrap, mountController } from './helpers/mini-dom.mjs';
@@ -185,6 +186,7 @@ for (const mode of ['panel', 'tab']) {
     });
     try {
       ctx.click('[data-tab="library"]');
+      ctx.click('[data-cat="custom"]');
       let guard = 0;
       while (ctx.document.querySelector('[data-load-more="custom"]') && guard++ < 6) {
         ctx.click('[data-load-more="custom"]');
@@ -300,7 +302,7 @@ test('#21/#7/#6/#9/#10 palette focus preservation, Packs draft isolation, dock p
     await ctx.flush();
     assert.equal(ctx.document.getElementById('pack-import-json').value, 'KEEP_NEW_DRAFT');
     assert.equal(ctx.document.activeElement?.dataset?.palettePick, lockedId);
-    assert.equal(ctx.document.querySelector('[data-cat="all"] .pill-count').textContent, '41');
+    assert.equal(ctx.document.querySelector('[data-cat="all"] .pill-count').textContent, String(BUILTIN_PROMPTS.length + 1));
     assert.equal(ctx.document.querySelector('[data-cat="custom"] .pill-count').textContent, '1');
 
     // Underlying editor save closing does not steal palette focus
@@ -367,6 +369,7 @@ for (const mode of ['panel', 'tab']) {
     });
     try {
       ctx.click('[data-tab="library"]');
+      ctx.click('[data-cat="custom"]');
       let guard = 0;
       while (ctx.document.querySelector('[data-load-more="custom"]') && guard++ < 6) {
         ctx.click('[data-load-more="custom"]');

@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { PASTE_END, PASTE_START } from '../src/core/terminal-paste.mjs';
+import { BUILTIN_PROMPTS } from '../src/data/catalog.mjs';
 import { MAX_STORAGE_VALUE_BYTES } from '../src/data/schema.mjs';
 import { buildMinimalEnv, buildPolishInstruction, runAiDeepPolish } from '../src/node/ai-polish.mjs';
 import { countJsonObjects, startWorker } from '../src/worker.mjs';
@@ -208,7 +209,7 @@ test('worker bootstrap ranks agents, namespaces external packs, and exposes pagi
     assert.equal(one.prompt.sourceId, 'custom');
 
     const summary = await mock.commands.get('promptAtlas.summary')();
-    assert.match(summary, /Built-in: 40 prompts/);
+    assert.ok(summary.includes(`Built-in: ${BUILTIN_PROMPTS.length} prompts`), `Unexpected summary: ${summary}`);
   } finally {
     await worker.stop();
     await rm(dir, { recursive: true, force: true });

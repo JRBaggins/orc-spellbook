@@ -21,11 +21,13 @@ export const SOURCE_IDS = [
   'anthropic-docs',
   'openai-docs',
   'claude-code-internals',
-  'x-viral',
+  'addy-osmani',
   'matt',
   'poteto',
   'thought-leaders',
+  'x-viral',
   'li-jigang',
+  'liu-xiaopai',
   'custom',
 ];
 

@@ -2,25 +2,27 @@
 
 **Prompt Atlas** is a local-first Orca plugin for learning, organizing, composing, and pushing battle-tested prompts directly into coding agents and terminals.
 
-It ships with **40 curated built-in prompts** across **8 source groups** and **7 scenarios** (with full English and Simplified Chinese parity), a **ChatGPT-style inline `Tab` ghost-text optimizer**, **semantic pattern matching**, a **6-style deterministic rewriter**, **continuous prompt pack updates**, and a **quiet, macOS-craft Magpie-inspired UI** that works seamlessly in both the 420px right sidebar panel and a full-tab `.promptatlas` studio.
+It ships with **228 curated primary-source prompts** across **10 source groups** and **7 scenarios** (with full English and Simplified Chinese parity), a **ChatGPT-style inline `Tab` ghost-text optimizer**, **semantic pattern matching**, a **6-style deterministic rewriter**, **continuous prompt pack updates**, and a **quiet, macOS-craft Magpie-inspired UI** that works seamlessly in both the 420px right sidebar panel and a full-tab `.promptatlas` studio.
 
 ---
 
 ## Key Features
 
-### 1. Curated 40-Prompt Library (8 Sources × 7 Scenarios)
+### 1. Curated 228-Prompt Library (10 Sources × 7 Scenarios)
 
-Built-in prompts are curated, structured with `{{variable}}` slots, annotated with **When to Use / Avoid When / Why It Works** breakdowns, and kept in strict EN/zh-CN parity (`src/data/catalog.mjs` + `src/data/catalog-i18n-zh.mjs`).
+Built-in prompts are distilled directly from primary sources and open repositories, structured with `{{variable}}` slots, annotated with **When to Use / Avoid When / Why It Works** breakdowns, kept strictly under Orca's `4,096`-character push ceiling, and maintained in 1:1 EN/zh-CN parity (`src/data/catalog/*.mjs` + `src/data/catalog/zh/*.mjs`).
 
-**Source Groups (8 built-in + Custom):**
-- **Claude Code Docs** (`anthropic-docs`) — Official Anthropic prompting and Claude Code agent workflow guidance.
-- **OpenAI & Codex Docs** (`openai-docs`) — Official OpenAI prompting guidance and Codex CLI system prompt patterns.
-- **CC Internals & Models** (`claude-code-internals`) — Patterns from Claude Code source architecture and model-family counterweight tuning.
-- **X / Community Viral** (`x-viral`) — Widely adopted reasoning, debugging, and critique prompts from engineers on X.
-- **Matt Pocock & Shumer** (`matt`) — Workflow skills (`/grill-me`, tracer-bullet tickets, strict TDD) and Gauntlet Loop meta-prompts.
-- **Poteto (`@poteto`)** (`poteto`) — Lauren Tan's minimalist, evidence-first, anti-prose agent engineering workflows.
-- **Tibo · Karpathy · Thariq · Oddy** (`thought-leaders`) — Playbooks from Tibo Sottiaux, Andrej Karpathy, Thariq Shihipar, and Viktor Oddy.
-- **Li Jigang (Lisp DSL)** (`li-jigang`) — Humanities-oriented Lisp-style prompts combining functional structure with vivid metaphor and Socratic inquiry.
+**Source Groups (10 built-in + Custom):**
+- **Claude Code Docs & Skills** (`anthropic-docs`, 22) — Official Anthropic prompting guides and `anthropics/skills` repository workflows.
+- **OpenAI & Codex Source** (`openai-docs`, 28) — Official OpenAI guidance and Codex CLI Rust repository prompt templates (`codex/codex-rs`).
+- **CC Internals & Claude Design** (`claude-code-internals`, 32) — Claude Code source prompts (including `/insights` facet extraction, chunk summary, narrative synthesis, 9-section compaction, Auto-Dream, bundled skills, built-in agents) and reverse-engineered Claude Design specs.
+- **Addy Osmani (`@addyosmani`)** (`addy-osmani`, 24) — Production engineering skills, anti-rationalization tables, and loop engineering from `addyosmani/agent-skills`.
+- **Matt Pocock & Shumer** (`matt`, 28) — Full workflow skills from `mattpocock/skills` plus Matt Shumer `unslop`, `autonomous-researcher`, and `Claude-of-Duty` patterns.
+- **Poteto (`@poteto`)** (`poteto`, 30) — Lauren Tan's workflows and core principles from `backnotprop/pstack` and `poteto/noodle`.
+- **Tibo · Karpathy · Thariq** (`thought-leaders`, 16) — Playbooks from Tibo Sottiaux, Andrej Karpathy, and Thariq Shihipar.
+- **X / Community Viral** (`x-viral`, 16) — Battle-tested reasoning, debugging, SQL forensics, threat-modeling, and architecture critique prompts widely shared on X.
+- **Li Jigang (Lisp DSL)** (`li-jigang`, 18) — Complete Lisp-DSL humanities prompt suite distilled from `lijigang/write-prompt`.
+- **Liu Xiaopai (Idea-To-Business)** (`liu-xiaopai`, 14) — Solo-founder SaaS starter rules (`raphael-starterkit-v1`), Creem billing hardening, SEO landing matrices, and parallel Claude Code workflows.
 - **Custom & Imported** (`custom`) — User-authored prompts and external JSON prompt packs.
 
 **Scenarios (7):**
@@ -189,7 +191,7 @@ orc-prompt-atlas/
 ├── src/
 │   ├── worker.mjs                # Trusted worker entrypoint & IPC handlers
 │   ├── core/                     # Optimizer, matcher, templates, terminal sanitizer
-│   ├── data/                     # Schema, 40-prompt catalog (EN + zh-CN overlays)
+│   ├── data/                     # Schema, aggregators, 228-prompt modular catalog (catalog/*.mjs + catalog/zh/*.mjs)
 │   └── node/                     # Custom pack loader, clipboard, optional AI polish CLI
 ├── view/                         # Zero-dependency offline HTML/CSS/JS frontend
 └── tests/                        # Pure node:test unit & worker-contract suites
