@@ -396,7 +396,7 @@ export async function startWorker(
         origin: 'custom',
         reservedIds: null,
       });
-      if (!rawCheck.ok) {
+      if (!rawCheck.ok || rawCheck.prompt.id !== oldId) {
         const rec = await tryRecoverStagedReplacement(oldId);
         if (!rec.ok) {
           return { ok: false, error: rec.error, migrated: [], warnings: migrationWarnings };
@@ -407,7 +407,8 @@ export async function startWorker(
           continue;
         }
         skippedInvalid.add(oldId);
-        publishMigrationWarning(`Skipped migrating invalid custom prompt "${oldId}" (${rawCheck.error}).`);
+        const reason = rawCheck.ok ? `id mismatch: expected "${oldId}", got "${rawCheck.prompt.id}"` : rawCheck.error;
+        publishMigrationWarning(`Skipped migrating invalid custom prompt "${oldId}" (${reason}).`);
         continue;
       }
 
@@ -456,7 +457,15 @@ export async function startWorker(
       };
     }
 
-    // Phase 2.5: verify every previously journaled replacement before remapping or deleting any legacy key.
+    // Phase 2.5: require a verified replacement mapping for every pending deletion
+    // and verify every previously journaled replacement before remapping or deleting any legacy key.
+    for (const oldId of pendingDelete) {
+      if (!pendingMap.has(oldId)) {
+        publishMigrationWarning(`Cannot safely clean up legacy custom prompt "${oldId}" without a verified replacement mapping.`);
+        return { ok: false, error: 'migration_recovery_failed', migrated: [], warnings: migrationWarnings };
+      }
+    }
+
     for (const [oldId, targetId] of pendingMap.entries()) {
       if (freshlyStaged.has(oldId)) continue;
       const rec = await tryRecoverStagedReplacement(oldId);
@@ -479,8 +488,9 @@ export async function startWorker(
         origin: 'custom',
         reservedIds: null,
       });
-      if (!rawOld.ok) {
-        publishMigrationWarning(`Both staged "${targetId}" and legacy "${oldId}" failed validation (${rawOld.error}).`);
+      if (!rawOld.ok || rawOld.prompt.id !== oldId) {
+        const reason = rawOld.ok ? `id mismatch: expected "${oldId}", got "${rawOld.prompt.id}"` : rawOld.error;
+        publishMigrationWarning(`Both staged "${targetId}" and legacy "${oldId}" failed validation (${reason}).`);
         return { ok: false, error: 'migration_recovery_failed', migrated: [], warnings: migrationWarnings };
       }
       const rebuilt = validatePrompt(

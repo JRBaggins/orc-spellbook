@@ -1139,3 +1139,180 @@ test('schema-invalid JSON pack returns readFailed: true without caching and fail
     await worker.stop();
   }
 });
+
+test('legacy cleanup journal with empty map fails closed without deleting surviving legacy record', async () => {
+  const collidingId = 'addy-spec-driven-development';
+  const targetId = `custom-${collidingId}`;
+  const mock = createMockOrca();
+  mock.storage.set('atlas.customIndex', [targetId]);
+  mock.storage.set(`atlas.custom.${collidingId}`, {
+    id: collidingId,
+    title: 'Surviving Legacy',
+    prompt: 'Keep me safe',
+    category: 'plan-spec',
+    sourceId: 'custom',
+    origin: 'custom',
+  });
+  mock.storage.set('atlas.migrationPending', { map: {}, deleteOld: [collidingId] });
+
+  const worker = await startWorker(mock.orca);
+  try {
+    const page = await mock.handlers.get('atlas.listPromptsPage')({ source: 'custom', offset: 0, limit: 20 });
+    assert.equal(page.ok, false);
+    assert.equal(page.error, 'migration_recovery_failed');
+    assert.equal(mock.storage.has(`atlas.custom.${collidingId}`), true);
+    assert.equal(mock.storage.has('atlas.migrationPending'), true);
+  } finally {
+    await worker.stop();
+  }
+});
+
+test('mismatched legacy ID after Phase 3 interruption preserves valid staged replacement', async () => {
+  const collidingId = 'addy-spec-driven-development';
+  const targetId = `custom-${collidingId}`;
+  const mock = createMockOrca();
+  mock.storage.set('atlas.customIndex', [collidingId]);
+  mock.storage.set(`atlas.custom.${collidingId}`, {
+    id: collidingId,
+    title: 'Original',
+    prompt: 'Legitimate body',
+    category: 'plan-spec',
+    sourceId: 'custom',
+    origin: 'custom',
+  });
+
+  const origSet = mock.orca.storage.set;
+  mock.orca.storage.set = async (k, v) => {
+    if (k === 'atlas.customIndex') throw new Error('index_write_fault');
+    return origSet(k, v);
+  };
+  const w1 = await startWorker(mock.orca);
+  assert.equal((await mock.handlers.get('atlas.bootstrap')()).customStorageUnavailable, true);
+  await w1.stop();
+
+  mock.orca.storage.set = origSet;
+  mock.storage.set(`atlas.custom.${collidingId}`, {
+    id: 'different-id',
+    title: 'Unrelated',
+    prompt: 'Unrelated body',
+    category: 'build-code',
+    sourceId: 'custom',
+    origin: 'custom',
+  });
+
+  const w2 = await startWorker(mock.orca);
+  try {
+    const page = await mock.handlers.get('atlas.listPromptsPage')({ source: 'custom', offset: 0, limit: 20 });
+    assert.equal(page.ok, true);
+    assert.equal(page.total, 1);
+    assert.equal(page.items[0].id, targetId);
+    assert.equal(page.items[0].prompt, 'Legitimate body');
+    assert.equal(mock.storage.has(`atlas.custom.${collidingId}`), false);
+    assert.equal(mock.storage.has('atlas.migrationPending'), false);
+  } finally {
+    await w2.stop();
+  }
+});
+
+test('Phase 2.5 fails closed when staged replacement is missing and legacy record is missing, malformed, or mismatched', async () => {
+  const collidingId = 'addy-spec-driven-development';
+  const targetId = `custom-${collidingId}`;
+
+  for (const legacyState of ['missing', 'malformed', 'mismatch-id']) {
+    const mock = createMockOrca();
+    mock.storage.set('atlas.customIndex', [collidingId]);
+    mock.storage.set(`atlas.custom.${collidingId}`, {
+      id: collidingId,
+      title: 'Original',
+      prompt: 'Legitimate body',
+      category: 'plan-spec',
+      sourceId: 'custom',
+      origin: 'custom',
+    });
+    mock.storage.set('atlas.favorites', [collidingId]);
+
+    const origSet = mock.orca.storage.set;
+    mock.orca.storage.set = async (k, v) => {
+      if (k === 'atlas.favorites') throw new Error('phase4_fav_fault');
+      return origSet(k, v);
+    };
+    const w1 = await startWorker(mock.orca);
+    assert.equal((await mock.handlers.get('atlas.bootstrap')()).customStorageUnavailable, true, legacyState);
+    await w1.stop();
+
+    mock.orca.storage.set = origSet;
+    mock.storage.delete(`atlas.custom.${targetId}`);
+    if (legacyState === 'missing') mock.storage.delete(`atlas.custom.${collidingId}`);
+    else if (legacyState === 'malformed') mock.storage.set(`atlas.custom.${collidingId}`, { id: collidingId, title: '', prompt: 'Corrupt' });
+    else mock.storage.set(`atlas.custom.${collidingId}`, { id: 'different-id', title: 'Other', prompt: 'Unrelated', category: 'build-code', sourceId: 'custom', origin: 'custom' });
+
+    const w2 = await startWorker(mock.orca);
+    try {
+      const page = await mock.handlers.get('atlas.listPromptsPage')({ source: 'custom', offset: 0, limit: 20 });
+      assert.equal(page.ok, false, legacyState);
+      assert.equal(page.error, 'migration_recovery_failed', legacyState);
+      assert.equal(mock.storage.has('atlas.migrationPending'), true, legacyState);
+      if (legacyState !== 'missing') {
+        assert.equal(mock.storage.has(`atlas.custom.${collidingId}`), true, legacyState);
+      }
+    } finally {
+      await w2.stop();
+    }
+  }
+});
+
+test('cleanup-only retry preserves replacement mapping and skips double-remapping built-in favorites and recents', async () => {
+  const collidingId = 'addy-spec-driven-development';
+  const targetId = `custom-${collidingId}`;
+  const mock = createMockOrca();
+  mock.storage.set('atlas.customIndex', [collidingId]);
+  mock.storage.set(`atlas.custom.${collidingId}`, {
+    id: collidingId,
+    title: 'Original',
+    prompt: 'Legitimate body',
+    category: 'plan-spec',
+    sourceId: 'custom',
+    origin: 'custom',
+  });
+  mock.storage.set('atlas.favorites', [collidingId]);
+  mock.storage.set('atlas.recents', [{ id: collidingId, title: 'Legacy', action: 'copy', at: 1 }]);
+
+  const origDel = mock.orca.storage.delete;
+  mock.orca.storage.delete = async (k) => {
+    if (k === `atlas.custom.${collidingId}`) throw new Error('legacy_delete_fault');
+    return origDel(k);
+  };
+  const w1 = await startWorker(mock.orca);
+  const p1 = await mock.handlers.get('atlas.listPromptsPage')({ source: 'custom', offset: 0, limit: 20 });
+  assert.equal(p1.ok, false);
+  assert.deepEqual(mock.storage.get('atlas.migrationPending'), {
+    map: { [collidingId]: targetId },
+    deleteOld: [collidingId],
+    remapped: true,
+  });
+  await w1.stop();
+
+  // Simulate staged replacement loss before cleanup retry + new built-in usage in favorites and recents.
+  mock.orca.storage.delete = origDel;
+  mock.storage.delete(`atlas.custom.${targetId}`);
+  mock.storage.set('atlas.favorites', [collidingId, targetId]);
+  mock.storage.set('atlas.recents', [
+    { id: collidingId, title: 'Built-in', action: 'copy', at: 500 },
+    { id: targetId, title: 'Legacy', action: 'copy', at: 1 },
+  ]);
+
+  const w2 = await startWorker(mock.orca);
+  try {
+    const b2 = await mock.handlers.get('atlas.bootstrap')();
+    assert.equal(b2.customStorageUnavailable, false);
+    assert.equal(b2.customTotal, 1);
+    assert.equal(b2.customPrompts[0].prompt, 'Legitimate body');
+    assert.deepEqual(b2.favorites, [collidingId, targetId]);
+    assert.ok(b2.recents.some((r) => r.id === collidingId && r.title === 'Built-in'));
+    assert.ok(b2.recents.some((r) => r.id === targetId && r.title === 'Legacy'));
+    assert.equal(mock.storage.has(`atlas.custom.${collidingId}`), false);
+    assert.equal(mock.storage.has('atlas.migrationPending'), false);
+  } finally {
+    await w2.stop();
+  }
+});
