@@ -235,7 +235,7 @@ PR 编号、URL 或当前分支：{{pr_ref}}
 5. 汇报实际命令、观察到的页面结果及产物路径。`,
     variables: [
       { name: 'flow_goal', label: 'URL 与流程目标', placeholder: 'https://localhost:3000/login — 登录并确认控制台加载成功' },
-      { name: 'artifact_dir', label: '产物目录', placeholder: 'output/playwright/' },
+      { name: 'artifact_dir', label: '产物目录', placeholder: 'output/playwright/', defaultValue: 'output/playwright/' },
     ],
     anatomy: [
       { label: '快照 ref 优先', explanation: '用实时快照生成的稳定引用代替容易过期的选择器或随意 eval 脚本。' },
@@ -725,13 +725,13 @@ PR 编号、URL 或当前分支：{{pr_ref}}
 
 安全执行 Vercel 部署：
 1. 先在不提权状态下检查 CLI 是否安装：\`command -v vercel\`。
-2. 严守 {{target_env}}：先将上方项目路径安全绑定为 shell 变量 \`project_path\`（用 POSIX 单引号转义，防止 \`./Demo App\` 等含空格路径拆断），默认始终发预览版（\`vercel deploy "$project_path" -y\`）；只有用户明确说发布生产才加 \`--prod\`。为构建预留充足超时（最长 10 分钟）。
+2. 严守 {{target_env}}：部署前必须先核实项目是否已有历史部署（如运行 \`vercel ls\` 或查询项目信息）。Vercel 官方文档明确说明：没有任何历史部署的新项目，即便省略 \`--prod\` 或传 \`--target=preview\`，首次部署也会直接发往**生产环境**。若无历史部署或无法确认部署记录，必须停下并先取得明确的生产发布授权！确认已有部署后，再将上方项目路径安全绑定为 shell 变量 \`project_path\`（用 POSIX 单引号转义，防止 \`./Demo App\` 等含空格路径拆断），默认发预览版（\`vercel deploy "$project_path" -y\`）；只有用户明确说发布生产才加 \`--prod\`。为构建预留充足超时（最长 10 分钟）。
 3. 仅在沙盒网络阻止真实部署请求时，才申请网络提权并解释原因。
 4. 若未安装 CLI 或提示缺少凭据，改用无鉴权回退部署脚本（若存在），并返回 \`previewUrl\` 与 \`claimUrl\` 供用户认领管理。
 5. 输出部署链接（回退模式下附带认领链接）。不要 curl 或抓取刚部署的 URL 做“核验”，直接交付链接即可。`,
     variables: [
       { name: 'project_path', label: '项目路径', placeholder: '.' },
-      { name: 'target_env', label: '目标环境', placeholder: 'preview' },
+      { name: 'target_env', label: '目标环境', placeholder: 'preview', defaultValue: 'preview' },
     ],
     anatomy: [
       { label: '预览默认护栏', explanation: '杜绝用户只想看个链接却被直接发上生产环境的事故。' },
@@ -820,7 +820,7 @@ PR 编号、URL 或当前分支：{{pr_ref}}
 5. 支持单次批量安装多个 \`--path\`（默认取路径末段作技能名，除非指定 \`--name\`），并提醒用户新技能在下一轮对话生效。`,
     variables: [
       { name: 'install_action', label: '操作类型', placeholder: '从 GitHub 仓库安装' },
-      { name: 'source_spec', label: '仓库、分支与路径', placeholder: 'openai/skills @ main: skills/.curated/gh-fix-ci' },
+      { name: 'source_spec', label: '仓库、分支与路径', placeholder: 'openai/skills @ main: skills/.curated/gh-fix-ci', defaultValue: 'openai/skills skills/.curated' },
     ],
     anatomy: [
       { label: '防覆盖中止检查', explanation: '目标技能已存在时果断停下，保护用户本地定制改动。' },

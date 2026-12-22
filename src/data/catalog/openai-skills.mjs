@@ -312,7 +312,7 @@ Automate this flow via CLI-first \`playwright-cli\` commands (do NOT generate \`
 5. Report exact commands run, observed UI outcomes, and artifact paths.`,
     variables: [
       { name: 'flow_goal', label: 'URL and interaction goal', placeholder: 'https://localhost:3000/login — sign in and verify dashboard loads' },
-      { name: 'artifact_dir', label: 'Artifact folder', placeholder: 'output/playwright/' },
+      { name: 'artifact_dir', label: 'Artifact folder', placeholder: 'output/playwright/', defaultValue: 'output/playwright/' },
     ],
     anatomy: [
       { label: 'Ref-first discipline', explanation: 'Prefers deterministic snapshot element refs over fragile CSS selectors or ad-hoc JS eval.' },
@@ -962,13 +962,13 @@ Target environment (default: preview; use production ONLY if explicitly requeste
 
 Deploy safely to Vercel:
 1. Check CLI availability WITHOUT elevated permissions first: \`command -v vercel\`.
-2. Respect {{target_env}}: bind the project path above safely to shell variable \`project_path\` (POSIX single-quoting so spaces like \`./Demo App\` never split), then ALWAYS deploy as preview (\`vercel deploy "$project_path" -y\`). Add \`--prod\` ONLY if the user explicitly asked for production. Allow a generous build timeout (up to 10 minutes).
+2. Respect {{target_env}}: first check existing deployment history (e.g., \`vercel ls\` or project metadata). Vercel creates a **production** deployment for a project with zero existing deployments even without \`--prod\` (or with \`--target=preview\`). If no prior deployments exist or history cannot be verified, STOP and request explicit production authorization before running deploy. Otherwise bind the project path above safely to shell variable \`project_path\` (POSIX single-quoting so spaces like \`./Demo App\` never split), then deploy as preview (\`vercel deploy "$project_path" -y\`). Add \`--prod\` ONLY if the user explicitly asked for production. Allow a generous build timeout (up to 10 minutes).
 3. Escalate network permissions ONLY for the deploy command itself if sandbox networking blocks outbound requests — explain clearly why escalation is needed.
 4. If Vercel CLI is missing or returns an auth error, use the no-auth fallback deploy packager if present and return both \`previewUrl\` and \`claimUrl\` so the user can claim ownership.
 5. Output the deployment URL (plus claim URL if fallback was used). Do NOT curl or fetch the deployed URL to "check" it — simply return the link.`,
     variables: [
       { name: 'project_path', label: 'Project path', placeholder: '.' },
-      { name: 'target_env', label: 'Environment', placeholder: 'preview' },
+      { name: 'target_env', label: 'Environment', placeholder: 'preview', defaultValue: 'preview' },
     ],
     anatomy: [
       { label: 'Preview-by-default guardrail', explanation: 'Prevents accidental production releases when the user only asks for a live link.' },
@@ -1087,7 +1087,7 @@ Execute a safe skill-discovery or installation workflow into \`$CODEX_HOME/skill
 5. Support multiple \`--path\` installs in one batch using each path basename unless a custom \`--name\` is given, then tell the user installed skills activate on the next turn.`,
     variables: [
       { name: 'install_action', label: 'Action', placeholder: 'install from GitHub repo' },
-      { name: 'source_spec', label: 'Repo, ref & paths', placeholder: 'openai/skills @ main: skills/.curated/gh-fix-ci' },
+      { name: 'source_spec', label: 'Repo, ref & paths', placeholder: 'openai/skills @ main: skills/.curated/gh-fix-ci', defaultValue: 'openai/skills skills/.curated' },
     ],
     anatomy: [
       { label: 'No-clobber safety check', explanation: 'Aborts when a destination skill folder already exists instead of overwriting custom edits.' },

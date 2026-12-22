@@ -164,6 +164,9 @@ test('localized zh-CN catalog overlays every built-in prompt and preserves varia
     'en, es, ja, fr, zh-CN',
     'is:unresolved environment:production',
     '24h',
+    'output/playwright/',
+    'preview',
+    'openai/skills skills/.curated',
   ]);
   for (let i = 0; i < en.prompts.length; i++) {
     const ep = en.prompts[i];
@@ -219,12 +222,27 @@ test('localized zh-CN catalog overlays every built-in prompt and preserves varia
     assert.equal(quotedRes.text.includes('--query "is:unresolved user.username:"Jane Doe""'), false, `${label} Sentry must not break shell quoting`);
 
     const pw = list.find((p) => p.id === 'oai-skill-playwright-browser');
-    const pwRes = renderPromptTemplate(pw.prompt, { flow_goal: 'https://localhost:3000/login — sign in and verify dashboard' }, resolveVariableDefs(pw));
+    const pwDefs = resolveVariableDefs(pw);
+    assert.equal(pwDefs.find((d) => d.name === 'artifact_dir')?.defaultValue, 'output/playwright/');
+    const pwBlank = renderPromptTemplate(pw.prompt, {}, pwDefs);
+    assert.ok(!pwBlank.unfilled.includes('artifact_dir') && pwBlank.text.includes('\noutput/playwright/\n'), `${label} Playwright artifact_dir default must resolve`);
+    const pwRes = renderPromptTemplate(pw.prompt, { flow_goal: 'https://localhost:3000/login — sign in and verify dashboard' }, pwDefs);
     assert.ok(pwRes.text.includes('open "$url"') && !pwRes.text.includes('open https://localhost:3000/login'), `${label} Playwright must separate URL via $url`);
 
     const vc = list.find((p) => p.id === 'oai-skill-vercel-deploy');
-    const vcRes = renderPromptTemplate(vc.prompt, { project_path: './Demo App', target_env: 'preview' }, resolveVariableDefs(vc));
+    const vcDefs = resolveVariableDefs(vc);
+    assert.equal(vcDefs.find((d) => d.name === 'target_env')?.defaultValue, 'preview');
+    const vcBlank = renderPromptTemplate(vc.prompt, {}, vcDefs);
+    assert.ok(!vcBlank.unfilled.includes('target_env') && vcBlank.text.includes('\npreview\n'), `${label} Vercel target_env default must resolve`);
+    assert.ok(vcBlank.text.includes('vercel ls') && vcBlank.text.includes('--target=preview'), `${label} Vercel deploy must guard first deployment to production`);
+    const vcRes = renderPromptTemplate(vc.prompt, { project_path: './Demo App', target_env: 'preview' }, vcDefs);
     assert.ok(vcRes.text.includes('vercel deploy "$project_path" -y') && !vcRes.text.includes('vercel deploy ./Demo App -y'), `${label} Vercel deploy must quote project path via $project_path`);
+
+    const inst = list.find((p) => p.id === 'oai-skill-skill-installer');
+    const instDefs = resolveVariableDefs(inst);
+    assert.equal(instDefs.find((d) => d.name === 'source_spec')?.defaultValue, 'openai/skills skills/.curated');
+    const instBlank = renderPromptTemplate(inst.prompt, {}, instDefs);
+    assert.ok(!instBlank.unfilled.includes('source_spec') && instBlank.text.includes('\nopenai/skills skills/.curated\n'), `${label} Skill installer source_spec default must resolve`);
   }
 
   const zhReview = zh.prompts.find((p) => p.id === 'oai-codex-findings-review');
