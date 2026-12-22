@@ -544,7 +544,7 @@ export const SUPERPOWERS_PATTERNS_ZH = {
 计划与需求参考：
 {{requirements}}
 
-请检查 git diff --stat {{base_sha}}..{{head_sha}} 与完整 git diff {{base_sha}}..{{head_sha}}。
+先将上方基准与目标引用安全绑定至 shell 变量 \`base_ref\` 与 \`head_ref\`（POSIX 单引号转义，防止 \`$USER\` 等特殊字符展开），解析校验为提交 ID（\`base_oid=$(git rev-parse --verify --end-of-options "\${base_ref}^{commit}")\` 与 \`head_oid=$(git rev-parse --verify --end-of-options "\${head_ref}^{commit}")\`，任一失败即停），再检查 \`git diff --stat "$base_oid" "$head_oid" --\` 与完整 \`git diff "$base_oid" "$head_oid" --\`。
 
 核心评审纪律：
 - 规格只是愿景文档：面对规格没有逐条写明的输入、环境或异常条件，请以“一个正常合理用户的预期”作为标准，并按对用户的真实影响定级，不得用“规格没写”免责。

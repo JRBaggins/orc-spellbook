@@ -700,7 +700,7 @@ What was implemented:
 Plan / requirements:
 {{requirements}}
 
-Inspect git diff --stat {{base_sha}}..{{head_sha}} and git diff {{base_sha}}..{{head_sha}}.
+First bind the base and head refs above safely to shell variables \`base_ref\` and \`head_ref\` (POSIX single-quoting so special characters like \`$USER\` never expand), resolve both to verified commit IDs (\`base_oid=$(git rev-parse --verify --end-of-options "\${base_ref}^{commit}")\` and \`head_oid=$(git rev-parse --verify --end-of-options "\${head_ref}^{commit}")\`; stop if either fails), and inspect \`git diff --stat "$base_oid" "$head_oid" --\` and \`git diff "$base_oid" "$head_oid" --\`.
 
 Review rules:
 - The spec is a vision document: for inputs or environments the spec is silent on, judge by what a reasonable user expects and grade by real impact.

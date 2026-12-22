@@ -84,6 +84,7 @@ test('every built-in prompt passes strict schema validation, push cap, dedupe, v
     bodies.add(normBody);
     const res = validatePrompt(raw, { origin: 'builtin' });
     assert.equal(res.ok, true, `Validation failed for ${raw.id}: ${res.error}`);
+    assert.equal(res.prompt.prompt, raw.prompt, `${raw.id} EN prompt must have no leading/trailing whitespace drift`);
     assert.ok(SOURCE_IDS.includes(res.prompt.sourceId));
     assert.ok(raw.whenToUse.length > 10, `${raw.id} missing whenToUse`);
     assert.ok(raw.avoidWhen.length > 10, `${raw.id} missing avoidWhen`);
@@ -308,8 +309,15 @@ test('localized zh-CN catalog overlays every built-in prompt and preserves varia
     const yeet = list.find((p) => p.id === 'oai-skill-yeet-ship');
     assert.equal(yeet.prompt.match(/\{\{checks_cmd\}\}/g)?.length, 1, `${label} yeet checks_cmd must appear once (never in Step 3 command slot)`);
     assert.ok(yeet.prompt.includes(label === 'EN' ? 'not "none (skip checks)"' : ZH_SAMPLES.yeetSkipGuard), `${label} yeet body must guard skip-checks sentinel`);
-    assert.ok(yeet.prompt.includes('git symbolic-ref --quiet HEAD') && yeet.prompt.includes('git push -u origin HEAD'), `${label} yeet must reject detached HEAD and push origin HEAD`);
+    assert.ok(yeet.prompt.includes('`git push -u origin HEAD`'), `${label} yeet must use exact backticked origin HEAD push command`);
+    assert.equal(yeet.prompt.includes('--force'), false, `${label} yeet must never permit --force push`);
     assert.equal(yeet.prompt.includes('git push -u origin $(git branch --show-current)'), false, `${label} yeet must not push bare branch-name refspec`);
+    assert.ok(yeet.prompt.includes(label === 'EN' ? 'STOP if detached HEAD — do NOT stage or commit on a detached HEAD' : ZH_SAMPLES.yeetDetachedStop), `${label} yeet must stop before staging/committing on detached HEAD`);
+    assert.ok(
+      yeet.prompt.indexOf('git symbolic-ref --quiet HEAD') > -1
+        && yeet.prompt.indexOf('git symbolic-ref --quiet HEAD') < yeet.prompt.indexOf('git status -sb'),
+      `${label} yeet detached-HEAD check must run strictly before staging/committing`
+    );
 
     const rev = list.find((p) => p.id === 'cc-int-cmd-review');
     assert.ok(rev.prompt.includes('"$pr_num"'), `${label} /review must bind $pr_num safely`);
@@ -324,10 +332,14 @@ test('localized zh-CN catalog overlays every built-in prompt and preserves varia
     assert.equal(ghCi.prompt.includes('repo + workflow'), false, `${label} gh-fix-ci must not demand workflow write scope for read-only inspection`);
     assert.ok(ghCi.prompt.includes(label === 'EN' ? 'do NOT require the write-capable `workflow` scope for inspection' : ZH_SAMPLES.ghCiNoWorkflowScopeGuard), `${label} gh-fix-ci must explicitly avoid workflow write scope for inspection`);
     assert.ok(
-      ghCi.prompt.includes('gh pr checks "$pr_num" --repo "$pr_repo"')
-        && ghCi.prompt.includes('gh run view "$run_id" --repo "$run_repo" --log')
-        && ghCi.prompt.includes('gh api "/repos/$run_repo/actions/jobs/$job_id/logs"'),
+      ghCi.prompt.includes('`gh pr checks "$pr_num" --repo "$pr_repo" --json')
+        && ghCi.prompt.includes('`gh run view "$run_id" --repo "$run_repo" --log`')
+        && ghCi.prompt.includes('`gh api "/repos/$run_repo/actions/jobs/$job_id/logs"`'),
       `${label} gh-fix-ci must preserve explicit $pr_repo/$run_repo identity across gh commands`
+    );
+    assert.ok(
+      ghCi.prompt.includes(label === 'EN' ? 'Extract both `$run_repo` (`<owner>/<repo>`) and failing `$run_id` from each GitHub Actions `link`/`detailsUrl` (falling back to `$pr_repo` only if the URL omits repo)' : ZH_SAMPLES.ghCiRunRepoExtract),
+      `${label} gh-fix-ci must extract $run_repo from Actions URL and fall back to $pr_repo only when omitted`
     );
 
     const shot = list.find((p) => p.id === 'oai-skill-screenshot-verify');
@@ -347,12 +359,24 @@ test('localized zh-CN catalog overlays every built-in prompt and preserves varia
     const a11y = list.find((p) => p.id === 'addy-accessibility-engineering');
     assert.equal(resolveVariableDefs(a11y).find((d) => d.name === 'target_url')?.defaultValue, label === 'EN' ? 'none (no running preview URL)' : ZH_SAMPLES.a11yDefault, `${label} accessibility must declare exact target_url sentinel default`);
     assert.equal(a11y.prompt.match(/\{\{target_url\}\}/g)?.length, 1, `${label} accessibility target_url must appear once (never raw inside CLI commands)`);
+    assert.ok(a11y.prompt.includes(label === 'EN' ? 'non-empty and not "none (no running preview URL)"' : ZH_SAMPLES.a11ySentinelCompare), `${label} accessibility must explicitly compare against missing-preview sentinel`);
     assert.ok(a11y.prompt.includes('@axe-core/cli@4.13.0 "$target_url" --exit') && a11y.prompt.includes('pa11y@9.1.1 "$target_url"'), `${label} accessibility must quote "$target_url" independently in both axe-core and pa11y commands`);
     assert.ok(
       label === 'EN'
         ? a11y.prompt.includes('skip URL-based CLI runs') && a11y.prompt.includes('mark live automated checks as `not run`')
         : a11y.prompt.includes(ZH_SAMPLES.a11ySkipRunRule) && a11y.prompt.includes(ZH_SAMPLES.a11yNotRunLabel),
       `${label} accessibility must skip live URL CLI runs and mark them not run when preview URL is absent`
+    );
+
+    const spRev = list.find((p) => p.id === 'sp-requesting-code-review');
+    assert.equal(spRev.prompt.match(/\{\{base_sha\}\}/g)?.length, 1, `${label} sp-requesting-code-review base_sha must appear once`);
+    assert.equal(spRev.prompt.match(/\{\{head_sha\}\}/g)?.length, 1, `${label} sp-requesting-code-review head_sha must appear once`);
+    assert.ok(
+      spRev.prompt.includes('git rev-parse --verify --end-of-options "${base_ref}^{commit}"')
+        && spRev.prompt.includes('git rev-parse --verify --end-of-options "${head_ref}^{commit}"')
+        && spRev.prompt.includes('`git diff --stat "$base_oid" "$head_oid" --`')
+        && spRev.prompt.includes('`git diff "$base_oid" "$head_oid" --`'),
+      `${label} sp-requesting-code-review must resolve and quote commit IDs before git diff`
     );
 
     const judge = list.find((p) => p.id === 'oai-cb-custom-llm-judge');
@@ -408,6 +432,14 @@ test('localized zh-CN catalog overlays every built-in prompt and preserves varia
         assert.ok(!er.unfilled.includes(ev.name) && !er.text.includes(tok), `${ep.id}.${ev.name} must not leave literal token when blank in EN`);
         assert.ok(!zr.unfilled.includes(zv.name) && !zr.text.includes(tok), `${zp.id}.${zv.name} must not leave literal token when blank in ZH`);
       }
+    }
+  }
+
+  // Universal raw-shell-var guard across all 528 EN & ZH prompts (negative lookahead excludes prose like "import/call site").
+  const rawShellVarRe = /(?:^|[\s`])(git\s+(?:diff|log|show|status|push|checkout|bisect|rev-parse)|gh\s+(?:pr|run|api|issue)|npx|grep|rg|vercel|sentry|playwright-cli|scrot|gnome-screenshot|import(?!\/))\s+[^\n`]*\{\{[a-zA-Z0-9_]+\}\}/m;
+  for (const [label, list] of [['EN', en.prompts], ['ZH', zh.prompts]]) {
+    for (const p of list) {
+      assert.equal(rawShellVarRe.test(p.prompt), false, `${label} ${p.id} interpolates raw {{var}} directly inside a shell command`);
     }
   }
 

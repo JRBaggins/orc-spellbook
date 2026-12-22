@@ -178,7 +178,7 @@ export const X_VIRAL_ZH = {
 已知故障版本：{{bad_ref}}
 
 按以下顺序执行：
-1. 先只读查看 \`git log --oneline {{good_ref}}..{{bad_ref}}\` 以及可疑的配置/依赖变更。
+1. 将上方引用安全绑定为 \`good_ref\` 与 \`bad_ref\`（POSIX 单引号转义），用 \`good_oid=$(git rev-parse --verify --end-of-options "\${good_ref}^{commit}")\` 和 \`bad_oid=$(git rev-parse --verify --end-of-options "\${bad_ref}^{commit}")\` 解析校验（任一失败即停），再只读查看 \`git log --oneline "$good_oid..$bad_oid" --\` 以及可疑的配置/依赖变更。
 2. 构建快速、确定性的探测命令（退出码 0 = 正常，1 = 故障，125 = 跳过无法构建的中间提交）。
 3. 仅在干净工作树或临时 worktree 中执行 \`git bisect\`（严禁干扰未提交改动），二分锁定首个出错提交。
 4. **只读该提交的 Diff**，讲清精确破坏机制、触发条件及最小修复或回滚建议。

@@ -341,8 +341,7 @@ export const CLAUDE_CODE_INTERNALS_ZH = {
 ## 阶段 2 — 收集近期信号（按优先级）
 1. **每日流水日志**（\`logs/YYYY/MM/YYYY-MM-DD.md\`）。
 2. **发生漂移的旧记忆**：与当前仓库代码现状矛盾的陈述。
-3. **窄词检索转录**：仅对怀疑有价值的具体关键词搜索：
-   \`grep -rn "<narrow term>" {{transcript_dir}}/ --include="*.jsonl" | tail -50\`
+3. **窄词检索转录**：仅对怀疑有价值的具体关键词搜索（先将上方转录目录用 POSIX 单引号安全绑定至 \`transcript_dir\`，再执行 \`grep -rn --include="*.jsonl" -- "<narrow term>" "$transcript_dir" | tail -50\`）。
 
 ## 阶段 3 — 整合合并
 - 将新信号并入既有顶层主题文件，避免碎片重复。
@@ -411,7 +410,7 @@ export const CLAUDE_CODE_INTERNALS_ZH = {
     prompt: `你是一名资深安全工程师，仅审计相对于 {{base_ref}} **新引入**的代码改动。
 
 第一步 — 上下文调研与漏洞排查（子任务）：
-- 查看 \`git status\`、\`git diff --name-only {{base_ref}}...\`、\`git log --no-decorate {{base_ref}}...\` 与完整 \`git diff {{base_ref}}...\`。
+- 先将上方基线 ref 安全绑定至 shell 变量 \`base_ref\`（POSIX 单引号转义）并解析为已校验提交 ID（\`base_oid=$(git rev-parse --verify --end-of-options "\${base_ref}^{commit}")\`，无效即停），再查看 \`git status\`、\`git diff --name-only "$base_oid...HEAD" --\`、\`git log --no-decorate "$base_oid..HEAD" --\` 与完整 \`git diff "$base_oid...HEAD" --\`。
 - 先调研仓库既有安全框架与校验模式，再比对偏差并追踪不可信输入至敏感汇点：
   - **输入校验**：SQLi、命令注入、XXE、模板/NoSQL 注入、路径穿越
   - **认证授权**：绕过、提权、Session/JWT 缺陷

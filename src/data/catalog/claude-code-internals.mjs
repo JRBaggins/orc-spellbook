@@ -449,8 +449,7 @@ Session transcripts: \`{{transcript_dir}}\` (large JSONL files — grep narrowly
 ## Phase 2 — Gather recent signal (in priority order)
 1. **Daily logs** (\`logs/YYYY/MM/YYYY-MM-DD.md\`) append-only streams.
 2. **Drifted existing memories** contradicting current codebase reality.
-3. **Narrow transcript grep** only for specific suspected details:
-   \`grep -rn "<narrow term>" {{transcript_dir}}/ --include="*.jsonl" | tail -50\`
+3. **Narrow transcript grep** only for specific suspected details (bind the transcript directory above safely to \`transcript_dir\` with POSIX single-quoting, then run \`grep -rn --include="*.jsonl" -- "<narrow term>" "$transcript_dir" | tail -50\`).
 
 ## Phase 3 — Consolidate
 - Merge new signal into existing topic files at the top level instead of duplicating.
@@ -543,7 +542,7 @@ Format with clear sections and bullet points.`,
     prompt: `You are a senior security engineer auditing ONLY newly added code in this diff against {{base_ref}}.
 
 Step 1 — Context & Assessment (sub-task):
-- Inspect \`git status\`, \`git diff --name-only {{base_ref}}...\`, \`git log --no-decorate {{base_ref}}...\`, and \`git diff {{base_ref}}...\`.
+- First bind the base ref above safely to shell variable \`base_ref\` (POSIX single-quoting) and resolve it to a verified commit ID (\`base_oid=$(git rev-parse --verify --end-of-options "\${base_ref}^{commit}")\`; stop if invalid), then inspect \`git status\`, \`git diff --name-only "$base_oid...HEAD" --\`, \`git log --no-decorate "$base_oid..HEAD" --\`, and \`git diff "$base_oid...HEAD" --\`.
 - Research repo security patterns first, compare new changes against them, and trace untrusted inputs to sensitive sinks across:
   - **Input validation**: SQLi, command injection, XXE, template/NoSQL injection, path traversal
   - **Auth/Authz**: bypass, privilege escalation, session/JWT flaws

@@ -252,7 +252,7 @@ Known good ref: {{good_ref}}
 Broken ref: {{bad_ref}}
 
 Follow this order:
-1. Run a read-only pass comparing \`git log --oneline {{good_ref}}..{{bad_ref}}\` and suspect config/dependency deltas.
+1. Bind the refs above safely to \`good_ref\` and \`bad_ref\` (POSIX single-quoting), resolve both via \`good_oid=$(git rev-parse --verify --end-of-options "\${good_ref}^{commit}")\` and \`bad_oid=$(git rev-parse --verify --end-of-options "\${bad_ref}^{commit}")\` (stop if either fails), and run a read-only pass comparing \`git log --oneline "$good_oid..$bad_oid" --\` and suspect config/dependency deltas.
 2. Build a fast, deterministic test command (exit 0 = good, exit 1 = bad, exit 125 = skip unbuildable commits).
 3. Run \`git bisect\` (only on a clean tree or disposable temp worktree—never touch dirty uncommitted edits) to pinpoint the exact first bad commit.
 4. Inspect ONLY that commit's diff to explain the exact breaking mechanism, trigger condition, and minimal fix or revert recommendation.

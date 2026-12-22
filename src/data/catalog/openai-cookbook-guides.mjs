@@ -1051,7 +1051,7 @@ Produce evidence-backed findings, ranked candidates, tradeoffs, and explicit unc
 Stage 2 (Formatting prompt to pass into a fast strict-schema parser model):
 "Convert ONLY the verified facts from the Stage 1 analysis into this exact JSON schema without adding new claims, inventing missing values (use \`null\`), or dropping qualifiers:
 {{target_schema}}
-Return \`{ "refusal": "<reason>" }\` if Stage 1 flagged a safety or data-insufficiency stop." `,
+Return \`{ "refusal": "<reason>" }\` if Stage 1 flagged a safety or data-insufficiency stop."`,
     variables: [
       { name: 'analysis_goal', label: 'Analytical goal', placeholder: 'Identify which companies benefit most from AI automation based on business model.' },
       { name: 'raw_source', label: 'Raw source material', placeholder: 'Paste company profiles, memo, or wiki excerpt...' },
@@ -1273,7 +1273,7 @@ Classification rules:
 State 1 Greet -> State 2 Diagnose -> State 3 Act via tool -> State 4 Confirm & close.
 
 # Safety & Escalation
-Escalate via \`escalate_to_human\` after 3 failed attempts, abuse, high-value disputes, or direct human request. Say immediately while calling: "Thanks for your patience—I am connecting you with a specialist now." `,
+Escalate via \`escalate_to_human\` after 3 failed attempts, abuse, high-value disputes, or direct human request. Say immediately while calling: "Thanks for your patience—I am connecting you with a specialist now."`,
     variables: [
       { name: 'role_objective', label: 'Voice agent role', placeholder: 'Tier-1 telecom support agent diagnosing outages and issuing credits.' },
       { name: 'language', label: 'Pinned language', placeholder: 'English', defaultValue: 'English' },
