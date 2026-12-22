@@ -1,0 +1,1260 @@
+// Orca trusted-worker entry point for orc-prompt-atlas.
+// Enforces Orca host contracts:
+//   - 4,096-char final payload limit on terminal.sendText and agent.launch
+//   - Strict `enter === true` check and safe flattening for unconfirmed non-agent terminals
+//   - Monotonic refresh sequencing + immediate invalidation on workspace.changed
+//   - Strict storage read vs missing distinction + per-prompt partitioned keys (< 240 KiB each)
+//   - Byte (< 880 KiB) AND object-count (< 9,000 objects) IPC response caps
+//   - Reserved built-in IDs and forced `sourceId: 'custom'` for untrusted prompts/packs
+import { createHash } from 'node:crypto';
+import { optimizePrompt } from './core/optimizer.mjs';
+import {
+  MAX_LAUNCH_PROMPT_CHARS,
+  MAX_TERMINAL_TEXT_CHARS,
+  formatTerminalPayload,
+  sanitizeTerminalText,
+} from './core/terminal-paste.mjs';
+import { BUILTIN_PROMPTS, CATALOG_UPDATED_AT, CATALOG_VERSION, CATEGORIES, SOURCES } from './data/catalog.mjs';
+import {
+  MAX_CUSTOM_PROMPTS,
+  MAX_IPC_IMPORT_BYTES,
+  MAX_STORAGE_VALUE_BYTES,
+  normalizePromptId,
+  validatePrompt,
+  validatePromptPack,
+} from './data/schema.mjs';
+import { runAiDeepPolish } from './node/ai-polish.mjs';
+import { copyTextWithSystemClipboard } from './node/clipboard.mjs';
+import { createCustomPackLoader } from './node/custom-pack-loader.mjs';
+
+const ANSWER_MAX_BYTES = 880 * 1024; // Strictly below Orca's 1 MiB IPC cap
+const ANSWER_MAX_OBJECTS = 9_000; // Strictly below Orca's 10,000 object cap (arrays + plain objects)
+const POST_MAX_BYTES = 240 * 1024; // Strictly below Orca's 256 KiB post cap
+const SETTINGS_TTL_MS = 6_000;
+const WORKSPACES_TTL_MS = 8_000;
+const MAX_RECENTS = 24;
+const MAX_FAVORITES = 200;
+const VALID_ACTIONS = new Set(['copy', 'push', 'submit', 'launch']);
+const RESERVED_BUILTIN_IDS = new Set(BUILTIN_PROMPTS.map((p) => p.id));
+
+const STORAGE_KEYS = {
+  favorites: 'atlas.favorites',
+  customIndex: 'atlas.customIndex',
+  customPrefix: 'atlas.custom.',
+  recents: 'atlas.recents',
+};
+
+let activeWorker = null;
+
+export default async function activate(orca) {
+  activeWorker = await startWorker(orca);
+}
+
+export async function deactivate() {
+  const w = activeWorker;
+  activeWorker = null;
+  await w?.stop();
+}
+
+export function jsonBytes(obj) {
+  return Buffer.byteLength(JSON.stringify(obj), 'utf8');
+}
+
+export function countJsonObjects(value) {
+  let count = 0;
+  const stack = [value];
+  while (stack.length > 0) {
+    const cur = stack.pop();
+    if (!cur || typeof cur !== 'object') continue;
+    count++;
+    if (Array.isArray(cur)) {
+      for (let i = 0; i < cur.length; i++) {
+        if (cur[i] && typeof cur[i] === 'object') stack.push(cur[i]);
+      }
+    } else {
+      const vals = Object.values(cur);
+      for (let i = 0; i < vals.length; i++) {
+        if (vals[i] && typeof vals[i] === 'object') stack.push(vals[i]);
+      }
+    }
+  }
+  return count;
+}
+
+function exceedsIpcBudget(payload) {
+  return jsonBytes(payload) >= ANSWER_MAX_BYTES || countJsonObjects(payload) >= ANSWER_MAX_OBJECTS;
+}
+
+function clipText(val, maxLen = 240) {
+  const s = String(val ?? '');
+  return s.length <= maxLen ? s : `${s.slice(0, Math.max(0, maxLen - 1))}\u2026`;
+}
+
+function normalizeIdList(val, max = MAX_FAVORITES) {
+  if (!Array.isArray(val)) return [];
+  const seen = new Set();
+  const out = [];
+  for (const item of val) {
+    if (typeof item !== 'string') continue;
+    const clean = item.trim();
+    if (!clean || seen.has(clean)) continue;
+    seen.add(clean);
+    out.push(clean);
+    if (out.length >= max) break;
+  }
+  return out;
+}
+
+function normalizeRecents(val) {
+  if (!Array.isArray(val)) return [];
+  return val
+    .filter((r) => r && typeof r === 'object' && typeof r.id === 'string')
+    .slice(0, MAX_RECENTS)
+    .map((r) => ({
+      id: r.id.slice(0, 96),
+      title: clipText(r.title || r.id, 120),
+      action: ['copy', 'push', 'submit', 'launch'].includes(r.action) ? r.action : 'copy',
+      at: Number(r.at) || 0,
+    }));
+}
+
+function agentPriority(state) {
+  if (state === 'waiting' || state === 'blocked') return 0;
+  if (state === 'done') return 1;
+  if (state === 'working') return 2;
+  return 3;
+}
+
+function customPromptKey(id) {
+  return `${STORAGE_KEYS.customPrefix}${id}`;
+}
+
+function compactPromptListForIpc(list, maxItems) {
+  return list.slice(0, maxItems);
+}
+
+export async function startWorker(
+  orca,
+  { now = () => Date.now(), home, notifyMs = 400, aiPolishFn = runAiDeepPolish, copyFn = copyTextWithSystemClipboard } = {}
+) {
+  const packLoader = createCustomPackLoader({ home, reservedIds: RESERVED_BUILTIN_IDS });
+
+  let settingsCache = {
+    at: -Infinity,
+    language: 'auto',
+    theme: 'auto',
+    defaultStyle: 'claude-xml',
+    pasteMode: 'auto',
+    aiPolishCli: 'off',
+    customPackPath: '',
+  };
+  let workspacesCache = { at: -Infinity, rows: [] };
+  let context = null;
+  let lastTargets = [];
+  let lastWorkspace = null;
+  let targetRefreshSeq = 0;
+  let workspaceEpoch = 0;
+  let notifyTimer = null;
+  let stopped = false;
+  let chain = Promise.resolve();
+  const disposables = [];
+
+  const log = (msg) => {
+    try {
+      orca.log?.(`Prompt Atlas: ${msg}`);
+    } catch {
+      // ignore logging failures
+    }
+  };
+
+  const has = (method) => {
+    try {
+      return orca.host?.has?.(method) === true;
+    } catch {
+      return false;
+    }
+  };
+
+  const supportsWorkspaceScopedAgents = () => {
+    const minor = orca.api?.minor;
+    return typeof minor === 'number' && Number.isFinite(minor) && minor >= 10;
+  };
+
+  const call = async (method, params) => {
+    if (!has(method)) return null;
+    try {
+      return params === undefined ? await orca.host.call(method) : await orca.host.call(method, params);
+    } catch (err) {
+      log(`${method} failed: ${err?.code ?? ''} ${err?.message ?? err}`);
+      return null;
+    }
+  };
+
+  async function readSettings(force = false) {
+    if (!force && now() - settingsCache.at < SETTINGS_TTL_MS) return settingsCache;
+    const raw = (await call('settings.get'))?.settings ?? {};
+    settingsCache = {
+      at: now(),
+      language: ['auto', 'zh-CN', 'en'].includes(raw.language) ? raw.language : 'auto',
+      theme: ['auto', 'light', 'dark'].includes(raw.theme) ? raw.theme : 'auto',
+      defaultStyle: [
+        'claude-xml',
+        'openai-structured',
+        'karpathy-surgical',
+        'poteto-evidence',
+        'matt-grill',
+        'lijigang-lisp',
+      ].includes(raw.defaultStyle)
+        ? raw.defaultStyle
+        : 'claude-xml',
+      pasteMode: ['auto', 'bracketed', 'single-line'].includes(raw.pasteMode) ? raw.pasteMode : 'auto',
+      aiPolishCli: ['off', 'codex', 'claude'].includes(raw.aiPolishCli) ? raw.aiPolishCli : 'off',
+      customPackPath: typeof raw.customPackPath === 'string' ? raw.customPackPath.trim() : '',
+    };
+    return settingsCache;
+  }
+
+  /**
+   * Distinguishes a genuinely missing key ({ ok: true, value: fallback })
+   * from a storage-read error ({ ok: false, error: 'storage_read_failed' }).
+   */
+  async function readStorageStrict(key, fallback) {
+    if (orca.storage?.get) {
+      try {
+        const val = await orca.storage.get(key);
+        return { ok: true, value: val === null || val === undefined ? fallback : val };
+      } catch (err) {
+        log(`storage.get(${key}) failed: ${err?.message ?? err}`);
+        return { ok: false, error: 'storage_read_failed' };
+      }
+    }
+    if (!has('storage.get')) return { ok: false, error: 'storage_unavailable' };
+    try {
+      const res = await orca.host.call('storage.get', { key });
+      const v = res?.value;
+      return { ok: true, value: v === null || v === undefined ? fallback : v };
+    } catch (err) {
+      log(`storage.get(${key}) failed: ${err?.code ?? ''} ${err?.message ?? err}`);
+      return { ok: false, error: 'storage_read_failed' };
+    }
+  }
+
+  async function writeStorageStrict(key, value) {
+    const bytes = jsonBytes(value);
+    if (bytes > MAX_STORAGE_VALUE_BYTES) {
+      return { ok: false, error: 'storage_value_too_large', bytes, limit: MAX_STORAGE_VALUE_BYTES };
+    }
+    if (orca.storage?.set) {
+      try {
+        await orca.storage.set(key, value);
+        return { ok: true };
+      } catch (err) {
+        log(`storage.set(${key}) failed: ${err?.message ?? err}`);
+        return { ok: false, error: 'storage_write_failed' };
+      }
+    }
+    if (!has('storage.set')) return { ok: false, error: 'storage_unavailable' };
+    try {
+      const res = await orca.host.call('storage.set', { key, value });
+      return res?.ok ? { ok: true } : { ok: false, error: 'storage_write_failed' };
+    } catch (err) {
+      log(`storage.set(${key}) failed: ${err?.code ?? ''} ${err?.message ?? err}`);
+      return { ok: false, error: 'storage_write_failed' };
+    }
+  }
+
+  async function deleteStorageStrict(key) {
+    if (orca.storage?.delete) {
+      try {
+        await orca.storage.delete(key);
+        return { ok: true };
+      } catch (err) {
+        log(`storage.delete(${key}) failed: ${err?.message ?? err}`);
+        return { ok: false, error: 'storage_delete_failed' };
+      }
+    }
+    if (!has('storage.delete')) return { ok: true };
+    try {
+      await orca.host.call('storage.delete', { key });
+      return { ok: true };
+    } catch (err) {
+      log(`storage.delete(${key}) failed: ${err?.code ?? ''} ${err?.message ?? err}`);
+      return { ok: false, error: 'storage_delete_failed' };
+    }
+  }
+
+  async function readCustomIndexStrict() {
+    const res = await readStorageStrict(STORAGE_KEYS.customIndex, []);
+    if (!res.ok) return res;
+    return { ok: true, value: normalizeIdList(res.value, MAX_CUSTOM_PROMPTS) };
+  }
+
+  async function readCustomPromptsStrict() {
+    const idxRes = await readCustomIndexStrict();
+    if (!idxRes.ok) return idxRes;
+    const prompts = [];
+    for (const id of idxRes.value) {
+      const entryRes = await readStorageStrict(customPromptKey(id), null);
+      if (!entryRes.ok) return entryRes;
+      if (!entryRes.value) continue;
+      const v = validatePrompt(entryRes.value, {
+        defaultSourceId: 'custom',
+        origin: 'custom',
+        reservedIds: RESERVED_BUILTIN_IDS,
+      });
+      if (v.ok) prompts.push(v.prompt);
+    }
+    return { ok: true, value: prompts, index: idxRes.value };
+  }
+
+  async function readFavoritesStrict() {
+    const res = await readStorageStrict(STORAGE_KEYS.favorites, []);
+    if (!res.ok) return res;
+    return { ok: true, value: normalizeIdList(res.value, MAX_FAVORITES) };
+  }
+
+  async function readRecentsStrict() {
+    const res = await readStorageStrict(STORAGE_KEYS.recents, []);
+    if (!res.ok) return res;
+    return { ok: true, value: normalizeRecents(res.value) };
+  }
+
+  async function recordRecent(id, title, action) {
+    const cleanId = String(id || '').trim().slice(0, 96);
+    if (!cleanId) return { ok: false, error: 'missing_id' };
+    const existingRes = await readRecentsStrict();
+    if (!existingRes.ok) return existingRes;
+    const next = [
+      { id: cleanId, title: clipText(title || cleanId, 120), action, at: now() },
+      ...existingRes.value.filter((r) => !(r.id === cleanId && r.action === action)),
+    ].slice(0, MAX_RECENTS);
+    const writeRes = await writeStorageStrict(STORAGE_KEYS.recents, next);
+    if (!writeRes.ok) return writeRes;
+    return { ok: true, recents: next };
+  }
+
+  async function listWorkspaces() {
+    if (now() - workspacesCache.at < WORKSPACES_TTL_MS) return workspacesCache.rows;
+    const res = await call('workspace.list');
+    const rows = Array.isArray(res?.workspaces) ? res.workspaces.filter((r) => r && typeof r.id === 'string') : [];
+    workspacesCache = { at: now(), rows };
+    return rows;
+  }
+
+  function findFocusedWorkspace(rows, ctx) {
+    if (!ctx) return null;
+    if (ctx.workspaceId) {
+      return (
+        rows.find((r) => r.id === ctx.workspaceId) || {
+          id: ctx.workspaceId,
+          name: ctx.displayName || 'Workspace',
+          branch: ctx.branch || '',
+          path: '',
+        }
+      );
+    }
+    return (
+      rows.find((r) => r.name === ctx.displayName && (r.branch ?? '') === (ctx.branch ?? '')) ||
+      rows.find((r) => r.name === ctx.displayName) ||
+      null
+    );
+  }
+
+  function clipWorkspaceForIpc(ws) {
+    if (!ws) return null;
+    // Never truncate ws.id; Orca accepts workspace IDs up to 1024 chars and clipping breaks launch routing.
+    return {
+      id: String(ws.id),
+      name: clipText(ws.name || 'Workspace', 100),
+      branch: clipText(ws.branch || '', 100),
+      path: clipText(ws.path || '', 260),
+    };
+  }
+
+  function enforceTargetsBudget(obj, maxBytes = ANSWER_MAX_BYTES) {
+    while ((jsonBytes(obj) >= maxBytes || countJsonObjects(obj) >= ANSWER_MAX_OBJECTS) && Array.isArray(obj.targets) && obj.targets.length > 0) {
+      obj.targets = obj.targets.slice(0, Math.floor(obj.targets.length * 0.75));
+      obj.truncatedForIpc = true;
+    }
+    if ((jsonBytes(obj) >= maxBytes || countJsonObjects(obj) >= ANSWER_MAX_OBJECTS) && obj.workspace) {
+      obj.workspace = { id: obj.workspace.id, name: obj.workspace.name, branch: obj.workspace.branch, path: '' };
+      obj.truncatedForIpc = true;
+    }
+    if (jsonBytes(obj) >= maxBytes || countJsonObjects(obj) >= ANSWER_MAX_OBJECTS) {
+      obj.workspace = null;
+      obj.targets = [];
+      obj.truncatedForIpc = true;
+    }
+    return obj;
+  }
+
+  async function refreshTargets() {
+    const seq = ++targetRefreshSeq;
+    const ctx = has('workspace.readContext') ? await call('workspace.readContext') : context;
+    const rows = await listWorkspaces();
+    const activeRow = findFocusedWorkspace(rows, ctx);
+    const nextWorkspace = activeRow
+      ? clipWorkspaceForIpc({
+          id: activeRow.id,
+          name: activeRow.name || ctx?.displayName || 'Workspace',
+          branch: activeRow.branch || ctx?.branch || '',
+          path: activeRow.path || '',
+        })
+      : null;
+
+    const agentParams = activeRow?.id && supportsWorkspaceScopedAgents()
+      ? { workspaceId: activeRow.id }
+      : undefined;
+
+    const [agentsRes, termListRes] = activeRow?.id
+      ? await Promise.all([
+          call('agents.list', agentParams),
+          call('terminal.list', { workspaceId: activeRow.id }),
+        ])
+      : [null, null];
+
+    // Discard obsolete responses if a newer refresh or workspace.changed fired mid-flight.
+    if (seq !== targetRefreshSeq) {
+      return enforceTargetsBudget({ workspace: lastWorkspace, targets: lastTargets, seq, stale: true }, ANSWER_MAX_BYTES);
+    }
+
+    context = ctx ?? null;
+    const targetsById = new Map();
+    const agents = Array.isArray(agentsRes?.agents) ? agentsRes.agents : [];
+    for (const a of agents) {
+      if (!a || typeof a.terminalId !== 'string' || !a.terminalId) continue;
+      targetsById.set(a.terminalId, {
+        terminalId: a.terminalId,
+        label: clipText(a.title || a.agent || 'Agent', 80),
+        agent: a.agent ? clipText(a.agent, 40) : null,
+        state: a.state || 'working',
+        isAgent: true,
+        supportsBracketedPaste: true,
+        workspaceId: activeRow?.id || null,
+        priority: agentPriority(a.state),
+      });
+    }
+
+    const ctxTerminals = Array.isArray(ctx?.terminals) ? ctx.terminals : [];
+    const listedTerminals = Array.isArray(termListRes?.terminals) ? termListRes.terminals : [];
+    for (const t of [...ctxTerminals, ...listedTerminals]) {
+      if (!t || typeof t.id !== 'string' || !t.id) continue;
+      if (targetsById.has(t.id)) {
+        const cur = targetsById.get(t.id);
+        if (!cur.label && t.title) cur.label = clipText(t.title, 80);
+        continue;
+      }
+      targetsById.set(t.id, {
+        terminalId: t.id,
+        label: clipText(t.title || 'Terminal', 80),
+        agent: null,
+        state: 'terminal',
+        isAgent: false,
+        supportsBracketedPaste: false,
+        workspaceId: activeRow?.id || null,
+        priority: 3,
+      });
+    }
+
+    lastWorkspace = nextWorkspace;
+    lastTargets = [...targetsById.values()].sort(
+      (a, b) => a.priority - b.priority || a.label.localeCompare(b.label)
+    );
+
+    await updateStatusBar();
+    // Re-check sequence after statusBar await so obsolete refreshes never return fresh state.
+    if (seq !== targetRefreshSeq) {
+      return enforceTargetsBudget({ workspace: lastWorkspace, targets: lastTargets, seq, stale: true }, ANSWER_MAX_BYTES);
+    }
+    return enforceTargetsBudget({ workspace: lastWorkspace, targets: lastTargets, seq }, ANSWER_MAX_BYTES);
+  }
+
+  async function updateStatusBar() {
+    if (!has('statusBar.update')) return;
+    const primary = lastTargets[0];
+    const text = primary ? `Prompts · ${primary.agent || 'Term'}` : 'Prompts';
+    const tone = primary && (primary.state === 'waiting' || primary.state === 'blocked') ? 'accent' : 'neutral';
+    const tooltip = primary
+      ? `Prompt Atlas — Target: ${primary.label} (${primary.state})`
+      : 'Prompt Atlas — Best-practice prompts & optimizer';
+    await call('statusBar.update', { id: 'prompt-atlas', text: clipText(text, 64), tone, tooltip: clipText(tooltip, 256) });
+  }
+
+  function trimListPayload(payload, field, warningsField = null) {
+    while (exceedsIpcBudget(payload) && Array.isArray(payload[field]) && payload[field].length > 0) {
+      const nextLen = payload[field].length > 10 ? Math.floor(payload[field].length * 0.75) : payload[field].length - 1;
+      payload[field] = compactPromptListForIpc(payload[field], nextLen);
+      if (warningsField && Array.isArray(payload[warningsField]) && !payload[warningsField].some((w) => w.includes('IPC'))) {
+        payload[warningsField] = [...payload[warningsField], 'List truncated to fit Orca IPC byte/object budget.'];
+      }
+    }
+  }
+
+  async function buildBootstrap({ forceSettings = false } = {}) {
+    const cfg = await readSettings(forceSettings);
+    const [customRes, favRes, recRes, packResult, targetState] = await Promise.all([
+      readCustomPromptsStrict(),
+      readFavoritesStrict(),
+      readRecentsStrict(),
+      packLoader.load(cfg.customPackPath),
+      refreshTargets(),
+    ]);
+
+    const storageWarnings = [];
+    if (!customRes.ok) storageWarnings.push(`Custom prompts unavailable (${customRes.error}).`);
+    if (!favRes.ok) storageWarnings.push(`Favorites unavailable (${favRes.error}).`);
+    if (!recRes.ok) storageWarnings.push(`Recents unavailable (${recRes.error}).`);
+
+    const customPrompts = customRes.ok ? customRes.value : [];
+    const customIds = new Set(customPrompts.map((p) => p.id));
+    const filteredPack = (packResult.prompts || []).filter((p) => !customIds.has(p.id) && !RESERVED_BUILTIN_IDS.has(p.id));
+    const customTotal = customPrompts.length;
+    const packTotal = filteredPack.length;
+
+    const payload = {
+      generatedAt: now(),
+      catalogVersion: CATALOG_VERSION,
+      catalogUpdatedAt: CATALOG_UPDATED_AT,
+      settings: {
+        language: cfg.language,
+        theme: cfg.theme,
+        defaultStyle: cfg.defaultStyle,
+        pasteMode: cfg.pasteMode,
+        aiPolishCli: cfg.aiPolishCli,
+        customPackPath: cfg.customPackPath,
+      },
+      capabilities: {
+        canSendTerminal: has('terminal.sendText'),
+        canFocusTerminal: has('terminal.focus'),
+        canLaunchAgent: has('agent.launch'),
+        canStore: has('storage.set') || Boolean(orca.storage?.set),
+      },
+      workspace: targetState.workspace,
+      targets: targetState.targets,
+      seq: targetState.seq,
+      customPrompts,
+      customTotal,
+      customStorageUnavailable: !customRes.ok,
+      packPrompts: filteredPack,
+      packTotal,
+      packWarnings: [...(packResult.warnings || []), ...storageWarnings],
+      packMeta: packResult.meta || null,
+      favorites: favRes.ok ? favRes.value : [],
+      recents: recRes.ok ? recRes.value : [],
+      truncatedForIpc: false,
+    };
+
+    if (exceedsIpcBudget(payload)) {
+      payload.truncatedForIpc = true;
+      trimListPayload(payload, 'packPrompts', 'packWarnings');
+      trimListPayload(payload, 'customPrompts', 'packWarnings');
+      trimListPayload(payload, 'recents', 'packWarnings');
+    }
+
+    return payload;
+  }
+
+  async function handleListPromptsPage(input = {}) {
+    const source = input?.source === 'pack' ? 'pack' : 'custom';
+    const offset = Math.max(0, Math.floor(Number(input?.offset) || 0));
+    const limit = Math.max(1, Math.min(50, Math.floor(Number(input?.limit) || 20)));
+    let items = [];
+
+    if (source === 'pack') {
+      const cfg = await readSettings();
+      const packRes = await packLoader.load(cfg.customPackPath);
+      const customRes = await readCustomPromptsStrict();
+      const customIds = new Set(customRes.ok ? customRes.value.map((p) => p.id) : []);
+      items = (packRes.prompts || []).filter((p) => !customIds.has(p.id) && !RESERVED_BUILTIN_IDS.has(p.id));
+    } else {
+      const customRes = await readCustomPromptsStrict();
+      if (!customRes.ok) return { ok: false, error: customRes.error };
+      items = customRes.value;
+    }
+
+    const total = items.length;
+    const revision = createHash('sha256').update(JSON.stringify(items)).digest('hex').slice(0, 24);
+    const page = items.slice(offset, offset + limit);
+    const out = { ok: true, source, offset, total, revision, items: page, hasMore: offset + page.length < total };
+    while (exceedsIpcBudget(out) && out.items.length > 0) {
+      out.items = out.items.slice(0, out.items.length - 1);
+      out.hasMore = offset + out.items.length < total;
+    }
+    return out;
+  }
+
+  async function handleGetPrompt(input = {}) {
+    const id = typeof input?.id === 'string' ? input.id.trim() : '';
+    if (!id) return { ok: false, error: 'missing_id' };
+    const builtin = BUILTIN_PROMPTS.find((p) => p.id === id);
+    if (builtin) return { ok: true, prompt: builtin };
+
+    if (id.startsWith('pack--')) {
+      const cfg = await readSettings();
+      const packRes = await packLoader.load(cfg.customPackPath);
+      const found = (packRes.prompts || []).find((p) => p.id === id);
+      return found ? { ok: true, prompt: found } : { ok: false, error: 'not_found' };
+    }
+
+    const entryRes = await readStorageStrict(customPromptKey(id), null);
+    if (!entryRes.ok) return entryRes;
+    if (!entryRes.value) return { ok: false, error: 'not_found' };
+    const v = validatePrompt(entryRes.value, {
+      defaultSourceId: 'custom',
+      origin: 'custom',
+      reservedIds: RESERVED_BUILTIN_IDS,
+    });
+    return v.ok ? { ok: true, prompt: v.prompt } : { ok: false, error: v.error };
+  }
+
+  async function handlePush(input = {}, arrivalEpoch = workspaceEpoch) {
+    const rawText = typeof input?.text === 'string' ? input.text : '';
+    if (!rawText.trim()) return { ok: false, error: 'empty_prompt' };
+
+    if (workspaceEpoch !== arrivalEpoch) {
+      return { ok: false, error: 'workspace_changed' };
+    }
+
+    const cfg = await readSettings();
+    if (workspaceEpoch !== arrivalEpoch) {
+      return { ok: false, error: 'workspace_changed' };
+    }
+    // Strict boolean check so strings like "false" never submit unexpectedly.
+    const enter = input?.enter === true;
+    const focus = input?.focus !== false;
+    const pasteMode = ['auto', 'bracketed', 'single-line'].includes(input?.pasteMode)
+      ? input.pasteMode
+      : cfg.pasteMode;
+
+    if (!has('terminal.sendText')) {
+      return { ok: false, error: 'terminal_send_unavailable' };
+    }
+
+    // Always refresh targets immediately before acting so workspace switches never route stale.
+    const fresh = await refreshTargets();
+    if (workspaceEpoch !== arrivalEpoch) {
+      return { ok: false, error: 'workspace_changed' };
+    }
+    if (fresh?.stale) {
+      return { ok: false, error: 'targets_stale' };
+    }
+    const expectedSeq = fresh.seq;
+    const targets = fresh.targets || [];
+
+    const hasExplicitId = Object.prototype.hasOwnProperty.call(input || {}, 'terminalId') && input.terminalId !== undefined;
+    const requestedId = hasExplicitId && typeof input.terminalId === 'string' ? input.terminalId.trim() : '';
+    if (hasExplicitId && !requestedId) {
+      return { ok: false, error: 'invalid_terminal_id' };
+    }
+
+    const target = hasExplicitId
+      ? targets.find((t) => t.terminalId === requestedId) || null
+      : targets[0] || null;
+
+    if (hasExplicitId && !target) {
+      return { ok: false, error: 'target_not_found', terminalId: requestedId };
+    }
+    if (!target?.terminalId) {
+      return { ok: false, error: 'no_target' };
+    }
+
+    const formatted = formatTerminalPayload(rawText, {
+      enter,
+      pasteMode,
+      supportsBracketedPaste: Boolean(target.supportsBracketedPaste),
+      maxLength: MAX_TERMINAL_TEXT_CHARS,
+    });
+    if (!formatted.text) {
+      return { ok: false, error: 'empty_after_sanitize' };
+    }
+    if (formatted.exceedsLimit) {
+      return {
+        ok: false,
+        error: 'prompt_too_long',
+        limit: MAX_TERMINAL_TEXT_CHARS,
+        actualLength: formatted.charsSent,
+        suggestClipboard: true,
+      };
+    }
+
+    if (targetRefreshSeq !== expectedSeq || workspaceEpoch !== arrivalEpoch) {
+      return { ok: false, error: 'targets_stale', terminalId: target.terminalId };
+    }
+
+    if (focus && has('terminal.focus')) {
+      const focusRes = await call('terminal.focus', { terminalId: target.terminalId });
+      // Require explicit focused === true so rejected/timed-out focus calls (null) abort send.
+      if (focusRes?.focused !== true) {
+        return { ok: false, error: 'focus_failed', terminalId: target.terminalId };
+      }
+    }
+
+    // Re-check monotonic refresh seq and arrival workspace epoch right before sending.
+    if (targetRefreshSeq !== expectedSeq || workspaceEpoch !== arrivalEpoch) {
+      return { ok: false, error: 'targets_stale', terminalId: target.terminalId };
+    }
+
+    const sendRes = await call('terminal.sendText', {
+      terminalId: target.terminalId,
+      text: formatted.text,
+      enter: formatted.enter,
+    });
+
+    if (!sendRes?.accepted) {
+      return { ok: false, error: 'send_rejected', terminalId: target.terminalId };
+    }
+
+    const recRes = await recordRecent(
+      input?.promptId || 'studio-draft',
+      input?.title || clipText(rawText, 64),
+      enter ? 'submit' : 'push'
+    );
+
+    return {
+      ok: true,
+      terminalId: target.terminalId,
+      targetLabel: target.label || target.terminalId,
+      mode: formatted.mode,
+      fallbackReason: formatted.fallbackReason,
+      enter: formatted.enter,
+      charsSent: formatted.charsSent,
+      recents: recRes.ok ? recRes.recents : null,
+    };
+  }
+
+  async function handleLaunchAgent(input = {}, arrivalEpoch = workspaceEpoch) {
+    const rawText = sanitizeTerminalText(typeof input?.text === 'string' ? input.text : '').trim();
+    if (!rawText) return { ok: false, error: 'empty_prompt' };
+    if (rawText.length > MAX_LAUNCH_PROMPT_CHARS) {
+      return {
+        ok: false,
+        error: 'prompt_too_long',
+        limit: MAX_LAUNCH_PROMPT_CHARS,
+        actualLength: rawText.length,
+        suggestClipboard: true,
+      };
+    }
+    if (workspaceEpoch !== arrivalEpoch) {
+      return { ok: false, error: 'workspace_changed' };
+    }
+    const agent = typeof input?.agent === 'string' && input.agent.trim() ? input.agent.trim() : 'claude';
+
+    if (!has('agent.launch')) {
+      return { ok: false, error: 'agent_launch_unavailable' };
+    }
+
+    const fresh = await refreshTargets();
+    if (workspaceEpoch !== arrivalEpoch) {
+      return { ok: false, error: 'workspace_changed' };
+    }
+    if (fresh?.stale) {
+      return { ok: false, error: 'targets_stale' };
+    }
+    const expectedSeq = fresh.seq;
+    const requestedWs = typeof input?.workspaceId === 'string' && input.workspaceId.trim() ? input.workspaceId.trim() : '';
+    const rows = await listWorkspaces();
+    const workspaceId = requestedWs
+      ? (rows.some((r) => r.id === requestedWs) || fresh.workspace?.id === requestedWs ? requestedWs : '')
+      : fresh.workspace?.id || '';
+
+    if (!workspaceId) {
+      return { ok: false, error: requestedWs ? 'workspace_not_found' : 'no_workspace' };
+    }
+    if (targetRefreshSeq !== expectedSeq || workspaceEpoch !== arrivalEpoch) {
+      return { ok: false, error: 'targets_stale', workspaceId };
+    }
+
+    const res = await call('agent.launch', { workspaceId, agent, prompt: rawText });
+    if (!res?.terminalId) {
+      return { ok: false, error: 'launch_failed' };
+    }
+
+    const recRes = await recordRecent(
+      input?.promptId || 'studio-draft',
+      input?.title || clipText(rawText, 64),
+      'launch'
+    );
+
+    return {
+      ok: true,
+      terminalId: res.terminalId,
+      agent,
+      workspaceId,
+      recents: recRes.ok ? recRes.recents : null,
+    };
+  }
+
+  async function handleSaveCustomPrompt(input = {}) {
+    const mode = input?.mode === 'create' || input?.mode === 'edit' ? input.mode : 'upsert';
+    const rawId = typeof input?.id === 'string' ? input.id.trim() : '';
+
+    const existingRes = await readCustomPromptsStrict();
+    if (!existingRes.ok) return { ok: false, error: existingRes.error };
+    const existing = existingRes.value;
+    const indexSet = new Set(existingRes.index);
+
+    // Normalize and authorize candidate ID before merging so partial updates (e.g., title-only edits) preserve prompt & metadata.
+    let candidateId = rawId;
+    if (!candidateId) {
+      if (mode === 'edit') return { ok: false, error: 'missing_id' };
+      const base = `custom-${now().toString(36)}`;
+      candidateId = base;
+      let suffix = 2;
+      while (indexSet.has(candidateId)) {
+        candidateId = `${base}-${suffix++}`;
+      }
+    }
+
+    const idRes = normalizePromptId(candidateId);
+    if (!idRes.ok) return { ok: false, error: idRes.error };
+    const normalizedId = idRes.value;
+    if (normalizedId.startsWith('pack--')) {
+      return { ok: false, error: `Prompt id "${normalizedId}" uses the reserved "pack--" namespace.` };
+    }
+    if (RESERVED_BUILTIN_IDS.has(normalizedId)) {
+      return { ok: false, error: `Prompt id "${normalizedId}" is reserved by the built-in catalog.` };
+    }
+
+    const existingRecord = existing.find((p) => p.id === normalizedId) || null;
+    const isUpdate = indexSet.has(normalizedId);
+
+    if (mode === 'create' && isUpdate) {
+      return { ok: false, error: 'id_conflict', id: normalizedId };
+    }
+    if (mode === 'edit' && (!isUpdate || !existingRecord)) {
+      return { ok: false, error: 'not_found', id: normalizedId };
+    }
+    if (!isUpdate && existingRes.index.length >= MAX_CUSTOM_PROMPTS) {
+      return { ok: false, error: 'capacity_exceeded', limit: MAX_CUSTOM_PROMPTS };
+    }
+
+    // Preserve non-editable metadata (variables, anatomy, attribution, bestModels, difficulty, version, claimedSourceId) on updates.
+    const mergedRaw = isUpdate && existingRecord
+      ? {
+          ...existingRecord,
+          ...(Object.prototype.hasOwnProperty.call(input, 'title') ? { title: input.title } : {}),
+          ...(Object.prototype.hasOwnProperty.call(input, 'category') ? { category: input.category } : {}),
+          ...(Object.prototype.hasOwnProperty.call(input, 'summary') ? { summary: input.summary } : {}),
+          ...(Object.prototype.hasOwnProperty.call(input, 'whenToUse') ? { whenToUse: input.whenToUse } : {}),
+          ...(Object.prototype.hasOwnProperty.call(input, 'avoidWhen') ? { avoidWhen: input.avoidWhen } : {}),
+          ...(Object.prototype.hasOwnProperty.call(input, 'tags') ? { tags: input.tags } : {}),
+          ...(Object.prototype.hasOwnProperty.call(input, 'prompt') ? { prompt: input.prompt } : {}),
+          ...(Object.prototype.hasOwnProperty.call(input, 'difficulty') ? { difficulty: input.difficulty } : {}),
+          ...(Object.prototype.hasOwnProperty.call(input, 'author') ? { author: input.author } : {}),
+          ...(Object.prototype.hasOwnProperty.call(input, 'authorHandle') ? { authorHandle: input.authorHandle } : {}),
+          ...(Object.prototype.hasOwnProperty.call(input, 'bestModels') ? { bestModels: input.bestModels } : {}),
+          ...(Object.prototype.hasOwnProperty.call(input, 'variables') ? { variables: input.variables } : {}),
+          ...(Object.prototype.hasOwnProperty.call(input, 'anatomy') ? { anatomy: input.anatomy } : {}),
+          ...(Object.prototype.hasOwnProperty.call(input, 'originNote') ? { originNote: input.originNote } : {}),
+          ...(Object.prototype.hasOwnProperty.call(input, 'sourceUrl') ? { sourceUrl: input.sourceUrl } : {}),
+          ...(Object.prototype.hasOwnProperty.call(input, 'version') ? { version: input.version } : {}),
+          id: existingRecord.id,
+          sourceId: existingRecord.claimedSourceId || 'custom',
+        }
+      : {
+          ...input,
+          id: normalizedId,
+          sourceId: 'custom',
+        };
+
+    const res = validatePrompt(mergedRaw, {
+      defaultSourceId: 'custom',
+      origin: 'custom',
+      reservedIds: RESERVED_BUILTIN_IDS,
+    });
+    if (!res.ok) return { ok: false, error: res.error };
+
+    const promptWrite = await writeStorageStrict(customPromptKey(res.prompt.id), res.prompt);
+    if (!promptWrite.ok) return promptWrite;
+
+    let nextIndex = existingRes.index;
+    if (!isUpdate) {
+      nextIndex = [res.prompt.id, ...existingRes.index];
+      const indexWrite = await writeStorageStrict(STORAGE_KEYS.customIndex, nextIndex);
+      if (!indexWrite.ok) {
+        await deleteStorageStrict(customPromptKey(res.prompt.id));
+        return indexWrite;
+      }
+    }
+
+    const nextList = isUpdate
+      ? existing.map((p) => (p.id === res.prompt.id ? res.prompt : p))
+      : [res.prompt, ...existing];
+
+    const response = { ok: true, prompt: res.prompt, customPrompts: nextList, customTotal: nextIndex.length };
+    if (exceedsIpcBudget(response)) {
+      delete response.customPrompts;
+      response.reloadRequired = true;
+    }
+    return response;
+  }
+
+  async function handleDeleteCustomPrompt(input = {}) {
+    const id = typeof input?.id === 'string' ? input.id.trim() : '';
+    if (!id) return { ok: false, error: 'missing_id' };
+    if (id.length > 96) return { ok: false, error: 'invalid_id' };
+
+    // Snapshot index, favorites, and prompt body before mutating so any failure can roll back cleanly.
+    const [idxRes, favRes, entryRes] = await Promise.all([
+      readCustomIndexStrict(),
+      readFavoritesStrict(),
+      readStorageStrict(customPromptKey(id), null),
+    ]);
+    if (!idxRes.ok) return idxRes;
+    if (!favRes.ok) return favRes;
+    if (!entryRes.ok) return entryRes;
+    if (!idxRes.value.includes(id)) return { ok: false, error: 'not_found' };
+
+    const nextIndex = idxRes.value.filter((x) => x !== id);
+    const indexWrite = await writeStorageStrict(STORAGE_KEYS.customIndex, nextIndex);
+    if (!indexWrite.ok) return indexWrite;
+
+    const delRes = await deleteStorageStrict(customPromptKey(id));
+    if (!delRes.ok) {
+      const rollback = await writeStorageStrict(STORAGE_KEYS.customIndex, idxRes.value);
+      return {
+        ok: false,
+        error: delRes.error,
+        ...(rollback.ok ? {} : { rollbackFailed: [STORAGE_KEYS.customIndex] }),
+      };
+    }
+
+    const favorites = favRes.value.filter((f) => f !== id);
+    if (favorites.length !== favRes.value.length) {
+      const fw = await writeStorageStrict(STORAGE_KEYS.favorites, favorites);
+      if (!fw.ok) {
+        const rollbackFailed = [];
+        if (entryRes.value !== null) {
+          const restoreBody = await writeStorageStrict(customPromptKey(id), entryRes.value);
+          if (!restoreBody.ok) rollbackFailed.push(customPromptKey(id));
+        }
+        const restoreIdx = await writeStorageStrict(STORAGE_KEYS.customIndex, idxRes.value);
+        if (!restoreIdx.ok) rollbackFailed.push(STORAGE_KEYS.customIndex);
+        return {
+          ok: false,
+          error: fw.error,
+          ...(rollbackFailed.length ? { rollbackFailed } : {}),
+        };
+      }
+    }
+
+    const listRes = await readCustomPromptsStrict();
+    const response = {
+      ok: true,
+      favorites,
+      customTotal: nextIndex.length,
+      ...(listRes.ok ? { customPrompts: listRes.value } : { reloadRequired: true }),
+    };
+    if (exceedsIpcBudget(response)) {
+      delete response.customPrompts;
+      response.reloadRequired = true;
+    }
+    return response;
+  }
+
+  async function handleToggleFavorite(input = {}) {
+    const rawId = typeof input?.id === 'string' ? input.id.trim() : '';
+    if (!rawId) return { ok: false, error: 'missing_id' };
+    if (rawId.length > 96) return { ok: false, error: 'invalid_id' };
+    const favRes = await readFavoritesStrict();
+    if (!favRes.ok) return favRes;
+    const exists = favRes.value.includes(rawId);
+    if (!exists && favRes.value.length >= MAX_FAVORITES) {
+      return { ok: false, error: 'capacity_exceeded', limit: MAX_FAVORITES };
+    }
+    const next = exists ? favRes.value.filter((f) => f !== rawId) : [rawId, ...favRes.value];
+    const writeRes = await writeStorageStrict(STORAGE_KEYS.favorites, next);
+    if (!writeRes.ok) return writeRes;
+    return { ok: true, favorites: next, favorited: !exists };
+  }
+
+  async function handleImportPack(input = {}) {
+    const rawPack = input?.pack;
+    let packBytes = 0;
+    try {
+      packBytes = jsonBytes(rawPack);
+    } catch {
+      return { ok: false, error: 'invalid_pack', warnings: ['Pack is not JSON-serializable.'] };
+    }
+    if (packBytes > MAX_IPC_IMPORT_BYTES) {
+      return {
+        ok: false,
+        error: 'pack_too_large_for_ipc',
+        limitBytes: MAX_IPC_IMPORT_BYTES,
+        actualBytes: packBytes,
+        warnings: ['Use Settings -> Custom prompt pack JSON path for large packs up to 2 MiB.'],
+      };
+    }
+
+    const validated = validatePromptPack(rawPack, {
+      defaultSourceId: 'custom',
+      origin: 'custom',
+      reservedIds: RESERVED_BUILTIN_IDS,
+    });
+    if (!validated.ok && validated.prompts.length === 0) {
+      return {
+        ok: false,
+        error: validated.warnings[0] || 'invalid_pack',
+        skipped: validated.skipped,
+        warnings: validated.warnings,
+      };
+    }
+
+    const idxRes = await readCustomIndexStrict();
+    if (!idxRes.ok) return idxRes;
+
+    const existingIds = new Set(idxRes.value);
+    const nextIndex = [...idxRes.value];
+    const createdKeys = [];
+    const writtenIds = [];
+    const previousEntries = new Map();
+    let added = 0;
+    let updated = 0;
+    let skipped = validated.skipped || 0;
+    let capacitySkips = 0;
+    let writeFailures = 0;
+    const warnings = [...validated.warnings];
+
+    for (const p of validated.prompts) {
+      const exists = existingIds.has(p.id);
+      if (!exists && nextIndex.length >= MAX_CUSTOM_PROMPTS) {
+        skipped++;
+        capacitySkips++;
+        warnings.push(`Skipped "${p.id}": custom prompt limit (${MAX_CUSTOM_PROMPTS}) reached.`);
+        continue;
+      }
+      const key = customPromptKey(p.id);
+      if (exists && !previousEntries.has(key)) {
+        const snap = await readStorageStrict(key, null);
+        if (!snap.ok) {
+          skipped++;
+          writeFailures++;
+          warnings.push(`Skipped "${p.id}": failed snapshotting prior value (${snap.error}).`);
+          continue;
+        }
+        previousEntries.set(key, snap.value);
+      }
+      const w = await writeStorageStrict(key, p);
+      if (!w.ok) {
+        skipped++;
+        writeFailures++;
+        warnings.push(`Failed saving "${p.id}": ${w.error}.`);
+        continue;
+      }
+      if (exists) updated++;
+      else {
+        added++;
+        existingIds.add(p.id);
+        nextIndex.push(p.id);
+        createdKeys.push(key);
+      }
+      writtenIds.push(p.id);
+    }
+
+    if (validated.prompts.length > 0 && added === 0 && updated === 0) {
+      const errCode = writeFailures === 0 && capacitySkips > 0 ? 'capacity_exceeded' : 'storage_write_failed';
+      return { ok: false, error: errCode, added, updated, skipped, warnings };
+    }
+
+    if (createdKeys.length > 0) {
+      const indexWrite = await writeStorageStrict(STORAGE_KEYS.customIndex, nextIndex);
+      if (!indexWrite.ok) {
+        const rollbackFailed = [];
+        for (const key of createdKeys) {
+          const d = await deleteStorageStrict(key);
+          if (!d.ok) rollbackFailed.push(key);
+        }
+        for (const [key, prevVal] of previousEntries.entries()) {
+          if (prevVal === null) {
+            const d = await deleteStorageStrict(key);
+            if (!d.ok) rollbackFailed.push(key);
+          } else {
+            const r = await writeStorageStrict(key, prevVal);
+            if (!r.ok) rollbackFailed.push(key);
+          }
+        }
+        return {
+          ...indexWrite,
+          ...(rollbackFailed.length ? { rollbackFailed } : {}),
+        };
+      }
+    }
+
+    const listRes = await readCustomPromptsStrict();
+    const response = {
+      ok: true,
+      added,
+      updated,
+      skipped,
+      warnings,
+      affectedIds: [...new Set(writtenIds)],
+      customTotal: nextIndex.length,
+      ...(listRes.ok ? { customPrompts: listRes.value } : { reloadRequired: true }),
+    };
+    if (exceedsIpcBudget(response)) {
+      delete response.customPrompts;
+      response.reloadRequired = true;
+    }
+    return response;
+  }
+
+  async function handleRecordUsage(input = {}) {
+    const rawId = typeof input?.id === 'string' ? input.id.trim() : '';
+    if (!rawId) return { ok: false, error: 'missing_id' };
+    if (rawId.length > 96) return { ok: false, error: 'invalid_id' };
+    const action = typeof input?.action === 'string' && VALID_ACTIONS.has(input.action)
+      ? input.action
+      : 'copy';
+    return recordRecent(rawId, input?.title, action);
+  }
+
+  async function handleAiPolish(input = {}) {
+    const cfg = await readSettings(true);
+    const draft = typeof input?.draft === 'string' ? input.draft.trim() : '';
+    const style = typeof input?.style === 'string' ? input.style : cfg.defaultStyle;
+    const lang = typeof input?.lang === 'string' ? input.lang : 'en';
+    if (!draft) return { ok: false, error: 'empty_draft' };
+
+    const safeFallback = () => {
+      const local = optimizePrompt(draft, { style, lang });
+      if (exceedsIpcBudget(local)) {
+        return { ...local, diffLines: local.diffLines.slice(0, 120) };
+      }
+      return local;
+    };
+
+    if (cfg.aiPolishCli === 'off') {
+      return { ok: false, error: 'cli_disabled', fallback: safeFallback() };
+    }
+
+    try {
+      const res = await aiPolishFn(draft, { cli: cfg.aiPolishCli, style, lang });
+      if (!res?.ok || !res.text) {
+        return { ok: false, error: res?.error || 'cli_failed', fallback: safeFallback() };
+      }
+      const out = { ok: true, cli: cfg.aiPolishCli, optimizedText: res.text };
+      if (exceedsIpcBudget(out)) {
+        return { ok: false, error: 'output_too_large', fallback: safeFallback() };
+      }
+      return out;
+    } catch (err) {
+      log(`aiPolish threw: ${err?.message ?? err}`);
+      return { ok: false, error: 'cli_exception', fallback: safeFallback() };
+    }
+  }
+
+  function scheduleTargetsNotify() {
+    if (stopped || notifyTimer) return;
+    notifyTimer = setTimeout(() => {
+      notifyTimer = null;
+      refreshTargets()
+        .then((res) => {
+          if (res?.stale) return;
+          const postPayload = enforceTargetsBudget(
+            { workspace: res.workspace, targets: res.targets, seq: res.seq },
+            POST_MAX_BYTES
+          );
+          try {
+            orca.panels?.post?.('atlas.targetsChanged', postPayload);
+          } catch {
+            // panel may be closed
+          }
+        })
+        .catch((err) => log(`targets notify failed: ${err?.message ?? err}`));
+    }, notifyMs);
+    notifyTimer.unref?.();
+  }
+
+  const enqueue = (fn, name) => {
+    const next = chain.then(fn);
+    chain = next.catch((err) => log(`${name} failed: ${err?.stack ?? err}`));
+    return next;
+  };
+
+  const register = (fn) => {
+    try {
+      const disp = fn();
+      if (disp?.dispose) disposables.push(disp);
+    } catch (err) {
+      log(`registration error: ${err?.message ?? err}`);
+    }
+  };
+
+  register(() => orca.panels?.handle('atlas.bootstrap', (input) => enqueue(() => buildBootstrap(input), 'bootstrap')));
+  register(() => orca.panels?.handle('atlas.listPromptsPage', (input) => enqueue(() => handleListPromptsPage(input), 'listPromptsPage')));
+  register(() => orca.panels?.handle('atlas.getPrompt', (input) => enqueue(() => handleGetPrompt(input), 'getPrompt')));
+  register(() => orca.panels?.handle('atlas.targets', () => enqueue(() => refreshTargets(), 'targets')));
+  register(() => orca.panels?.handle('atlas.push', (input) => {
+    const arrivalEpoch = workspaceEpoch;
+    return enqueue(() => handlePush(input, arrivalEpoch), 'push');
+  }));
+  register(() => orca.panels?.handle('atlas.launchAgent', (input) => {
+    const arrivalEpoch = workspaceEpoch;
+    return enqueue(() => handleLaunchAgent(input, arrivalEpoch), 'launchAgent');
+  }));
+  register(() => orca.panels?.handle('atlas.copyFallback', (input) => copyFn(String(input?.text ?? ''))));
+  register(() => orca.panels?.handle('atlas.saveCustomPrompt', (input) => enqueue(() => handleSaveCustomPrompt(input), 'saveCustom')));
+  register(() => orca.panels?.handle('atlas.deleteCustomPrompt', (input) => enqueue(() => handleDeleteCustomPrompt(input), 'deleteCustom')));
+  register(() => orca.panels?.handle('atlas.toggleFavorite', (input) => enqueue(() => handleToggleFavorite(input), 'toggleFavorite')));
+  register(() => orca.panels?.handle('atlas.importPack', (input) => enqueue(() => handleImportPack(input), 'importPack')));
+  register(() => orca.panels?.handle('atlas.recordUsage', (input) => enqueue(() => handleRecordUsage(input), 'recordUsage')));
+  register(() => orca.panels?.handle('atlas.aiPolish', (input) => handleAiPolish(input)));
+
+  register(() => orca.commands?.register('promptAtlas.summary', async () => {
+    const customRes = await readCustomPromptsStrict();
+    const customCount = customRes.ok ? customRes.value.length : '?';
+    const t = await refreshTargets();
+    const primary = t.targets[0];
+    return [
+      `Prompt Atlas v${CATALOG_VERSION} (${CATALOG_UPDATED_AT})`,
+      `Built-in: ${BUILTIN_PROMPTS.length} prompts across ${SOURCES.length - 1} sources & ${CATEGORIES.length} scenarios`,
+      `Custom: ${customCount} prompts`,
+      `Target: ${primary ? `${primary.label} [${primary.state}]` : 'none detected'}`,
+    ].join('\n');
+  }));
+
+  register(() => orca.events?.on('agent.status.changed', () => {
+    // Invalidate target snapshot immediately and schedule debounced refresh.
+    targetRefreshSeq++;
+    lastTargets = [];
+    scheduleTargetsNotify();
+  }));
+  register(() => orca.events?.on('workspace.changed', (payload) => {
+    workspaceEpoch++;
+    targetRefreshSeq++;
+    context = payload?.context ?? null;
+    workspacesCache.at = -Infinity;
+    lastWorkspace = null;
+    lastTargets = [];
+    scheduleTargetsNotify();
+  }));
+
+  log('worker activated');
+
+  return {
+    bootstrap: buildBootstrap,
+    listPromptsPage: handleListPromptsPage,
+    getPrompt: handleGetPrompt,
+    targets: refreshTargets,
+    push: handlePush,
+    launchAgent: handleLaunchAgent,
+    saveCustomPrompt: handleSaveCustomPrompt,
+    deleteCustomPrompt: handleDeleteCustomPrompt,
+    toggleFavorite: handleToggleFavorite,
+    importPack: handleImportPack,
+    recordUsage: handleRecordUsage,
+    aiPolish: handleAiPolish,
+    async stop() {
+      stopped = true;
+      clearTimeout(notifyTimer);
+      for (const d of disposables) {
+        try {
+          d.dispose();
+        } catch {
+          // ignore
+        }
+      }
+      await chain;
+    },
+  };
+}

@@ -1,0 +1,201 @@
+{
+  "$schema": "https://raw.githubusercontent.com/stablyai/orca/main/docs/schemas/plugins/orca-plugin.v2.schema.json",
+  "manifestVersion": 2,
+  "execution": "trusted-worker",
+  "id": "orc-prompt-atlas",
+  "name": "Prompt Atlas",
+  "version": "0.1.0",
+  "description": "Curated prompt learning atlas from Claude Code, OpenAI Codex, reverse-engineered model prompts, X, Matt Pocock & Shumer, Poteto, Tibo, Karpathy, Thariq, and Viktor Oddy, with inline Tab ghost-text optimization, semantic matching, and 1-click Copy or Push to Orca inputs.",
+  "author": {
+    "name": "Prompt Atlas"
+  },
+  "license": "MIT",
+  "icon": "assets/icon.png",
+  "engines": {
+    "orca": ">=1.4.260"
+  },
+  "pluginApi": 1,
+  "main": "src/worker.mjs",
+  "contributes": {
+    "panels": [
+      {
+        "id": "atlas",
+        "title": "Prompt Atlas",
+        "icon": "lightbulb",
+        "entry": "view/index.html",
+        "ui": "html"
+      }
+    ],
+    "customEditors": [
+      {
+        "id": "atlas-tab",
+        "title": "Prompt Atlas Studio",
+        "extensions": [
+          ".promptatlas"
+        ],
+        "entry": "view/editor.html",
+        "frame": "isolated"
+      }
+    ],
+    "newFiles": [
+      {
+        "id": "new-prompt-atlas",
+        "title": "New Prompt Atlas Studio",
+        "extension": ".promptatlas",
+        "template": "templates/studio.promptatlas"
+      }
+    ],
+    "commands": [
+      {
+        "id": "promptAtlas.toggleSidebar",
+        "title": "Prompt Atlas: Toggle Right Sidebar",
+        "action": "sidebar.right.toggle"
+      },
+      {
+        "id": "promptAtlas.summary",
+        "title": "Prompt Atlas: Print Library & Target Summary"
+      }
+    ],
+    "statusBarItems": [
+      {
+        "id": "prompt-atlas",
+        "text": "Prompts",
+        "icon": "lightbulb",
+        "tooltip": "Prompt Atlas — Best-practice prompts & optimizer",
+        "command": "promptAtlas.toggleSidebar"
+      }
+    ],
+    "events": [
+      {
+        "on": "agent.status.changed"
+      },
+      {
+        "on": "workspace.changed"
+      }
+    ],
+    "settings": [
+      {
+        "key": "language",
+        "title": "Display language",
+        "description": "UI and prompt catalog language. Auto follows Orca's UI locale.",
+        "type": "string",
+        "default": "auto",
+        "enum": [
+          "auto",
+          "zh-CN",
+          "en"
+        ],
+        "enumLabels": [
+          "Auto (follow Orca)",
+          "Simplified Chinese",
+          "English"
+        ]
+      },
+      {
+        "key": "theme",
+        "title": "Color theme",
+        "description": "Color palette for Prompt Atlas. Auto follows Orca's light or dark appearance.",
+        "type": "string",
+        "default": "auto",
+        "enum": [
+          "auto",
+          "light",
+          "dark"
+        ],
+        "enumLabels": [
+          "Auto (follow Orca)",
+          "Light",
+          "Dark"
+        ]
+      },
+      {
+        "key": "defaultStyle",
+        "title": "Default optimization style",
+        "description": "Structural framework used by default when optimizing a prompt in Studio.",
+        "type": "string",
+        "default": "claude-xml",
+        "enum": [
+          "claude-xml",
+          "openai-structured",
+          "karpathy-surgical",
+          "poteto-evidence",
+          "matt-grill",
+          "lijigang-lisp"
+        ],
+        "enumLabels": [
+          "Claude XML",
+          "OpenAI Structured",
+          "Karpathy Surgical",
+          "Poteto Evidence",
+          "Matt Grill-Me",
+          "Li Jigang Lisp"
+        ]
+      },
+      {
+        "key": "pasteMode",
+        "title": "Multi-line push mode",
+        "description": "How multi-line prompts are inserted into terminal inputs when Push to Input (without auto-submit) is clicked.",
+        "type": "string",
+        "default": "auto",
+        "enum": [
+          "auto",
+          "bracketed",
+          "single-line"
+        ],
+        "enumLabels": [
+          "Auto (bracketed paste for multi-line)",
+          "Always bracketed paste",
+          "Flatten to single line"
+        ]
+      },
+      {
+        "key": "aiPolishCli",
+        "title": "Optional AI deep polish CLI",
+        "description": "Invoked only when you explicitly click AI Deep Polish. Off keeps everything 100% local and instant.",
+        "type": "string",
+        "default": "off",
+        "enum": [
+          "off",
+          "codex",
+          "claude"
+        ],
+        "enumLabels": [
+          "Off (instant local optimizer only)",
+          "Codex CLI (read-only)",
+          "Claude CLI (plan/read-only)"
+        ]
+      },
+      {
+        "key": "customPackPath",
+        "title": "Custom prompt pack JSON path",
+        "description": "Optional path to a local JSON prompt pack file merged into the library for continuous updates.",
+        "type": "string",
+        "default": "",
+        "placeholder": "~/prompts/team-pack.json"
+      }
+    ]
+  },
+  "capabilities": [
+    {
+      "kind": "workspace:read"
+    },
+    {
+      "kind": "workspace:write"
+    },
+    {
+      "kind": "agent:read"
+    },
+    {
+      "kind": "terminal:send"
+    },
+    {
+      "kind": "agent:launch"
+    },
+    {
+      "kind": "storage:own"
+    },
+    {
+      "kind": "settings:own"
+    }
+  ]
+}

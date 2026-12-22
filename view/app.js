@@ -1,0 +1,2918 @@
+// Prompt Atlas view controller for both right-sidebar panel (index.html)
+// and full-tab studio editor (editor.html).
+// Uses targeted DOM updates so focus, caret, open modals, and IME composition stay intact.
+import { matchRelatedPrompts } from '../src/core/matcher.mjs';
+import {
+  OPTIMIZATION_STYLES,
+  computeGhostSuggestions,
+  getDimensionClause,
+  optimizePrompt,
+  scorePrompt,
+} from '../src/core/optimizer.mjs';
+import { MAX_TERMINAL_TEXT_CHARS } from '../src/core/terminal-paste.mjs';
+import { renderPromptTemplate, resolveVariableDefs } from '../src/core/templates.mjs';
+import { getLocalizedCatalog } from '../src/data/catalog.mjs';
+import { MAX_CUSTOM_PROMPTS, MAX_IPC_IMPORT_BYTES, SCENARIO_IDS } from '../src/data/schema.mjs';
+import { esc, fmtSafeUrl, highlightQuery } from './format.js';
+import {
+  acceptGhost,
+  activeGhostSuggestion,
+  canUndoGhost,
+  clearGhostUndo,
+  createGhostState,
+  cycleGhost,
+  dismissGhost,
+  renderGhostBackdropHtml,
+  undoGhostAccept,
+  updateGhostDraft,
+} from './ghost-editor.js';
+import { highlightPromptHtml } from './highlighter.js';
+import { UI_STRINGS, resolveLang } from './i18n.js';
+
+const api = window.orca;
+const isPreviewMode = !api?.plugin?.request;
+const viewMode = document.body?.dataset?.mode === 'tab' ? 'tab' : 'panel';
+
+const appEl = document.getElementById('app');
+const overlayRootEl = document.getElementById('overlay-root');
+const toastRootEl = document.getElementById('toast-root');
+
+const OVERLAY_ORDER = ['drawer', 'pack', 'editor', 'palette', 'confirm'];
+const utf8Encoder = typeof TextEncoder === 'function' ? new TextEncoder() : null;
+
+const ICON_BRAND = '<svg viewBox="0 0 20 20" aria-hidden="true"><path fill-rule="evenodd" clip-rule="evenodd" fill="currentColor" d="M9.35 4.75C7.6 3.78 5.15 3.45 2.75 3.72C2.28 3.77 1.9 4.16 1.9 4.64V14.92C1.9 15.4 2.3 15.77 2.78 15.72C5.15 15.47 7.6 15.82 9.35 16.75V4.75ZM4.35 7.2L7.45 9.8L4.35 12.4L3.5 11.45L5.5 9.8L3.5 8.15L4.35 7.2Z"/><path fill="none" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round" d="M11.25 5.42C12.88 4.52 15.12 4.22 17.32 4.46C17.4 4.47 17.42 4.55 17.42 4.65V14.92C17.42 15.02 17.38 15.1 17.3 15.09C15.1 14.86 12.88 15.18 11.25 16.06V5.42Z"/><path fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" d="M13.25 8.55H15.55M13.25 11.25H14.75"/></svg>';
+const ICON_REFRESH = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13 8a5 5 0 1 1-1.3-3.4M13 2.5v2.5h-2.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const ICON_SEARCH = '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M10.5 10.5L13.5 13.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>';
+const ICON_THEME_AUTO = '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M8 2.5a5.5 5.5 0 0 1 0 11Z" fill="currentColor"/></svg>';
+const ICON_THEME_LIGHT = '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="2.7" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M8 1.6v1.5M8 12.9v1.5M1.6 8h1.5M12.9 8h1.5M3.5 3.5l1.1 1.1M11.4 11.4l1.1 1.1M12.5 3.5l-1.1 1.1M4.6 11.4l-1.1 1.1" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>';
+const ICON_THEME_DARK = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M12.7 9.9A5 5 0 0 1 6.1 3.3a5.5 5.5 0 1 0 6.6 6.6Z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>';
+
+const state = {
+  tab: 'studio', // 'studio' | 'library'
+  langOverride: null,
+  themeOverride: null,
+  bootstrapError: null,
+  settings: {
+    language: 'auto',
+    theme: 'auto',
+    defaultStyle: 'claude-xml',
+    pasteMode: 'auto',
+    aiPolishCli: 'off',
+    customPackPath: '',
+  },
+  capabilities: {
+    canSendTerminal: true,
+    canFocusTerminal: true,
+    canLaunchAgent: true,
+    canStore: true,
+  },
+  workspace: null,
+  targets: [],
+  selectedTerminalId: '',
+  targetInitialized: false,
+  targetSeq: 0,
+  targetWorkspaceId: null,
+  targetNeedsReselect: false,
+  customPrompts: [],
+  customTotal: 0,
+  customStorageUnavailable: false,
+  customListStale: false,
+  packPrompts: [],
+  packTotal: 0,
+  packWarnings: [],
+  packModalWarnings: [],
+  truncatedForIpc: false,
+  favorites: [],
+  recents: [],
+  // Studio
+  ghost: createGhostState(''),
+  draftRevision: 0,
+  optimizerStyle: 'claude-xml',
+  optimizerView: 'clean', // 'clean' | 'diff'
+  aiPolishText: '',
+  aiPolishCliUsed: '',
+  aiPolishing: false,
+  aiRequestSeq: 0,
+  // Library
+  search: '',
+  searchComposing: false,
+  categoryFilter: 'all', // 'all' | 'favorites' | 'custom' | scenarioId
+  sourceFilter: 'all',
+  // Inspector / Drawer
+  selectedPromptId: null,
+  drawerOpen: false,
+  varValuesByPrompt: new Map(), // promptId -> { sig, values: Object.create(null) }
+  // Layered overlays (independent so opening palette never destroys editor form)
+  paletteOpen: false,
+  paletteComposing: false,
+  paletteQuery: '',
+  paletteIndex: 0,
+  paletteRenderedIds: [],
+  editorModal: null, // null | { sessionId, editSeq, mode: 'create'|'edit', prompt, dirty, initialValues }
+  editorSessionSeq: 0,
+  packModalOpen: false,
+  packModalSessionSeq: 0,
+  confirmModal: null, // null | { title, body, confirmLabel, onConfirm }
+  overlayStack: [],
+  overlayFocusReturn: new Map(),
+  toastTimer: null,
+  copiedTimer: null,
+  copiedKey: '',
+};
+
+const hostDisposers = [];
+
+function currentLang() {
+  if (state.langOverride) return state.langOverride;
+  return resolveLang(state.settings.language || 'auto', api?.locale || navigator.language || '');
+}
+
+function tr() {
+  return UI_STRINGS[currentLang()] || UI_STRINGS.en;
+}
+
+function syncDocumentLang() {
+  if (document.documentElement) {
+    document.documentElement.lang = currentLang();
+  }
+}
+
+function currentThemePref() {
+  if (['auto', 'light', 'dark'].includes(state.themeOverride)) return state.themeOverride;
+  return ['light', 'dark'].includes(state.settings.theme) ? state.settings.theme : 'auto';
+}
+
+function applyTheme() {
+  const pref = currentThemePref();
+  if (pref === 'light' || pref === 'dark') {
+    document.documentElement.dataset.theme = pref;
+  } else {
+    delete document.documentElement.dataset.theme;
+  }
+}
+
+function themeIcon() {
+  const pref = currentThemePref();
+  if (pref === 'light') return ICON_THEME_LIGHT;
+  if (pref === 'dark') return ICON_THEME_DARK;
+  return ICON_THEME_AUTO;
+}
+
+function themeTitle() {
+  const t = tr();
+  const pref = currentThemePref();
+  if (pref === 'light') return t.themeLight;
+  if (pref === 'dark') return t.themeDark;
+  return t.themeAuto;
+}
+
+function isImeEvent(ev, composingFlag = false) {
+  return Boolean(ev?.isComposing || ev?.keyCode === 229 || composingFlag);
+}
+
+function utf8ByteLength(str) {
+  if (utf8Encoder) return utf8Encoder.encode(str).byteLength;
+  return unescape(encodeURIComponent(str)).length;
+}
+
+function getLocalizedData() {
+  return getLocalizedCatalog(currentLang());
+}
+
+function getAllPrompts() {
+  const cat = getLocalizedData();
+  const byId = new Set();
+  const out = [];
+  for (const p of [...state.customPrompts, ...state.packPrompts, ...cat.prompts]) {
+    if (!p || byId.has(p.id)) continue;
+    byId.add(p.id);
+    out.push(p);
+  }
+  return out;
+}
+
+function getPromptById(id) {
+  return getAllPrompts().find((p) => p.id === id) || null;
+}
+
+function getSourceMeta(sourceId) {
+  const cat = getLocalizedData();
+  return cat.sources.find((s) => s.id === sourceId) || { id: sourceId, label: sourceId, shortLabel: sourceId };
+}
+
+function getCategoryMeta(catId) {
+  const cat = getLocalizedData();
+  return cat.categories.find((c) => c.id === catId) || { id: catId, label: catId, shortLabel: catId };
+}
+
+function getStyleLabel(styleId) {
+  return tr().styleLabel(styleId);
+}
+
+function stateLabel(st) {
+  const t = tr();
+  const map = {
+    waiting: t.targetAgentStateWaiting,
+    blocked: t.targetAgentStateBlocked,
+    done: t.targetAgentStateDone,
+    working: t.targetAgentStateWorking,
+    terminal: t.targetAgentStateTerminal,
+  };
+  return map[st] || st;
+}
+
+function difficultyLabel(diff) {
+  const t = tr();
+  if (diff === 'starter') return t.difficultyStarter;
+  if (diff === 'advanced') return t.difficultyAdvanced;
+  return t.difficultyIntermediate;
+}
+
+function getActiveTarget() {
+  if (!state.selectedTerminalId) return null;
+  return state.targets.find((x) => x.terminalId === state.selectedTerminalId) || null;
+}
+
+function showToast(message, kind = 'neutral', { actionLabel = '', onAction = null, ms = 3400 } = {}) {
+  if (!toastRootEl) return;
+  clearTimeout(state.toastTimer);
+  const actionHtml = actionLabel
+    ? `<button type="button" class="btn btn-sm" id="toast-action-btn">${esc(actionLabel)}</button>`
+    : '';
+  toastRootEl.innerHTML = `<div class="toast ${esc(kind)}"><span>${esc(message)}</span>${actionHtml}</div>`;
+  if (actionLabel && onAction) {
+    toastRootEl.querySelector('#toast-action-btn')?.addEventListener('click', () => {
+      toastRootEl.innerHTML = '';
+      onAction();
+    });
+  }
+  state.toastTimer = setTimeout(() => {
+    toastRootEl.innerHTML = '';
+  }, ms);
+}
+
+function translateWorkerError(res, textForCopy = '') {
+  const t = tr();
+  const err = res?.error;
+  if (err === 'prompt_too_long') {
+    return {
+      msg: t.errPromptTooLong(res.limit || MAX_TERMINAL_TEXT_CHARS, res.actualLength || textForCopy.length),
+      actionLabel: textForCopy ? t.btnCopy : '',
+      onAction: textForCopy ? () => copyPrompt(textForCopy, '', '') : null,
+    };
+  }
+  if (err === 'no_target' || err === 'target_not_found') return { msg: t.errNoTarget };
+  if (err === 'targets_stale' || err === 'workspace_changed') return { msg: t.errTargetsStale };
+  if (err === 'focus_failed') return { msg: t.errFocusFailed };
+  if (err === 'id_conflict') return { msg: t.errIdConflict(res.id || '') };
+  if (err === 'capacity_exceeded') {
+    return { msg: Number.isFinite(res.limit) ? t.errCapacityLimit(res.limit) : t.errCapacityLimit(MAX_CUSTOM_PROMPTS) };
+  }
+  if (err === 'pack_too_large_for_ipc') {
+    return { msg: t.errPackTooLarge(res.actualBytes || 0, res.limitBytes || MAX_IPC_IMPORT_BYTES) };
+  }
+  if (err === 'storage_read_failed') return { msg: t.errStorageRead };
+  if (err === 'storage_write_failed') return { msg: t.errStorageWrite };
+  return { msg: t.errGeneric(err) };
+}
+
+function invalidateAiPolish() {
+  state.aiRequestSeq++;
+  state.aiPolishing = false;
+  state.aiPolishText = '';
+  state.aiPolishCliUsed = '';
+}
+
+function bumpDraftRevision() {
+  state.draftRevision++;
+  invalidateAiPolish();
+}
+
+function applyIncomingTargets(workspace, targets, seq, { fromBootstrap = false } = {}) {
+  if (fromBootstrap && state.targetInitialized && (!Number.isFinite(seq) || seq <= state.targetSeq)) {
+    return false;
+  }
+  if (Number.isFinite(seq)) {
+    if (seq < state.targetSeq) return false;
+    state.targetSeq = seq;
+  }
+
+  const nextTargets = Array.isArray(targets) ? targets : [];
+  const nextWsId = workspace?.id || null;
+  const prevWsId = state.targetWorkspaceId;
+  const prevSel = state.selectedTerminalId;
+
+  state.workspace = workspace || null;
+  state.targets = nextTargets;
+  state.targetWorkspaceId = nextWsId;
+
+  if (fromBootstrap || !state.targetInitialized) {
+    state.targetInitialized = true;
+    state.selectedTerminalId = nextTargets[0]?.terminalId || '';
+    state.targetNeedsReselect = false;
+  } else {
+    const workspaceChanged = prevWsId !== nextWsId;
+    const stillExists = prevSel && nextTargets.some((x) => x.terminalId === prevSel);
+    if (workspaceChanged || (prevSel && !stillExists)) {
+      // Never silently redirect a prompt submission to a different terminal/workspace.
+      state.selectedTerminalId = '';
+      state.targetNeedsReselect = nextTargets.length > 0;
+    } else if (!prevSel && nextTargets.length > 0 && state.targetNeedsReselect) {
+      // Keep waiting for explicit user selection.
+      state.selectedTerminalId = '';
+    }
+  }
+
+  return true;
+}
+
+async function callWorker(name, input = {}, timeoutMs = 25_000) {
+  if (!isPreviewMode) {
+    return api.plugin.request(name, input, { timeoutMs });
+  }
+  if (name === 'atlas.bootstrap') {
+    return {
+      generatedAt: Date.now(),
+      settings: { ...state.settings },
+      capabilities: { ...state.capabilities },
+      workspace: { id: 'preview-ws', name: 'orc-prompt-atlas', branch: 'main', path: '' },
+      targets: [
+        { terminalId: 'mock-claude', label: 'Claude Code', agent: 'claude', state: 'waiting', isAgent: true, supportsBracketedPaste: true },
+        { terminalId: 'mock-codex', label: 'Codex CLI', agent: 'codex', state: 'working', isAgent: true, supportsBracketedPaste: true },
+        { terminalId: 'mock-zsh', label: 'zsh', agent: null, state: 'terminal', isAgent: false, supportsBracketedPaste: false },
+      ],
+      customPrompts: state.customPrompts,
+      customTotal: state.customPrompts.length,
+      packPrompts: [],
+      packTotal: 0,
+      packWarnings: [],
+      favorites: state.favorites,
+      recents: state.recents,
+      truncatedForIpc: false,
+    };
+  }
+  if (name === 'atlas.listPromptsPage') {
+    const source = input?.source === 'pack' ? state.packPrompts : state.customPrompts;
+    const offset = Math.max(0, Math.floor(Number(input?.offset) || 0));
+    const limit = Math.max(1, Math.min(50, Math.floor(Number(input?.limit) || 20)));
+    const items = source.slice(offset, offset + limit);
+    return { ok: true, source: input?.source === 'pack' ? 'pack' : 'custom', offset, total: source.length, items, hasMore: offset + items.length < source.length };
+  }
+  if (name === 'atlas.targets') {
+    return { workspace: state.workspace, targets: state.targets, seq: state.targetSeq };
+  }
+  if (name === 'atlas.push') {
+    return { ok: true, previewMock: true, terminalId: input.terminalId, targetLabel: getActiveTarget()?.label || 'Terminal', mode: 'bracketed', enter: input.enter === true };
+  }
+  if (name === 'atlas.launchAgent') {
+    return { ok: true, previewMock: true, agent: input.agent || 'claude' };
+  }
+  if (name === 'atlas.toggleFavorite') {
+    const exists = state.favorites.includes(input.id);
+    const favorites = exists ? state.favorites.filter((x) => x !== input.id) : [input.id, ...state.favorites];
+    return { ok: true, favorites, favorited: !exists };
+  }
+  if (name === 'atlas.saveCustomPrompt') {
+    const rawId = typeof input.id === 'string' && input.id.trim()
+      ? input.id.trim().toLowerCase().replace(/[^a-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '')
+      : `custom-${Date.now().toString(36)}`;
+    const idx = state.customPrompts.findIndex((x) => x.id === rawId);
+    if (input.mode === 'create' && idx >= 0) {
+      return { ok: false, error: 'id_conflict', id: rawId };
+    }
+    const prev = idx >= 0 ? state.customPrompts[idx] : {};
+    const p = { ...prev, ...input, id: rawId, sourceId: 'custom', origin: 'custom' };
+    delete p.mode;
+    const customPrompts = idx >= 0 ? state.customPrompts.map((x, i) => (i === idx ? p : x)) : [p, ...state.customPrompts];
+    return { ok: true, prompt: p, customPrompts, customTotal: customPrompts.length };
+  }
+  if (name === 'atlas.deleteCustomPrompt') {
+    const customPrompts = state.customPrompts.filter((x) => x.id !== input.id);
+    const favorites = state.favorites.filter((x) => x !== input.id);
+    return { ok: true, customPrompts, customTotal: customPrompts.length, favorites };
+  }
+  if (name === 'atlas.importPack') {
+    const list = Array.isArray(input.pack) ? input.pack : Array.isArray(input.pack?.prompts) ? input.pack.prompts : [];
+    const customPrompts = [...list.map((p) => ({ ...p, sourceId: 'custom', origin: 'custom' })), ...state.customPrompts];
+    return {
+      ok: true,
+      added: list.length,
+      updated: 0,
+      skipped: 0,
+      warnings: [],
+      affectedIds: list.map((p) => p.id).filter(Boolean),
+      customPrompts,
+      customTotal: customPrompts.length,
+    };
+  }
+  if (name === 'atlas.recordUsage') {
+    return { ok: true, recents: state.recents };
+  }
+  if (name === 'atlas.aiPolish') {
+    return { ok: false, error: 'cli_disabled', fallback: optimizePrompt(input.draft, { style: input.style, lang: input.lang }) };
+  }
+  return { ok: false, error: 'preview_unsupported' };
+}
+
+function patchCopiedButtons() {
+  const t = tr();
+  const draftBtn = document.querySelector('[data-action="copy-draft"]');
+  if (draftBtn) draftBtn.textContent = state.copiedKey === 'draft' ? t.btnCopied : t.btnCopy;
+
+  const optBtn = document.querySelector('[data-action="copy-opt"]');
+  if (optBtn) optBtn.textContent = state.copiedKey === 'opt' ? t.btnCopied : t.btnCopy;
+
+  document.querySelectorAll('[data-drawer-action="copy"]').forEach((btn) => {
+    btn.textContent = state.copiedKey === 'drawer' ? t.btnCopied : t.btnCopy;
+  });
+
+  document.querySelectorAll('[data-copy-prompt]').forEach((btn) => {
+    const id = btn.dataset.copyPrompt;
+    btn.textContent = state.copiedKey === `card:${id}` ? t.btnCopied : t.btnCopy;
+  });
+}
+
+async function copyPrompt(text, promptId = '', title = '', copiedKey = '') {
+  const payload = String(text ?? '');
+  if (!payload) return;
+  const t = tr();
+  let ok = false;
+  try {
+    await navigator.clipboard.writeText(payload);
+    ok = true;
+  } catch {
+    const prevFocus = document.activeElement;
+    let ta = null;
+    try {
+      ta = document.createElement('textarea');
+      ta.value = payload;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      ok = document.execCommand('copy');
+    } catch {
+      ok = false;
+    } finally {
+      ta?.remove();
+      try {
+        prevFocus?.focus?.();
+      } catch {
+        // ignore focus errors
+      }
+    }
+  }
+  if (!ok && !isPreviewMode) {
+    try {
+      const fb = await callWorker('atlas.copyFallback', { text: payload });
+      ok = Boolean(fb?.ok);
+    } catch {
+      ok = false;
+    }
+  }
+
+  if (ok) {
+    if (copiedKey) {
+      state.copiedKey = copiedKey;
+      patchCopiedButtons();
+      clearTimeout(state.copiedTimer);
+      state.copiedTimer = setTimeout(() => {
+        state.copiedKey = '';
+        patchCopiedButtons();
+      }, 1400);
+    }
+    showToast(t.toastCopied, 'success');
+    if (promptId) {
+      callWorker('atlas.recordUsage', { id: promptId, title, action: 'copy' }).catch(() => {});
+    }
+  } else {
+    showToast(t.toastCopyFailed, 'error');
+  }
+}
+
+async function pushPrompt(text, { enter = false, promptId = '', title = '' } = {}) {
+  const payload = String(text ?? '');
+  if (!payload.trim()) return;
+  const t = tr();
+  if (!state.selectedTerminalId) {
+    showToast(state.targets.length > 0 ? t.targetChangedWarning : t.errNoTarget, 'error');
+    return;
+  }
+  try {
+    const res = await callWorker('atlas.push', {
+      text: payload,
+      enter: enter === true,
+      terminalId: state.selectedTerminalId,
+      promptId: promptId || 'studio-draft',
+      title: title || payload.slice(0, 64),
+    });
+    if (res?.previewMock) {
+      showToast(t.toastPreviewMock, 'neutral');
+      return;
+    }
+    if (res?.ok) {
+      if (Array.isArray(res.recents)) state.recents = res.recents;
+      showToast(enter ? t.toastSubmitted(res.targetLabel) : t.toastPushed(res.targetLabel, res.mode), 'success');
+    } else {
+      const errInfo = translateWorkerError(res, payload);
+      showToast(errInfo.msg, 'error', errInfo);
+    }
+  } catch (err) {
+    showToast(t.errGeneric(err?.code || err?.message), 'error');
+  }
+}
+
+async function launchAgentWithPrompt(text, agent = 'claude', promptId = '', title = '') {
+  const payload = String(text ?? '').trim();
+  if (!payload) return;
+  const t = tr();
+  try {
+    const res = await callWorker('atlas.launchAgent', {
+      text: payload,
+      agent,
+      ...(state.workspace?.id ? { workspaceId: state.workspace.id } : {}),
+      promptId: promptId || 'studio-draft',
+      title: title || payload.slice(0, 64),
+    });
+    if (res?.previewMock) {
+      showToast(t.toastPreviewMock, 'neutral');
+      return;
+    }
+    if (res?.ok) {
+      if (Array.isArray(res.recents)) state.recents = res.recents;
+      showToast(t.toastLaunched(agent), 'success');
+    } else {
+      const errInfo = translateWorkerError(res, payload);
+      showToast(errInfo.msg, 'error', errInfo);
+    }
+  } catch (err) {
+    showToast(t.errGeneric(err?.code || err?.message), 'error');
+  }
+}
+
+function getVarState(prompt, defs) {
+  const sig = `${prompt.prompt || ''}\0${JSON.stringify(defs)}`;
+  let entry = state.varValuesByPrompt.get(prompt.id);
+  if (!entry || entry.sig !== sig) {
+    entry = { sig, values: Object.create(null) };
+    state.varValuesByPrompt.set(prompt.id, entry);
+  }
+  return entry.values;
+}
+
+function clearVarCache(ids) {
+  for (const id of ids) {
+    if (id) state.varValuesByPrompt.delete(id);
+  }
+}
+
+function promptCacheFingerprint(p) {
+  return JSON.stringify({
+    t: p?.title || '',
+    p: p?.prompt || '',
+    v: Array.isArray(p?.variables) ? p.variables : [],
+  });
+}
+
+function reconcileCustomPrompts(nextList, { isPartialPage = false } = {}) {
+  const prevById = new Map(state.customPrompts.map((p) => [p.id, p]));
+  const nextIds = new Set();
+  const changedIds = [];
+  for (const p of nextList) {
+    if (!p?.id) continue;
+    nextIds.add(p.id);
+    const prev = prevById.get(p.id);
+    if (!prev || promptCacheFingerprint(prev) !== promptCacheFingerprint(p)) {
+      changedIds.push(p.id);
+    }
+  }
+  if (isPartialPage) {
+    // Preserve records not included in page 0 so their unsaved inspector variable values survive.
+    const nextById = new Map(nextList.filter((p) => p?.id).map((p) => [p.id, p]));
+    const merged = [...nextList];
+    for (const prev of state.customPrompts) {
+      if (prev?.id && !nextById.has(prev.id)) merged.push(prev);
+    }
+    state.customPrompts = merged;
+  } else {
+    for (const oldId of prevById.keys()) {
+      if (!nextIds.has(oldId)) changedIds.push(oldId);
+    }
+    state.customPrompts = nextList;
+  }
+
+  if (changedIds.length > 0) {
+    clearVarCache(changedIds);
+    if (state.drawerOpen && state.selectedPromptId && changedIds.includes(state.selectedPromptId)) {
+      renderLayer('drawer');
+      syncOverlayStackZIndex();
+      syncOverlayInertness();
+    }
+    if (viewMode === 'tab' && state.tab === 'library') {
+      patchLibraryResults();
+    }
+    if (state.paletteOpen) {
+      const hadFocusInList = Boolean(document.activeElement?.closest?.('.palette-item'));
+      const prevActiveId = state.paletteRenderedIds[state.paletteIndex] || '';
+      patchPaletteList(prevActiveId);
+      if (prevActiveId) {
+        const nextIdx = state.paletteRenderedIds.indexOf(prevActiveId);
+        if (nextIdx >= 0) {
+          state.paletteIndex = nextIdx;
+          syncPaletteActiveItem();
+        }
+      }
+      if (hadFocusInList) {
+        const activeBtn = document.querySelector('#palette-list .palette-item.active');
+        if (activeBtn) activeBtn.focus();
+        else document.getElementById('palette-input')?.focus();
+      }
+    }
+  }
+}
+
+function getRenderedPrompt(prompt) {
+  const defs = resolveVariableDefs(prompt);
+  const vals = getVarState(prompt, defs);
+  const rendered = renderPromptTemplate(prompt.prompt, vals, defs);
+  return { defs, vals, ...rendered };
+}
+
+function getCurrentOptimizedOutput() {
+  if (state.aiPolishText) {
+    return {
+      text: state.aiPolishText,
+      isAi: true,
+      result: optimizePrompt(state.ghost.draft, { style: state.optimizerStyle, lang: currentLang() }),
+    };
+  }
+  const result = optimizePrompt(state.ghost.draft, { style: state.optimizerStyle, lang: currentLang() });
+  return { text: result.optimizedText, isAi: false, result };
+}
+
+function refreshGhostSuggestions() {
+  const list = computeGhostSuggestions(state.ghost.draft, { lang: currentLang() });
+  state.ghost = updateGhostDraft(state.ghost, state.ghost.draft, list);
+}
+
+function syncGhostCaretAndDom() {
+  const ta = document.getElementById('studio-draft');
+  const backdrop = document.getElementById('ghost-backdrop');
+  const hintBar = document.getElementById('ghost-hint-bar');
+  const charMeter = document.getElementById('draft-char-meter');
+  if (!backdrop || !ta) return;
+
+  const t = tr();
+  const caret = { selectionStart: ta.selectionStart, selectionEnd: ta.selectionEnd };
+  const sug = activeGhostSuggestion(state.ghost, caret);
+
+  // Suppress native placeholder while an empty-draft starter ghost is visible so text never overlaps.
+  ta.placeholder = sug?.isStarter && !state.ghost.draft ? '' : t.studioPlaceholder;
+
+  backdrop.innerHTML = renderGhostBackdropHtml(state.ghost.draft, sug ? sug.suffix : '', { isStarter: Boolean(sug?.isStarter) });
+  backdrop.scrollTop = ta.scrollTop;
+  backdrop.scrollLeft = ta.scrollLeft;
+
+  if (hintBar) {
+    const pills = sug
+      ? `<div class="ghost-pills">
+           <button type="button" class="kbd-pill primary" data-action="ghost-accept">${esc(t.ghostTabAccept)} · ${esc(sug.label)}</button>
+           ${state.ghost.suggestions.length > 1 ? `<button type="button" class="kbd-pill" data-action="ghost-cycle" title="${esc(t.ghostCycleTitle)}">${state.ghost.activeIndex + 1}/${state.ghost.suggestions.length} · ${esc(t.ghostCycle)}</button>` : ''}
+           <button type="button" class="kbd-pill" data-action="ghost-dismiss" title="${esc(t.ghostDismissTitle)}">${esc(t.ghostDismiss)}</button>
+         </div>`
+      : `<div class="ghost-pills">${canUndoGhost(state.ghost) ? `<button type="button" class="kbd-pill" data-action="ghost-undo">${esc(t.ghostUndoHint)}</button>` : ''}</div>`;
+    const len = state.ghost.draft.length;
+    const over = len > MAX_TERMINAL_TEXT_CHARS;
+    hintBar.innerHTML = `${pills}<span id="draft-char-meter" class="char-meter ${over ? 'over' : ''}">${len} / ${MAX_TERMINAL_TEXT_CHARS}</span>`;
+  } else if (charMeter) {
+    const len = state.ghost.draft.length;
+    charMeter.textContent = `${len} / ${MAX_TERMINAL_TEXT_CHARS}`;
+    charMeter.classList.toggle('over', len > MAX_TERMINAL_TEXT_CHARS);
+  }
+}
+
+function renderScoreStripInner() {
+  const t = tr();
+  const rubric = scorePrompt(state.ghost.draft, { lang: currentLang() });
+  const tier = rubric.total >= 80 ? 'high' : rubric.total >= 45 ? 'mid' : 'low';
+  const chips = rubric.dimensions
+    .map((d) => {
+      if (d.passed) {
+        return `<span class="dim-chip passed" title="${esc(d.hint)}">✓ ${esc(d.label)}</span>`;
+      }
+      return `<button type="button" class="dim-chip missing" data-insert-dim="${esc(d.id)}" title="${esc(d.hint)} · ${esc(t.scoreMissingHint(d.label))}">+ ${esc(d.label)}</button>`;
+    })
+    .join('');
+  return `
+    <div class="score-row">
+      <span class="score-badge ${tier}">${rubric.total}</span>
+      <div class="score-track"><div class="score-fill ${tier}" style="width:${rubric.total}%;"></div></div>
+      <span class="meta-chip">${esc(t.scenarioLabel(rubric.scenario))}</span>
+    </div>
+    <div class="dim-chips">${chips}</div>
+    ${rubric.missing.length === 0 ? `<div class="section-sub" style="color:var(--green);">${esc(t.scoreComplete)}</div>` : ''}
+  `;
+}
+
+function renderOptimizerInner() {
+  const t = tr();
+  const opt = getCurrentOptimizedOutput();
+  const res = opt.result;
+  const styleButtons = OPTIMIZATION_STYLES.map(
+    (s) => `<button type="button" class="pill-btn ${state.optimizerStyle === s.id ? 'active' : ''}" data-opt-style="${esc(s.id)}">${esc(getStyleLabel(s.id))}</button>`
+  ).join('');
+
+  const aiEnabled = state.settings.aiPolishCli === 'codex' || state.settings.aiPolishCli === 'claude';
+
+  if (!state.ghost.draft.trim()) {
+    return `
+      <div class="section-head">
+        <h2 class="section-title">${esc(t.optimizerTitle)}</h2>
+      </div>
+      <div class="style-pills">${styleButtons}</div>
+      <div class="empty-state">${esc(t.optimizerEmpty)}</div>
+    `;
+  }
+
+  const bodyHtml = state.optimizerView === 'diff' && !opt.isAi
+    ? `<div class="diff-list">${res.diffLines
+        .map((line) => {
+          const prefix = line.type === 'added' ? '+ ' : line.type === 'removed' ? '− ' : line.type === 'truncated' ? '' : '  ';
+          return `<div class="diff-line ${esc(line.type)}">${esc(prefix + line.text)}</div>`;
+        })
+        .join('')}</div>`
+    : `<pre class="opt-preview">${highlightPromptHtml(opt.text)}</pre>`;
+
+  const impHtml = opt.isAi
+    ? `<div class="section-sub" style="margin-top:8px;color:var(--green);">${esc(t.aiPolishApplied(state.aiPolishCliUsed))}</div>`
+    : res.improvements.length > 0
+      ? `<ul class="improvements-list">${res.improvements
+          .map((i) => `<li class="imp-item"><span class="imp-dot"></span><span><strong class="imp-label">${esc(i.label)}:</strong> ${esc(i.detail)}</span></li>`)
+          .join('')}</ul>`
+      : `<div class="section-sub" style="margin-top:8px;">${esc(t.noExtraImprovements)}</div>`;
+
+  const delta = res.scoreAfter - res.scoreBefore;
+
+  return `
+    <div class="section-head">
+      <div style="display:flex;align-items:center;gap:7px;min-width:0;">
+        <h2 class="section-title">${esc(t.optimizerTitle)}</h2>
+        ${!opt.isAi ? `<span class="score-delta">${res.scoreBefore} → ${res.scoreAfter}${delta > 0 ? ` (+${delta})` : ''}</span>` : ''}
+      </div>
+      <div class="seg-nav">
+        <button type="button" class="seg-btn ${state.optimizerView === 'clean' ? 'active' : ''}" data-opt-view="clean">${esc(t.viewClean)}</button>
+        <button type="button" class="seg-btn ${state.optimizerView === 'diff' ? 'active' : ''}" data-opt-view="diff" ${opt.isAi ? 'disabled' : ''}>${esc(t.viewDiff)}</button>
+      </div>
+    </div>
+    <div class="style-pills">${styleButtons}</div>
+    ${bodyHtml}
+    ${impHtml}
+    <div class="btn-row">
+      <button type="button" class="btn btn-primary btn-sm" data-action="push-opt">${esc(t.btnPushInput)}</button>
+      <button type="button" class="btn btn-sm" data-action="copy-opt">${esc(state.copiedKey === 'opt' ? t.btnCopied : t.btnCopy)}</button>
+      <button type="button" class="btn btn-sm" data-action="replace-draft">${esc(t.btnUseOptimized)}</button>
+      <button type="button" class="btn btn-sm" data-action="save-opt-custom">${esc(t.btnSaveCustom)}</button>
+      <span class="spacer"></span>
+      <button type="button" class="btn btn-sm" data-action="ai-polish" ${!aiEnabled || state.aiPolishing ? 'disabled' : ''} title="${esc(aiEnabled ? `${t.aiPolishBtn} (${state.settings.aiPolishCli})` : t.aiPolishOffHint)}">
+        ${esc(state.aiPolishing ? t.aiPolishRunning : t.aiPolishBtn)}
+      </button>
+    </div>
+  `;
+}
+
+function renderRelatedInner() {
+  const t = tr();
+  const hits = matchRelatedPrompts(state.ghost.draft, getAllPrompts(), { limit: 5 });
+  if (hits.length === 0) {
+    return `
+      <div class="section-head"><h2 class="section-title">${esc(t.relatedTitle)}</h2></div>
+      <div class="empty-state" style="padding:16px 10px;">${esc(t.relatedEmpty)}</div>
+    `;
+  }
+  return `
+    <div class="section-head">
+      <h2 class="section-title">${esc(t.relatedTitle)}</h2>
+      <span class="meta-chip">${hits.length}</span>
+    </div>
+    <div class="related-list">
+      ${hits
+        .map((h) => {
+          const p = h.prompt;
+          const src = getSourceMeta(p.sourceId);
+          return `
+            <article class="related-item">
+              <div class="card-top">
+                <span class="src-badge src-${esc(p.sourceId)}">${esc(src.shortLabel || src.label)}</span>
+                <span class="rel-score">${esc(t.relatedScore(h.score))}</span>
+              </div>
+              <h3 class="card-title" style="font-size:12.5px;">${esc(p.title)}</h3>
+              <p class="card-summary">${esc(p.summary || p.whenToUse)}</p>
+              <div class="btn-row" style="margin-top:2px;">
+                <button type="button" class="btn btn-card-push btn-sm" data-apply-prompt="${esc(p.id)}">${esc(t.btnApplyDraft)}</button>
+                <button type="button" class="btn btn-ghost btn-sm" data-open-prompt="${esc(p.id)}">${esc(t.btnLearn)}</button>
+                <button type="button" class="btn btn-ghost btn-sm" data-push-prompt="${esc(p.id)}">${esc(t.btnPushInput)}</button>
+              </div>
+            </article>
+          `;
+        })
+        .join('')}
+    </div>
+  `;
+}
+
+function updateStudioDerivedPanels() {
+  syncGhostCaretAndDom();
+  const scoreEl = document.getElementById('score-strip');
+  const optEl = document.getElementById('optimizer-panel');
+  const relEl = document.getElementById('related-rail');
+  if (scoreEl) scoreEl.innerHTML = renderScoreStripInner();
+  if (optEl) optEl.innerHTML = renderOptimizerInner();
+  if (relEl) relEl.innerHTML = renderRelatedInner();
+}
+
+function getFilteredPrompts() {
+  const q = state.search.trim().toLowerCase();
+  const favSet = new Set(state.favorites);
+  return getAllPrompts().filter((p) => {
+    if (state.categoryFilter === 'favorites' && !favSet.has(p.id)) return false;
+    if (state.categoryFilter === 'custom' && p.sourceId !== 'custom') return false;
+    if (
+      state.categoryFilter !== 'all' &&
+      state.categoryFilter !== 'favorites' &&
+      state.categoryFilter !== 'custom' &&
+      p.category !== state.categoryFilter
+    ) {
+      return false;
+    }
+    if (state.sourceFilter !== 'all' && p.sourceId !== state.sourceFilter) return false;
+    if (!q) return true;
+    const hay = [
+      p.title,
+      p.summary,
+      p.whenToUse,
+      p.author,
+      p.authorHandle,
+      p.category,
+      p.sourceId,
+      ...(Array.isArray(p.tags) ? p.tags : []),
+    ]
+      .join(' ')
+      .toLowerCase();
+    return q.split(/\s+/).every((tok) => hay.includes(tok));
+  });
+}
+
+function renderTargetSelectHtml(selectId = 'target-select') {
+  const t = tr();
+  if (state.targets.length === 0) {
+    return `<span class="status-dot"></span><span class="target-none">${esc(t.targetNone)}</span>`;
+  }
+  const active = getActiveTarget();
+  const dotClass = active ? esc(active.state) : '';
+  const placeholderOpt = state.targetNeedsReselect || !active
+    ? `<option value="" ${!active ? 'selected' : ''}>${esc(t.targetSelectPlaceholder)}</option>`
+    : '';
+  return `<span class="status-dot ${dotClass}"></span>
+    <span class="target-label-tag">${esc(t.targetLabel)}</span>
+    <select class="target-select ${state.targetNeedsReselect ? 'needs-confirm' : ''}" id="${esc(selectId)}" data-target-select="true" aria-label="${esc(t.targetLabel)}">
+      ${placeholderOpt}
+      ${state.targets
+        .map(
+          (tg) =>
+            `<option value="${esc(tg.terminalId)}" ${active && tg.terminalId === active.terminalId ? 'selected' : ''}>${esc(tg.label)} · ${esc(stateLabel(tg.state))}</option>`
+        )
+        .join('')}
+    </select>`;
+}
+
+function renderDrawerTargetBannerHtml() {
+  const t = tr();
+  if (state.targets.length === 0) {
+    return `<div class="drawer-target-banner"><span class="status-dot"></span><span>${esc(t.targetNone)}</span></div>`;
+  }
+  const active = getActiveTarget();
+  const warnClass = state.targetNeedsReselect || !active ? ' warn' : '';
+  const wsHtml = state.workspace?.name
+    ? `<span class="target-ws" title="${esc(state.workspace.name)}">${esc(state.workspace.name)}</span>`
+    : '';
+  const msgHtml = state.targetNeedsReselect || !active
+    ? `<span>⚠ ${esc(t.targetChangedWarning)}</span>`
+    : '';
+  return `<div class="drawer-target-banner${warnClass}">
+    ${renderTargetSelectHtml('drawer-target-select')}
+    ${wsHtml}
+    ${msgHtml}
+  </div>`;
+}
+
+function renderTopbarHtml() {
+  const t = tr();
+  return `
+    <header class="topbar">
+      <div class="topbar-row">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true">${ICON_BRAND}</span>
+          <span class="brand-title">${esc(t.appName)}</span>
+          ${isPreviewMode ? `<span class="preview-pill">${esc(t.previewBadge)}</span>` : ''}
+        </div>
+        <nav class="seg-nav" aria-label="${esc(t.navPrimary)}">
+          <button type="button" class="seg-btn ${state.tab === 'studio' ? 'active' : ''}" data-tab="studio">${esc(t.tabStudio)}</button>
+          <button type="button" class="seg-btn ${state.tab === 'library' ? 'active' : ''}" data-tab="library">${esc(t.tabLibrary)}</button>
+        </nav>
+        <div class="top-actions">
+          <button type="button" class="icon-btn" data-action="open-palette" title="${esc(t.searchTooltip)}">${ICON_SEARCH}<span>${esc(t.searchShortcut)}</span></button>
+          <button type="button" class="icon-btn" data-action="toggle-lang" title="${esc(t.langSwitchTitle)}">${esc(t.langSwitch)}</button>
+          <button type="button" class="icon-btn" data-action="cycle-theme" title="${esc(themeTitle())}">${themeIcon()}</button>
+        </div>
+      </div>
+      <div class="topbar-row">
+        <div class="target-bar" style="flex:1;">
+          ${renderTargetSelectHtml('target-select')}
+          ${state.workspace?.name ? `<span class="target-ws" title="${esc(state.workspace.name)}">${esc(state.workspace.name)}</span>` : ''}
+          <button type="button" class="icon-btn" data-action="refresh-targets" title="${esc(t.targetRefresh)}">${ICON_REFRESH}</button>
+        </div>
+      </div>
+    </header>
+  `;
+}
+
+function patchTopbarAndDrawerTargets() {
+  const activeId = document.activeElement?.id || '';
+  const topbar = document.querySelector('.topbar');
+  if (topbar) {
+    const tmp = document.createElement('div');
+    tmp.innerHTML = renderTopbarHtml();
+    if (tmp.firstElementChild) topbar.replaceWith(tmp.firstElementChild);
+  }
+  const drawerBanner = document.querySelector('[data-drawer-target-banner]');
+  if (drawerBanner) {
+    const tmp = document.createElement('div');
+    tmp.innerHTML = renderDrawerTargetBannerHtml();
+    const next = tmp.firstElementChild;
+    if (next) {
+      next.setAttribute('data-drawer-target-banner', 'true');
+      drawerBanner.replaceWith(next);
+    }
+  }
+  if (activeId === 'target-select' || activeId === 'drawer-target-select') {
+    document.getElementById(activeId)?.focus();
+  }
+}
+
+function renderStudioViewHtml() {
+  const t = tr();
+  refreshGhostSuggestions();
+  return `
+    <div class="studio-grid">
+      <div class="col-stack">
+        <section class="panel-card">
+          <div class="section-head">
+            <div>
+              <h1 class="section-title">${esc(t.studioComposerTitle)}</h1>
+              <p class="section-sub">${esc(t.studioComposerHint)}</p>
+            </div>
+            <button type="button" class="btn btn-sm btn-ghost" data-action="clear-draft">${esc(t.btnClear)}</button>
+          </div>
+          <div class="ghost-shell">
+            <div class="ghost-wrap">
+              <div id="ghost-backdrop" class="ghost-backdrop" aria-hidden="true"></div>
+              <textarea id="studio-draft" class="ghost-input" placeholder="${esc(t.studioPlaceholder)}" spellcheck="false">${esc(state.ghost.draft)}</textarea>
+            </div>
+            <div id="ghost-hint-bar" class="ghost-hint-bar"></div>
+          </div>
+          <div class="btn-row">
+            <button type="button" class="btn btn-primary btn-sm" data-action="push-draft">${esc(t.btnPushInput)}</button>
+            <button type="button" class="btn btn-sm" data-action="copy-draft">${esc(state.copiedKey === 'draft' ? t.btnCopied : t.btnCopy)}</button>
+            <button type="button" class="btn btn-sm" data-action="submit-draft">${esc(t.btnPushSubmit)}</button>
+          </div>
+          <div class="btn-row-secondary">
+            <button type="button" class="btn btn-sm btn-ghost" data-action="launch-claude">${esc(t.launchClaude)}</button>
+          </div>
+          <div id="score-strip" class="score-strip">${renderScoreStripInner()}</div>
+        </section>
+
+        <section id="optimizer-panel" class="panel-card">${renderOptimizerInner()}</section>
+      </div>
+
+      <div class="col-stack">
+        <section id="related-rail" class="panel-card">${renderRelatedInner()}</section>
+      </div>
+    </div>
+  `;
+}
+
+function renderInspectorContentHtml(prompt, { showClose = false, headingId = 'inspector-title' } = {}) {
+  const t = tr();
+  if (!prompt) {
+    return `<div class="panel-card empty-state">${esc(t.drawerSelectHint)}</div>`;
+  }
+  const src = getSourceMeta(prompt.sourceId);
+  const cat = getCategoryMeta(prompt.category);
+  const isFav = state.favorites.includes(prompt.id);
+  const isCustom = prompt.origin === 'custom';
+  const rendered = getRenderedPrompt(prompt);
+  const safeUrl = fmtSafeUrl(prompt.sourceUrl);
+
+  const varsHtml = rendered.defs.length > 0
+    ? `<div class="vars-grid">
+        <div class="section-head" style="margin-bottom:0;">
+          <h3 class="section-title">${esc(t.variablesTitle)}</h3>
+          <span id="inspector-unfilled-badge" class="meta-chip" style="color:var(--amber);background:var(--amber-soft);${rendered.unfilled.length > 0 ? '' : 'display:none;'}">${esc(t.unfilledBadge(rendered.unfilled.length))}</span>
+        </div>
+        ${rendered.defs
+          .map(
+            (v) => `
+          <div class="var-field">
+            <label for="var-${esc(prompt.id)}-${esc(v.name)}">${esc(v.label)}</label>
+            <input id="var-${esc(prompt.id)}-${esc(v.name)}" class="var-input" type="text" data-var-prompt="${esc(prompt.id)}" data-var-name="${esc(v.name)}" value="${esc(rendered.vals[v.name] ?? '')}" placeholder="${esc(v.placeholder || v.defaultValue || v.name)}" />
+          </div>`
+          )
+          .join('')}
+      </div>`
+    : '';
+
+  const anatomyHtml = Array.isArray(prompt.anatomy) && prompt.anatomy.length > 0
+    ? `<div class="col-stack" style="gap:6px;">
+        <h3 class="section-title">${esc(t.whyItWorksTitle)}</h3>
+        ${prompt.anatomy
+          .map((a) => `<div class="anatomy-card"><strong>${esc(a.label)}</strong><span>${esc(a.explanation)}</span></div>`)
+          .join('')}
+      </div>`
+    : '';
+
+  const bannerHtml = renderDrawerTargetBannerHtml().replace('<div class="drawer-target-banner', '<div data-drawer-target-banner="true" class="drawer-target-banner');
+
+  return `
+    <div class="drawer-head">
+      <div style="min-width:0;">
+        <div class="card-meta" style="margin-bottom:5px;">
+          <span class="src-badge src-${esc(prompt.sourceId)}">${esc(src.label)}</span>
+          <span class="meta-chip">${esc(cat.shortLabel || cat.label)}</span>
+          <span class="meta-chip">${esc(difficultyLabel(prompt.difficulty))}</span>
+        </div>
+        <h2 id="${esc(headingId)}" class="card-title" style="font-size:15px;">${esc(prompt.title)}</h2>
+        ${(() => {
+          if (!prompt.author) return '';
+          const normAuthor = String(prompt.author).toLowerCase().replace(/[^a-z0-9\u4e00-\u9fff]+/g, '');
+          const rawHandle = String(prompt.authorHandle || '').trim();
+          const normHandle = rawHandle.replace(/^@/, '').toLowerCase().replace(/[^a-z0-9\u4e00-\u9fff]+/g, '');
+          const showHandle = rawHandle && normHandle && normHandle !== normAuthor;
+          const formattedHandle = showHandle ? (rawHandle.startsWith('@') ? rawHandle : `@${rawHandle}`) : '';
+          return `<div class="section-sub">${esc(prompt.author)}${formattedHandle ? ` · ${esc(formattedHandle)}` : ''}</div>`;
+        })()}
+      </div>
+      <div style="display:flex;gap:4px;flex-shrink:0;">
+        <button type="button" class="fav-btn ${isFav ? 'active' : ''}" data-fav="${esc(prompt.id)}" title="${esc(isFav ? t.btnFavorited : t.btnFavorite)}" aria-label="${esc(isFav ? t.btnFavorited : t.btnFavorite)}">${isFav ? '★' : '☆'}</button>
+        ${showClose ? `<button type="button" class="icon-btn" data-action="close-drawer" aria-label="${esc(t.btnClose)}" title="${esc(t.btnClose)}">✕</button>` : ''}
+      </div>
+    </div>
+    ${showClose ? bannerHtml : ''}
+    <div class="drawer-scroll">
+      <div class="inspector-body">
+        ${prompt.summary ? `<p class="inspector-quote">${esc(prompt.summary)}</p>` : ''}
+        <div class="use-grid">
+          ${prompt.whenToUse ? `<div class="use-box yes"><div class="use-box-label">${esc(t.whenToUse)}</div><div>${esc(prompt.whenToUse)}</div></div>` : ''}
+          ${prompt.avoidWhen ? `<div class="use-box no"><div class="use-box-label">${esc(t.avoidWhen)}</div><div>${esc(prompt.avoidWhen)}</div></div>` : ''}
+        </div>
+        ${varsHtml}
+        <div>
+          <div class="section-head" style="margin-bottom:4px;">
+            <h3 class="section-title">${esc(t.promptPreviewTitle)}</h3>
+            <span id="inspector-char-meter" class="char-meter">${esc(t.charsUnit(rendered.text.length))}</span>
+          </div>
+          <pre id="inspector-prompt-preview" class="opt-preview" style="max-height:none;">${highlightPromptHtml(rendered.text)}</pre>
+        </div>
+        ${anatomyHtml}
+        ${prompt.bestModels?.length ? `<div><h3 class="section-title" style="margin-bottom:4px;">${esc(t.bestModelsTitle)}</h3><div class="card-meta">${prompt.bestModels.map((m) => `<span class="meta-chip">${esc(m)}</span>`).join('')}</div></div>` : ''}
+        ${prompt.originNote || safeUrl ? `<div><h3 class="section-title" style="margin-bottom:4px;">${esc(t.originTitle)}</h3>${prompt.originNote ? `<div class="section-sub">${esc(prompt.originNote)}</div>` : ''}${safeUrl ? `<button type="button" class="link-btn" style="margin-top:4px;" data-open-url="${esc(safeUrl)}">${esc(t.openSourceLink)} ↗</button>` : ''}</div>` : ''}
+      </div>
+    </div>
+    <div class="drawer-footer">
+      <button type="button" class="btn btn-primary btn-sm" data-drawer-action="push">${esc(t.btnPushInput)}</button>
+      <button type="button" class="btn btn-sm" data-drawer-action="copy">${esc(state.copiedKey === 'drawer' ? t.btnCopied : t.btnCopy)}</button>
+      <button type="button" class="btn btn-sm" data-drawer-action="submit">${esc(t.btnPushSubmit)}</button>
+      <button type="button" class="btn btn-sm btn-ghost" data-drawer-action="studio">${esc(t.btnOpenStudio)}</button>
+      <button type="button" class="btn btn-sm btn-ghost" data-drawer-action="launch-claude">${esc(t.btnLaunchAgent)}</button>
+      <button type="button" class="btn btn-sm btn-ghost" data-drawer-action="fork">${esc(t.btnFork)}</button>
+      ${isCustom ? `<button type="button" class="btn btn-sm btn-ghost" data-drawer-action="edit">${esc(t.btnEdit)}</button><button type="button" class="btn btn-sm btn-danger" data-drawer-action="delete">${esc(t.btnDelete)}</button>` : ''}
+    </div>
+  `;
+}
+
+function getEffectiveDockedPrompt(filtered) {
+  if (!Array.isArray(filtered) || filtered.length === 0) return null;
+  const hit = filtered.find((p) => p.id === state.selectedPromptId);
+  return hit || filtered[0] || null;
+}
+
+function renderLibraryResultsInner(filtered) {
+  const t = tr();
+  const favSet = new Set(state.favorites);
+  const remainingCustom = Math.max(0, state.customTotal - state.customPrompts.length);
+  const remainingPack = Math.max(0, state.packTotal - state.packPrompts.length);
+  const selectedId = viewMode === 'tab' ? getEffectiveDockedPrompt(filtered)?.id || null : state.selectedPromptId;
+
+  const warningsHtml = [
+    ...(state.truncatedForIpc ? [t.packTruncatedNotice] : []),
+    ...state.packWarnings,
+  ]
+    .slice(0, 3)
+    .map((w) => `<div class="notice-bar">${esc(t.packWarningPrefix)} ${esc(w)}</div>`)
+    .join('');
+
+  const cardsHtml = filtered.length > 0
+    ? `<div class="cards-grid">${filtered
+        .map((p) => {
+          const src = getSourceMeta(p.sourceId);
+          const cm = getCategoryMeta(p.category);
+          const isFav = favSet.has(p.id);
+          const isSelected = selectedId === p.id;
+          return `
+            <article class="prompt-card ${isSelected ? 'selected' : ''}" data-card-id="${esc(p.id)}">
+              <div class="card-top">
+                <span class="src-badge src-${esc(p.sourceId)}">${esc(src.shortLabel || src.label)}</span>
+                <div style="display:flex;align-items:center;gap:4px;">
+                  <span class="meta-chip">${esc(cm.shortLabel || cm.label)}</span>
+                  <button type="button" class="fav-btn ${isFav ? 'active' : ''}" data-fav="${esc(p.id)}" aria-label="${esc(isFav ? t.btnFavorited : t.btnFavorite)}">${isFav ? '★' : '☆'}</button>
+                </div>
+              </div>
+              <button type="button" class="prompt-card-title-btn" data-open-prompt="${esc(p.id)}" aria-label="${esc(t.btnOpenPromptDetails(p.title))}">${highlightQuery(p.title, state.search)}</button>
+              <p class="card-summary">${highlightQuery(p.summary, state.search)}</p>
+              ${p.whenToUse ? `<p class="card-when">${esc(p.whenToUse)}</p>` : ''}
+              <div class="card-actions">
+                <button type="button" class="btn btn-card-push btn-sm" data-push-prompt="${esc(p.id)}">${esc(t.btnPushInput)}</button>
+                <button type="button" class="btn btn-ghost btn-sm" data-copy-prompt="${esc(p.id)}">${esc(state.copiedKey === `card:${p.id}` ? t.btnCopied : t.btnCopy)}</button>
+                <button type="button" class="btn btn-ghost btn-sm" data-open-prompt="${esc(p.id)}">${esc(t.btnLearn)}</button>
+                <span class="spacer"></span>
+                <span class="char-meter" title="${esc(t.charsUnit(p.prompt.length))}">${esc(t.charsUnit(p.prompt.length))}</span>
+              </div>
+            </article>
+          `;
+        })
+        .join('')}</div>`
+    : `<div class="panel-card empty-state">${esc(t.libraryEmpty)} <button type="button" class="link-btn" data-action="clear-filters">${esc(t.libraryClearFilters)}</button></div>`;
+
+  const loadMoreHtml = [
+    remainingCustom > 0 ? `<button type="button" class="btn btn-sm" data-load-more="custom">${esc(t.loadMore(remainingCustom))} (${esc(t.filterCustom)})</button>` : '',
+    remainingPack > 0 ? `<button type="button" class="btn btn-sm" data-load-more="pack">${esc(t.loadMore(remainingPack))} (${esc(t.btnImportExport)})</button>` : '',
+  ].filter(Boolean).join(' ');
+
+  return `
+    ${warningsHtml}
+    ${cardsHtml}
+    ${loadMoreHtml ? `<div class="btn-row" style="justify-content:center;">${loadMoreHtml}</div>` : ''}
+  `;
+}
+
+function patchLibraryResults() {
+  const t = tr();
+  const all = getAllPrompts();
+  const filtered = getFilteredPrompts();
+  const countEl = document.getElementById('library-count');
+  if (countEl) countEl.textContent = t.libraryCount(filtered.length, all.length);
+
+  const resEl = document.getElementById('library-results');
+  if (resEl) resEl.innerHTML = renderLibraryResultsInner(filtered);
+
+  if (viewMode === 'tab') {
+    const selected = getEffectiveDockedPrompt(filtered);
+    state.selectedPromptId = selected?.id || null;
+    const dockEl = document.getElementById('inspector-dock');
+    if (dockEl) dockEl.innerHTML = renderInspectorContentHtml(selected, { showClose: false, headingId: 'dock-inspector-title' });
+  }
+}
+
+function renderLibraryViewHtml() {
+  const t = tr();
+  const cat = getLocalizedData();
+  const all = getAllPrompts();
+  const filtered = getFilteredPrompts();
+  const favSet = new Set(state.favorites);
+  const customCount = all.filter((p) => p.sourceId === 'custom').length;
+
+  const catPills = [
+    { id: 'all', label: t.filterAll, count: all.length },
+    ...cat.categories.map((c) => ({ id: c.id, label: c.shortLabel || c.label, count: all.filter((p) => p.category === c.id).length })),
+    { id: 'favorites', label: t.filterFavorites, count: all.filter((p) => favSet.has(p.id)).length },
+    { id: 'custom', label: t.filterCustom, count: customCount },
+  ]
+    .map(
+      (item) =>
+        `<button type="button" class="pill-btn ${state.categoryFilter === item.id ? 'active' : ''}" data-cat="${esc(item.id)}">${esc(item.label)} <span class="pill-count">${item.count}</span></button>`
+    )
+    .join('');
+
+  const srcPills = [
+    { id: 'all', label: t.filterAll },
+    ...cat.sources.map((s) => ({ id: s.id, label: s.shortLabel || s.label })),
+  ]
+    .map(
+      (s) =>
+        `<button type="button" class="pill-btn ${state.sourceFilter === s.id ? 'active' : ''}" data-src="${esc(s.id)}">${esc(s.label)}</button>`
+    )
+    .join('');
+
+  const leftCol = `
+    <div class="col-stack">
+      <section class="panel-card filter-block">
+        <div class="search-bar">
+          <div class="search-input-wrap">
+            <input id="library-search" class="search-input" type="search" value="${esc(state.search)}" placeholder="${esc(t.librarySearchPlaceholder)}" />
+          </div>
+          <button type="button" class="btn btn-sm" data-action="new-prompt">+ ${esc(t.btnNewPrompt)}</button>
+          <button type="button" class="btn btn-sm" data-action="open-packs">${esc(t.btnImportExport)}</button>
+        </div>
+        <div class="filter-pills">${catPills}</div>
+        <div class="filter-source-head">
+          <span class="filter-rail-label">${esc(t.sourceFilterLabel)}</span>
+          <span id="library-count" class="section-sub">${esc(t.libraryCount(filtered.length, all.length))}</span>
+        </div>
+        <div class="source-row" aria-label="${esc(t.sourceFilterLabel)}">${srcPills}</div>
+      </section>
+      <div id="library-results" class="col-stack">${renderLibraryResultsInner(filtered)}</div>
+    </div>
+  `;
+
+  if (viewMode === 'tab') {
+    const selected = getEffectiveDockedPrompt(filtered);
+    state.selectedPromptId = selected?.id || null;
+    return `
+      <div class="library-layout">
+        ${leftCol}
+        <aside id="inspector-dock" class="panel-card inspector-dock" style="padding:0;overflow:hidden;display:flex;flex-direction:column;">
+          ${renderInspectorContentHtml(selected, { showClose: false, headingId: 'dock-inspector-title' })}
+        </aside>
+      </div>
+    `;
+  }
+
+  return leftCol;
+}
+
+function getPaletteItems() {
+  const q = state.paletteQuery.trim();
+  const all = getAllPrompts();
+  return q ? matchRelatedPrompts(q, all, { limit: 12 }).map((h) => h.prompt) : all.slice(0, 12);
+}
+
+function renderPaletteListInner(lockedId = '') {
+  const t = tr();
+  const q = state.paletteQuery.trim();
+  let items = getPaletteItems();
+  if (lockedId && !items.some((p) => p.id === lockedId)) {
+    const lockedPrompt = getPromptById(lockedId);
+    if (lockedPrompt) {
+      items = [...items.slice(0, Math.max(0, 11)), lockedPrompt];
+    }
+  }
+  const safeIdx = Math.min(state.paletteIndex, Math.max(0, items.length - 1));
+  state.paletteIndex = safeIdx;
+  state.paletteRenderedIds = items.map((p) => p.id);
+  if (items.length === 0) {
+    return `<div class="empty-state">${esc(t.paletteEmpty)}</div>`;
+  }
+  return items
+    .map((p, i) => {
+      const src = getSourceMeta(p.sourceId);
+      return `<button id="palette-item-${i}" type="button" role="option" aria-selected="${i === safeIdx ? 'true' : 'false'}" class="palette-item ${i === safeIdx ? 'active' : ''}" data-palette-pick="${esc(p.id)}" data-palette-idx="${i}">
+        <div class="palette-item-main">
+          <div class="palette-item-title">${highlightQuery(p.title, q)}</div>
+          <div class="palette-item-sub">${esc(p.whenToUse || p.summary)}</div>
+        </div>
+        <span class="src-badge src-${esc(p.sourceId)}">${esc(src.shortLabel || src.label)}</span>
+      </button>`;
+    })
+    .join('');
+}
+
+function patchPaletteList(lockedId = '') {
+  const listEl = document.getElementById('palette-list');
+  if (listEl) listEl.innerHTML = renderPaletteListInner(lockedId);
+  const input = document.getElementById('palette-input');
+  if (input) {
+    const active = listEl?.querySelector('.palette-item.active');
+    if (active?.id) input.setAttribute('aria-activedescendant', active.id);
+    else input.removeAttribute('aria-activedescendant');
+  }
+}
+
+function syncPaletteActiveItem() {
+  const listEl = document.getElementById('palette-list');
+  if (!listEl) return;
+  const buttons = listEl.querySelectorAll('.palette-item');
+  const focusInList = Boolean(document.activeElement?.closest?.('.palette-item'));
+  let activeId = '';
+  let activeBtn = null;
+  buttons.forEach((btn, idx) => {
+    const active = idx === state.paletteIndex;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-selected', active ? 'true' : 'false');
+    if (active) {
+      activeId = btn.id || '';
+      activeBtn = btn;
+      btn.scrollIntoView?.({ block: 'nearest' });
+    }
+  });
+  if (focusInList && activeBtn) {
+    activeBtn.focus();
+  }
+  const input = document.getElementById('palette-input');
+  if (input) {
+    if (activeId) input.setAttribute('aria-activedescendant', activeId);
+    else input.removeAttribute('aria-activedescendant');
+  }
+}
+
+function ensureOverlaySlots() {
+  if (!overlayRootEl) return;
+  for (const layer of OVERLAY_ORDER) {
+    if (!overlayRootEl.querySelector(`[data-layer="${layer}"]`)) {
+      const el = document.createElement('div');
+      el.className = 'overlay-layer';
+      el.dataset.layer = layer;
+      overlayRootEl.appendChild(el);
+    }
+  }
+}
+
+function isLayerOpen(layer) {
+  if (layer === 'drawer') return Boolean(state.drawerOpen && state.selectedPromptId && getPromptById(state.selectedPromptId));
+  if (layer === 'pack') return state.packModalOpen;
+  if (layer === 'editor') return Boolean(state.editorModal);
+  if (layer === 'palette') return state.paletteOpen;
+  if (layer === 'confirm') return Boolean(state.confirmModal);
+  return false;
+}
+
+function getTopOpenLayer() {
+  for (let i = state.overlayStack.length - 1; i >= 0; i--) {
+    const layer = state.overlayStack[i];
+    if (isLayerOpen(layer)) return layer;
+  }
+  for (let i = OVERLAY_ORDER.length - 1; i >= 0; i--) {
+    if (isLayerOpen(OVERLAY_ORDER[i])) return OVERLAY_ORDER[i];
+  }
+  return null;
+}
+
+function syncOverlayStackZIndex() {
+  state.overlayStack.forEach((layer, idx) => {
+    const bd = overlayRootEl?.querySelector(`[data-layer="${layer}"] .backdrop`);
+    if (bd) bd.style.zIndex = String(60 + idx * 4);
+  });
+}
+
+function setElementInert(el, inert) {
+  if (!el) return;
+  if ('inert' in el) el.inert = inert;
+  if (inert) {
+    el.setAttribute('inert', '');
+    el.setAttribute('aria-hidden', 'true');
+  } else {
+    el.removeAttribute('inert');
+    el.removeAttribute('aria-hidden');
+  }
+}
+
+function syncOverlayInertness() {
+  const top = getTopOpenLayer();
+  setElementInert(appEl, Boolean(top));
+  document.body?.classList.toggle('overlay-open', Boolean(top));
+  for (const layer of OVERLAY_ORDER) {
+    const slot = overlayRootEl?.querySelector(`[data-layer="${layer}"]`);
+    if (slot) setElementInert(slot, Boolean(top && layer !== top));
+  }
+}
+
+function focusInitialForLayer(layer) {
+  if (layer === 'palette') {
+    syncPaletteActiveItem();
+    const input = document.getElementById('palette-input');
+    input?.focus();
+    input?.setSelectionRange(input.value.length, input.value.length);
+  } else if (layer === 'editor') {
+    document.getElementById('ed-title')?.focus();
+  } else if (layer === 'pack') {
+    document.getElementById('pack-export-btn')?.focus();
+  } else if (layer === 'confirm') {
+    document.getElementById('confirm-cancel-btn')?.focus();
+  } else if (layer === 'drawer') {
+    const slot = overlayRootEl?.querySelector('[data-layer="drawer"]');
+    slot?.querySelector('[data-action="close-drawer"]')?.focus();
+  }
+}
+
+function renderLayer(layer) {
+  ensureOverlaySlots();
+  const slot = overlayRootEl?.querySelector(`[data-layer="${layer}"]`);
+  if (!slot) return;
+  const t = tr();
+
+  if (layer === 'drawer') {
+    const prompt = state.drawerOpen && state.selectedPromptId ? getPromptById(state.selectedPromptId) : null;
+    slot.innerHTML = prompt
+      ? `<div class="backdrop layer-drawer" data-overlay-close="drawer">
+          <aside class="drawer-sheet" role="dialog" aria-modal="true" aria-labelledby="drawer-inspector-title">
+            ${renderInspectorContentHtml(prompt, { showClose: true, headingId: 'drawer-inspector-title' })}
+          </aside>
+        </div>`
+      : '';
+  } else if (layer === 'pack') {
+    const warningsBox = state.packModalWarnings.length > 0
+      ? `<div class="pack-warnings-box">${state.packModalWarnings.slice(0, 4).map((w) => `<div>${esc(w)}</div>`).join('')}</div>`
+      : '';
+    slot.innerHTML = state.packModalOpen
+      ? `<div class="backdrop centered layer-pack" data-overlay-close="pack">
+          <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="pack-modal-title">
+            <div class="drawer-head">
+              <h2 id="pack-modal-title" class="card-title">${esc(t.packModalTitle)}</h2>
+              <button type="button" class="icon-btn" data-action="close-packs" aria-label="${esc(t.btnClose)}">✕</button>
+            </div>
+            <div class="modal-body">
+              <div>
+                <h3 class="section-title" style="margin-bottom:4px;">${esc(t.packExportTitle)}</h3>
+                <p class="section-sub" style="margin-bottom:7px;">${esc(t.packExportHint)}</p>
+                <button id="pack-export-btn" type="button" class="btn btn-sm" data-action="export-pack">${esc(t.btnExportJson)} (${state.customTotal || state.customPrompts.length})</button>
+              </div>
+              <div style="border-top:1px solid var(--line);padding-top:10px;">
+                <h3 class="section-title" style="margin-bottom:4px;">${esc(t.packImportTitle)}</h3>
+                <p class="section-sub" style="margin-bottom:6px;">${esc(t.packImportHint)}</p>
+                <textarea id="pack-import-json" class="form-textarea" placeholder="${esc(t.packImportPlaceholder)}"></textarea>
+                <div id="pack-warnings-slot">${warningsBox}</div>
+                <div class="btn-row">
+                  <button type="button" class="btn btn-sm" data-action="trigger-pack-file">${esc(t.btnChooseFile)}</button>
+                  <input id="pack-file-input" type="file" accept=".json,application/json" class="sr-only" tabindex="-1" aria-hidden="true" />
+                  <span class="spacer"></span>
+                  <button type="button" class="btn btn-primary btn-sm" data-action="submit-import-pack">${esc(t.btnImportJson)}</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>`
+      : '';
+  } else if (layer === 'editor') {
+    if (!state.editorModal) {
+      slot.innerHTML = '';
+    } else {
+      const ed = state.editorModal;
+      const p = ed.prompt || {};
+      const cat = getLocalizedData();
+      slot.innerHTML = `<div class="backdrop centered layer-editor" data-overlay-close="editor">
+        <form id="custom-prompt-form" class="modal-card" role="dialog" aria-modal="true" aria-labelledby="editor-modal-title">
+          <div class="drawer-head">
+            <h2 id="editor-modal-title" class="card-title">${esc(ed.mode === 'edit' ? t.modalEditTitle : t.modalCreateTitle)}</h2>
+            <button type="button" class="icon-btn" data-action="close-editor" aria-label="${esc(t.btnClose)}">✕</button>
+          </div>
+          <div class="modal-body">
+            <div class="var-field">
+              <label for="ed-title">${esc(t.fieldTitle)}</label>
+              <input id="ed-title" class="var-input" name="title" required maxlength="160" value="${esc(p.title || '')}" />
+            </div>
+            <div class="use-grid">
+              <div class="var-field">
+                <label for="ed-id">${esc(t.fieldId)}</label>
+                <input id="ed-id" class="var-input" name="id" maxlength="96" value="${esc(p.id || '')}" ${ed.mode === 'edit' ? 'readonly' : ''} placeholder="my-review-checklist" />
+              </div>
+              <div class="var-field">
+                <label for="ed-cat">${esc(t.fieldCategory)}</label>
+                <select id="ed-cat" class="var-input" name="category">
+                  ${SCENARIO_IDS.map((cid) => {
+                    const m = cat.categories.find((c) => c.id === cid);
+                    return `<option value="${esc(cid)}" ${(p.category || 'build-code') === cid ? 'selected' : ''}>${esc(m?.label || cid)}</option>`;
+                  }).join('')}
+                </select>
+              </div>
+            </div>
+            <div class="var-field">
+              <label for="ed-summary">${esc(t.fieldSummary)}</label>
+              <textarea id="ed-summary" class="form-textarea" style="min-height:56px;" rows="2" name="summary" maxlength="400">${esc(p.summary || '')}</textarea>
+            </div>
+            <div class="use-grid">
+              <div class="var-field">
+                <label for="ed-when">${esc(t.fieldWhenToUse)}</label>
+                <textarea id="ed-when" class="form-textarea" style="min-height:56px;" rows="2" name="whenToUse" maxlength="600">${esc(p.whenToUse || '')}</textarea>
+              </div>
+              <div class="var-field">
+                <label for="ed-avoid">${esc(t.fieldAvoidWhen)}</label>
+                <textarea id="ed-avoid" class="form-textarea" style="min-height:56px;" rows="2" name="avoidWhen" maxlength="500">${esc(p.avoidWhen || '')}</textarea>
+              </div>
+            </div>
+            <div class="var-field">
+              <label for="ed-tags">${esc(t.fieldTags)}</label>
+              <textarea id="ed-tags" class="form-textarea" style="min-height:36px;padding:6px 8px;" rows="1" name="tags" placeholder="review, checklist, backend">${esc((p.tags || []).join(', '))}</textarea>
+            </div>
+            <div class="var-field">
+              <label for="ed-prompt">${esc(t.fieldPrompt)}</label>
+              <textarea id="ed-prompt" class="form-textarea" name="prompt" required>${esc(p.prompt || '')}</textarea>
+            </div>
+          </div>
+          <div class="drawer-footer" style="justify-content:flex-end;">
+            <button type="button" class="btn btn-sm" data-action="close-editor">${esc(t.btnCancel)}</button>
+            <button type="submit" class="btn btn-primary btn-sm">${esc(t.btnSave)}</button>
+          </div>
+        </form>
+      </div>`;
+    }
+  } else if (layer === 'palette') {
+    slot.innerHTML = state.paletteOpen
+      ? `<div class="backdrop centered layer-palette" data-overlay-close="palette">
+          <div class="modal-card" role="dialog" aria-modal="true" aria-label="${esc(t.searchTooltip)}">
+            <div style="padding:10px 12px;border-bottom:1px solid var(--line);">
+              <input id="palette-input" class="search-input" type="search" value="${esc(state.paletteQuery)}" placeholder="${esc(t.palettePlaceholder)}" autocomplete="off" />
+            </div>
+            <div id="palette-list" class="palette-list" role="listbox">${renderPaletteListInner()}</div>
+            <div class="drawer-footer" style="justify-content:space-between;padding:7px 12px;">
+              <span class="section-sub">${esc(t.paletteHint)}</span>
+              <button type="button" class="btn btn-sm btn-ghost" data-action="close-palette">${esc(t.btnClose)}</button>
+            </div>
+          </div>
+        </div>`
+      : '';
+  } else if (layer === 'confirm') {
+    const cm = state.confirmModal;
+    slot.innerHTML = cm
+      ? `<div class="backdrop centered layer-confirm" data-overlay-close="confirm">
+          <div class="modal-card confirm-card" role="alertdialog" aria-modal="true" aria-labelledby="confirm-modal-title">
+            <div class="drawer-head">
+              <h2 id="confirm-modal-title" class="card-title">${esc(cm.title)}</h2>
+            </div>
+            <div class="modal-body">
+              <p class="section-sub" style="font-size:12px;color:var(--ink-2);">${esc(cm.body)}</p>
+            </div>
+            <div class="drawer-footer" style="justify-content:flex-end;">
+              <button id="confirm-cancel-btn" type="button" class="btn btn-sm" data-action="close-confirm">${esc(t.btnCancel)}</button>
+              <button id="confirm-accept-btn" type="button" class="btn btn-danger btn-sm" data-action="accept-confirm">${esc(cm.confirmLabel)}</button>
+            </div>
+          </div>
+        </div>`
+      : '';
+  }
+}
+
+function openLayer(layer, openerEl = document.activeElement) {
+  state.overlayFocusReturn.set(layer, openerEl || null);
+  state.overlayStack = [...state.overlayStack.filter((l) => l !== layer), layer];
+  renderLayer(layer);
+  syncOverlayStackZIndex();
+  syncOverlayInertness();
+  if (getTopOpenLayer() === layer) focusInitialForLayer(layer);
+}
+
+function closeLayer(layer) {
+  if (layer === 'drawer') state.drawerOpen = false;
+  else if (layer === 'pack') {
+    state.packModalOpen = false;
+    state.packModalSessionSeq++;
+    pendingRetrySavePayload = null;
+  } else if (layer === 'editor') state.editorModal = null;
+  else if (layer === 'palette') {
+    state.paletteOpen = false;
+    state.paletteComposing = false;
+  } else if (layer === 'confirm') state.confirmModal = null;
+
+  state.overlayStack = state.overlayStack.filter((l) => l !== layer);
+  renderLayer(layer);
+  syncOverlayStackZIndex();
+  syncOverlayInertness();
+
+  const restore = state.overlayFocusReturn.get(layer);
+  state.overlayFocusReturn.delete(layer);
+  try {
+    if (restore && document.contains(restore) && !restore.closest?.('[inert]')) {
+      restore.focus();
+    } else {
+      const nextTop = getTopOpenLayer();
+      if (nextTop) focusInitialForLayer(nextTop);
+    }
+  } catch {
+    // ignore focus restore errors
+  }
+}
+
+function renderAllOverlaysPreservingOpen() {
+  ensureOverlaySlots();
+  for (const layer of OVERLAY_ORDER) {
+    renderLayer(layer);
+  }
+  syncOverlayStackZIndex();
+  syncOverlayInertness();
+}
+
+function renderBootstrapErrorHtml() {
+  const t = tr();
+  return `
+    <div class="panel-card bootstrap-error-card">
+      <h1 class="card-title">${esc(t.appName)}</h1>
+      <p class="section-sub">${esc(state.bootstrapError)}</p>
+      <button type="button" class="btn btn-primary btn-sm" data-action="retry-bootstrap">${esc(t.btnRetry)}</button>
+    </div>
+  `;
+}
+
+function renderApp({ preserveOverlays = true } = {}) {
+  syncDocumentLang();
+  applyTheme();
+  if (state.bootstrapError) {
+    appEl.innerHTML = `<div class="shell">${renderTopbarHtml()}<main class="main">${renderBootstrapErrorHtml()}</main></div>`;
+    syncOverlayInertness();
+    return;
+  }
+  const mainHtml = state.tab === 'studio' ? renderStudioViewHtml() : renderLibraryViewHtml();
+  appEl.innerHTML = `<div class="shell">${renderTopbarHtml()}<main class="main">${mainHtml}</main></div>`;
+  if (state.tab === 'studio') {
+    syncGhostCaretAndDom();
+  }
+  if (!preserveOverlays) renderAllOverlaysPreservingOpen();
+  else syncOverlayInertness();
+}
+
+function openPromptInspector(id, openerEl = document.activeElement) {
+  state.selectedPromptId = id;
+  if (viewMode === 'tab' && state.tab === 'library') {
+    state.drawerOpen = false;
+    renderLayer('drawer');
+    patchLibraryResults();
+    syncOverlayInertness();
+  } else {
+    state.drawerOpen = true;
+    openLayer('drawer', openerEl);
+  }
+}
+
+function openEditorModal(mode, prompt = {}, openerEl = document.activeElement) {
+  const applyOpen = () => {
+    const p = prompt || {};
+    const initialValues = {
+      title: String(p.title || ''),
+      category: String(p.category || 'build-code'),
+      summary: String(p.summary || ''),
+      whenToUse: String(p.whenToUse || ''),
+      avoidWhen: String(p.avoidWhen || ''),
+      tagsText: (p.tags || []).join(', '),
+      prompt: String(p.prompt || ''),
+    };
+    state.editorModal = {
+      sessionId: ++state.editorSessionSeq,
+      editSeq: 0,
+      mode,
+      prompt: p,
+      dirty: false,
+      initialValues,
+    };
+    openLayer('editor', openerEl);
+  };
+
+  if (state.editorModal?.dirty) {
+    const t = tr();
+    state.confirmModal = {
+      title: t.discardEditorTitle,
+      body: t.discardEditorBody,
+      confirmLabel: t.btnDiscard,
+      onConfirm: async () => {
+        closeLayer('confirm');
+        applyOpen();
+      },
+    };
+    openLayer('confirm', openerEl);
+    return;
+  }
+
+  applyOpen();
+}
+
+async function refreshFirstCustomPage() {
+  const limit = Math.min(50, Math.max(20, state.customPrompts.length));
+  const res = await callWorker('atlas.listPromptsPage', { source: 'custom', offset: 0, limit });
+  if (!res?.ok || !Array.isArray(res.items)) return { ok: false, error: res?.error || 'page_failed' };
+  reconcileCustomPrompts(res.items, { isPartialPage: res.hasMore === true });
+  if (Number.isFinite(res.total)) state.customTotal = res.total;
+  state.customStorageUnavailable = false;
+  state.customListStale = false;
+  return { ok: true, items: res.items, total: state.customTotal };
+}
+
+async function fetchAllCustomPrompts() {
+  const collected = new Map();
+  let offset = 0;
+  let initialTotal = null;
+  let initialRevision = null;
+  for (let guard = 0; guard < 100; guard++) {
+    const res = await callWorker('atlas.listPromptsPage', { source: 'custom', offset, limit: 50 });
+    if (!res?.ok || !Array.isArray(res.items)) return { ok: false, error: res?.error || 'page_failed' };
+    if (!Number.isFinite(res.total)) return { ok: false, error: 'missing_total' };
+    const hasRev = typeof res.revision === 'string' && res.revision.length > 0;
+    if (res.hasMore && !isPreviewMode && !hasRev) {
+      return { ok: false, error: 'snapshot_changed' };
+    }
+    if (initialTotal === null) {
+      initialTotal = res.total;
+      initialRevision = hasRev ? res.revision : null;
+    } else if (res.total !== initialTotal || (!isPreviewMode && (!hasRev || res.revision !== initialRevision)) || (initialRevision !== null && res.revision !== initialRevision)) {
+      return { ok: false, error: 'snapshot_changed' };
+    }
+    if (res.items.length === 0) break;
+    for (const item of res.items) {
+      if (!item?.id) continue;
+      if (collected.has(item.id)) return { ok: false, error: 'duplicate_item' };
+      collected.set(item.id, item);
+    }
+    offset += res.items.length;
+    if (!res.hasMore || collected.size >= initialTotal) break;
+  }
+  if (initialTotal === null || collected.size !== initialTotal) {
+    return { ok: false, error: 'incomplete', got: collected.size, total: initialTotal ?? state.customTotal };
+  }
+  const nextList = [...collected.values()];
+  reconcileCustomPrompts(nextList);
+  state.customTotal = initialTotal;
+  state.customStorageUnavailable = false;
+  state.customListStale = false;
+  return { ok: true, prompts: nextList, total: initialTotal };
+}
+
+let pendingRetrySavePayload = null;
+let exportRequestSeq = 0;
+
+function patchPackWarnings() {
+  const slot = document.getElementById('pack-warnings-slot');
+  if (!slot) return;
+  const t = tr();
+  const retryBtn = pendingRetrySavePayload
+    ? `<button id="pack-retry-save-btn" type="button" class="btn btn-primary btn-sm" style="margin-top:6px;align-self:flex-start;" data-action="retry-save-export">${esc(t.btnSaveJsonNow)}</button>`
+    : '';
+  slot.innerHTML = state.packModalWarnings.length > 0 || retryBtn
+    ? `<div class="pack-warnings-box">${state.packModalWarnings.slice(0, 4).map((w) => `<div>${esc(w)}</div>`).join('')}${retryBtn}</div>`
+    : '';
+}
+
+async function invokeSaveAs(payload, packSession = state.packModalSessionSeq, reqSeq = exportRequestSeq) {
+  const t = tr();
+  try {
+    const res = await api.files.saveAs({
+      suggestedName: 'prompt-atlas-custom-pack.json',
+      mimeType: 'application/json',
+      data: payload,
+    });
+    if (packSession !== state.packModalSessionSeq || reqSeq !== exportRequestSeq) return;
+    pendingRetrySavePayload = null;
+    if (res?.status === 'saved') {
+      if (state.packModalOpen) patchPackWarnings();
+      showToast(t.toastExported, 'success');
+    } else if (res?.status === 'cancelled') {
+      if (state.packModalOpen) patchPackWarnings();
+      return;
+    } else {
+      showToast(t.errExportFailed(res?.status || 'save_failed'), 'error');
+    }
+  } catch (err) {
+    if (packSession !== state.packModalSessionSeq || reqSeq !== exportRequestSeq) {
+      return;
+    }
+    const msg = String(err?.message || err?.code || 'save_error');
+    if (/activat|gesture|click/i.test(msg)) {
+      pendingRetrySavePayload = payload;
+      if (state.packModalOpen) {
+        state.packModalWarnings = [t.errExportFailed(msg)];
+        patchPackWarnings();
+        document.getElementById('pack-retry-save-btn')?.focus();
+      }
+      showToast(t.errExportFailed(msg), 'neutral', {
+        actionLabel: state.packModalOpen ? '' : t.btnSaveJsonNow,
+        onAction: state.packModalOpen ? null : () => invokeSaveAs(payload, packSession, reqSeq),
+        ms: 8000,
+      });
+    } else {
+      pendingRetrySavePayload = null;
+      showToast(t.errExportFailed(msg), 'error');
+    }
+  }
+}
+
+function deliverExportPayload(payload) {
+  const t = tr();
+  const blob = new Blob([payload], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'prompt-atlas-custom-pack.json';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+  showToast(t.toastExported, 'success');
+}
+
+async function handleExportPack() {
+  const t = tr();
+  const packSession = state.packModalSessionSeq;
+  const reqSeq = ++exportRequestSeq;
+  pendingRetrySavePayload = null;
+  state.packModalWarnings = [];
+  if (state.packModalOpen) patchPackWarnings();
+
+  let promptsToExport = state.customPrompts;
+  const mustFetch =
+    !isPreviewMode ||
+    state.customStorageUnavailable ||
+    state.customListStale ||
+    state.customPrompts.length < state.customTotal;
+
+  if (mustFetch) {
+    try {
+      const full = await fetchAllCustomPrompts();
+      if (!full.ok) {
+        if (full.error === 'storage_read_failed') {
+          showToast(t.errExportUnavailable, 'error');
+        } else if (full.error === 'snapshot_changed' || full.error === 'duplicate_item') {
+          showToast(t.errExportSnapshotChanged, 'error');
+        } else if (full.error === 'incomplete') {
+          showToast(t.errExportIncomplete(full.got, full.total), 'error');
+        } else {
+          showToast(t.errExportFailed(full.error), 'error');
+        }
+        return;
+      }
+      promptsToExport = full.prompts;
+    } catch (err) {
+      showToast(t.errExportFailed(err?.message), 'error');
+      return;
+    }
+  }
+
+  const payload = JSON.stringify(
+    {
+      name: 'Prompt Atlas Custom Pack',
+      exportedAt: new Date().toISOString(),
+      prompts: promptsToExport,
+    },
+    null,
+    2
+  );
+
+  if (api?.files?.saveAs) {
+    await invokeSaveAs(payload, packSession, reqSeq);
+    return;
+  }
+
+  deliverExportPayload(payload);
+}
+
+async function handleImportPackFromText(rawText) {
+  const t = tr();
+  exportRequestSeq++;
+  pendingRetrySavePayload = null;
+  if (state.packModalOpen) patchPackWarnings();
+  if (!String(rawText ?? '').trim()) {
+    showToast(t.emptyImportJson, 'error');
+    return;
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(rawText);
+  } catch (err) {
+    showToast(t.errGeneric(`JSON: ${err.message}`), 'error');
+    return;
+  }
+
+  let serializedBytes = 0;
+  try {
+    serializedBytes = utf8ByteLength(JSON.stringify(parsed));
+  } catch (err) {
+    showToast(t.errGeneric(`JSON: ${err.message}`), 'error');
+    return;
+  }
+  if (serializedBytes > MAX_IPC_IMPORT_BYTES) {
+    showToast(t.errPackTooLarge(serializedBytes, MAX_IPC_IMPORT_BYTES), 'error');
+    return;
+  }
+
+  let res;
+  try {
+    res = await callWorker('atlas.importPack', { pack: parsed });
+  } catch (err) {
+    showToast(t.errGeneric(err?.code || err?.message), 'error');
+    return;
+  }
+
+  if (res?.ok) {
+    const affected = Array.isArray(res.affectedIds)
+      ? res.affectedIds
+      : [];
+    clearVarCache(affected);
+
+    let refreshFailed = false;
+    if (Array.isArray(res.customPrompts)) {
+      reconcileCustomPrompts(res.customPrompts);
+      state.customTotal = Number.isFinite(res.customTotal) ? res.customTotal : res.customPrompts.length;
+      state.customStorageUnavailable = false;
+      state.customListStale = false;
+    } else if (res.reloadRequired) {
+      if (Number.isFinite(res.customTotal)) state.customTotal = res.customTotal;
+      try {
+        const ref = await refreshFirstCustomPage();
+        if (!ref.ok) {
+          refreshFailed = true;
+        } else {
+          // Ensure any affected records outside page 0 (e.g., long54) are freshly fetched or dropped from stale cache.
+          const returnedIds = new Set(ref.items.map((p) => p?.id).filter(Boolean));
+          const offPageAffected = affected.filter((id) => !returnedIds.has(id) && state.customPrompts.some((p) => p.id === id));
+          if (offPageAffected.length > 0) {
+            const refreshedExtras = [];
+            for (const id of offPageAffected) {
+              try {
+                const got = await callWorker('atlas.getPrompt', { id });
+                if (got?.ok && got.prompt) refreshedExtras.push(got.prompt);
+                else {
+                  state.customListStale = true;
+                  refreshFailed = true;
+                }
+              } catch {
+                state.customListStale = true;
+                refreshFailed = true;
+              }
+            }
+            if (refreshedExtras.length > 0) {
+              reconcileCustomPrompts(refreshedExtras, { isPartialPage: true });
+            }
+          }
+        }
+      } catch {
+        refreshFailed = true;
+      }
+      if (refreshFailed) state.customListStale = true;
+    }
+
+    const warnings = Array.isArray(res.warnings) ? [...res.warnings] : [];
+    if (refreshFailed) warnings.push(t.errImportRefreshFailed);
+    state.packModalWarnings = warnings;
+    if (warnings.length > 0) {
+      patchPackWarnings();
+      showToast(refreshFailed ? t.errImportRefreshFailed : t.packWarningsSummary(warnings.length, warnings[0]), refreshFailed ? 'error' : 'neutral', { ms: 5500 });
+    } else {
+      closeLayer('pack');
+      showToast(t.toastImported(res.added || 0, res.updated || 0, res.skipped || 0), 'success');
+    }
+    if (state.tab === 'library') patchLibraryResults();
+    else updateStudioDerivedPanels();
+  } else {
+    state.packModalWarnings = Array.isArray(res?.warnings) ? res.warnings : [];
+    if (state.packModalOpen) patchPackWarnings();
+    showToast(translateWorkerError(res).msg, 'error');
+  }
+}
+
+async function bootstrap() {
+  const t = tr();
+  state.bootstrapError = null;
+  try {
+    const data = await callWorker('atlas.bootstrap', {});
+    if (!data) throw new Error('empty_bootstrap');
+    if (data.settings) {
+      state.settings = { ...state.settings, ...data.settings };
+      state.optimizerStyle = state.settings.defaultStyle || 'claude-xml';
+    }
+    if (data.capabilities) state.capabilities = data.capabilities;
+    applyIncomingTargets(data.workspace || null, data.targets, data.seq, { fromBootstrap: true });
+    state.customPrompts = Array.isArray(data.customPrompts) ? data.customPrompts : [];
+    state.customTotal = Number.isFinite(data.customTotal) ? data.customTotal : state.customPrompts.length;
+    state.customStorageUnavailable = Boolean(data.customStorageUnavailable);
+    state.customListStale = false;
+    state.packPrompts = Array.isArray(data.packPrompts) ? data.packPrompts : [];
+    state.packTotal = Number.isFinite(data.packTotal) ? data.packTotal : state.packPrompts.length;
+    state.packWarnings = Array.isArray(data.packWarnings) ? data.packWarnings : [];
+    state.truncatedForIpc = Boolean(data.truncatedForIpc);
+    state.favorites = Array.isArray(data.favorites) ? data.favorites : [];
+    state.recents = Array.isArray(data.recents) ? data.recents : [];
+    renderApp({ preserveOverlays: false });
+  } catch (err) {
+    state.bootstrapError = t.errBootstrapFailed(err?.code || err?.message);
+    renderApp({ preserveOverlays: true });
+  }
+}
+
+function getFocusableElements(container) {
+  if (!container) return [];
+  return [...container.querySelectorAll('button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])')].filter(
+    (el) => !el.hidden && !el.closest('[hidden], [inert]') && !el.classList?.contains('sr-only') && el.style?.display !== 'none'
+  );
+}
+
+// Event delegation on document keeps listeners lightweight across targeted & full renders.
+document.addEventListener('click', async (ev) => {
+  const target = ev.target instanceof Element ? ev.target : null;
+  if (!target) return;
+
+  if (target.dataset?.overlayClose) {
+    const layer = target.dataset.overlayClose;
+    if (layer === getTopOpenLayer()) closeLayer(layer);
+    return;
+  }
+
+  const tabBtn = target.closest('[data-tab]');
+  if (tabBtn) {
+    state.tab = tabBtn.dataset.tab;
+    renderApp({ preserveOverlays: true });
+    return;
+  }
+
+  const catBtn = target.closest('[data-cat]');
+  if (catBtn) {
+    state.categoryFilter = catBtn.dataset.cat;
+    renderApp({ preserveOverlays: true });
+    return;
+  }
+
+  const srcBtn = target.closest('[data-src]');
+  if (srcBtn) {
+    state.sourceFilter = srcBtn.dataset.src;
+    renderApp({ preserveOverlays: true });
+    return;
+  }
+
+  const optStyleBtn = target.closest('[data-opt-style]');
+  if (optStyleBtn) {
+    state.optimizerStyle = optStyleBtn.dataset.optStyle;
+    invalidateAiPolish();
+    updateStudioDerivedPanels();
+    return;
+  }
+
+  const optViewBtn = target.closest('[data-opt-view]');
+  if (optViewBtn) {
+    state.optimizerView = optViewBtn.dataset.optView;
+    updateStudioDerivedPanels();
+    return;
+  }
+
+  const dimBtn = target.closest('[data-insert-dim]');
+  if (dimBtn) {
+    const dimId = dimBtn.dataset.insertDim;
+    const clause = getDimensionClause(dimId, state.ghost.draft, { lang: currentLang() });
+    if (clause) {
+      const next = `${state.ghost.draft}${clause}`;
+      bumpDraftRevision();
+      state.ghost = clearGhostUndo(updateGhostDraft(state.ghost, next, computeGhostSuggestions(next, { lang: currentLang() })));
+      const ta = document.getElementById('studio-draft');
+      if (ta) {
+        ta.value = next;
+        ta.focus();
+        ta.setSelectionRange(next.length, next.length);
+      }
+      updateStudioDerivedPanels();
+    }
+    return;
+  }
+
+  const favBtn = target.closest('[data-fav]');
+  if (favBtn) {
+    ev.stopPropagation();
+    const id = favBtn.dataset.fav;
+    try {
+      const res = await callWorker('atlas.toggleFavorite', { id });
+      if (res?.ok) {
+        state.favorites = res.favorites;
+        const isFav = state.favorites.includes(id);
+        const t = tr();
+        document.querySelectorAll('[data-fav]').forEach((btn) => {
+          if (btn.dataset.fav !== id) return;
+          btn.classList.toggle('active', isFav);
+          btn.textContent = isFav ? '★' : '☆';
+          btn.setAttribute('aria-label', isFav ? t.btnFavorited : t.btnFavorite);
+          if (btn.hasAttribute('title')) btn.setAttribute('title', isFav ? t.btnFavorited : t.btnFavorite);
+        });
+        if (state.tab === 'library') {
+          const all = getAllPrompts();
+          const favCountEl = document.querySelector('[data-cat="favorites"] .pill-count');
+          if (favCountEl) {
+            const favSet = new Set(state.favorites);
+            favCountEl.textContent = String(all.filter((p) => favSet.has(p.id)).length);
+          }
+          if (state.categoryFilter === 'favorites') patchLibraryResults();
+        }
+      } else {
+        showToast(translateWorkerError(res).msg, 'error');
+      }
+    } catch (err) {
+      showToast(tr().errGeneric(err?.code || err?.message), 'error');
+    }
+    return;
+  }
+
+  const pushCardBtn = target.closest('[data-push-prompt]');
+  if (pushCardBtn) {
+    ev.stopPropagation();
+    const p = getPromptById(pushCardBtn.dataset.pushPrompt);
+    if (p) await pushPrompt(getRenderedPrompt(p).text, { enter: false, promptId: p.id, title: p.title });
+    return;
+  }
+
+  const copyCardBtn = target.closest('[data-copy-prompt]');
+  if (copyCardBtn) {
+    ev.stopPropagation();
+    const p = getPromptById(copyCardBtn.dataset.copyPrompt);
+    if (p) await copyPrompt(getRenderedPrompt(p).text, p.id, p.title, `card:${p.id}`);
+    return;
+  }
+
+  const applyBtn = target.closest('[data-apply-prompt]');
+  if (applyBtn) {
+    ev.stopPropagation();
+    const p = getPromptById(applyBtn.dataset.applyPrompt);
+    if (p) {
+      const next = state.ghost.draft.trim() ? `${state.ghost.draft.trim()}\n\n${p.prompt}` : p.prompt;
+      bumpDraftRevision();
+      state.ghost = clearGhostUndo(updateGhostDraft(state.ghost, next, computeGhostSuggestions(next, { lang: currentLang() })));
+      const ta = document.getElementById('studio-draft');
+      if (ta) {
+        ta.value = next;
+        ta.focus();
+      }
+      updateStudioDerivedPanels();
+      showToast(tr().toastDraftLoaded, 'neutral');
+    }
+    return;
+  }
+
+  const openPromptBtn = target.closest('[data-open-prompt]');
+  if (openPromptBtn) {
+    openPromptInspector(openPromptBtn.dataset.openPrompt, openPromptBtn);
+    return;
+  }
+
+  const palPick = target.closest('[data-palette-pick]');
+  if (palPick) {
+    const id = palPick.dataset.palettePick;
+    const opener = state.overlayFocusReturn.get('palette') || document.activeElement;
+    closeLayer('palette');
+    openPromptInspector(id, opener);
+    return;
+  }
+
+  const loadMoreBtn = target.closest('[data-load-more]');
+  if (loadMoreBtn) {
+    const source = loadMoreBtn.dataset.loadMore;
+    const offset = source === 'pack' ? state.packPrompts.length : state.customPrompts.length;
+    try {
+      const res = await callWorker('atlas.listPromptsPage', { source, offset, limit: 20 });
+      if (res?.ok && Array.isArray(res.items)) {
+        if (source === 'pack') {
+          const seen = new Set(state.packPrompts.map((x) => x.id));
+          state.packPrompts = [...state.packPrompts, ...res.items.filter((x) => !seen.has(x.id))];
+          state.packTotal = res.total;
+        } else {
+          const seen = new Set(state.customPrompts.map((x) => x.id));
+          state.customPrompts = [...state.customPrompts, ...res.items.filter((x) => !seen.has(x.id))];
+          state.customTotal = res.total;
+        }
+        patchLibraryResults();
+      } else {
+        showToast(translateWorkerError(res).msg, 'error');
+      }
+    } catch (err) {
+      showToast(tr().errGeneric(err?.code || err?.message), 'error');
+    }
+    return;
+  }
+
+  const openUrlBtn = target.closest('[data-open-url]');
+  if (openUrlBtn) {
+    const url = fmtSafeUrl(openUrlBtn.dataset.openUrl);
+    if (!url) return;
+    if (api?.shell?.openExternal) {
+      await api.shell.openExternal(url).catch(() => {});
+    } else {
+      window.open(url, '_blank', 'noopener,noreferrer');
+    }
+    return;
+  }
+
+  const drawerActBtn = target.closest('[data-drawer-action]');
+  if (drawerActBtn) {
+    const isInDocked = Boolean(drawerActBtn.closest('#inspector-dock'));
+    const prompt = isInDocked && viewMode === 'tab' && state.tab === 'library'
+      ? getEffectiveDockedPrompt(getFilteredPrompts())
+      : getPromptById(state.selectedPromptId);
+    if (!prompt) return;
+    const act = drawerActBtn.dataset.drawerAction;
+    const rendered = getRenderedPrompt(prompt).text;
+    const t = tr();
+
+    if (act === 'push') await pushPrompt(rendered, { enter: false, promptId: prompt.id, title: prompt.title });
+    else if (act === 'submit') await pushPrompt(rendered, { enter: true, promptId: prompt.id, title: prompt.title });
+    else if (act === 'copy') await copyPrompt(rendered, prompt.id, prompt.title, 'drawer');
+    else if (act === 'launch-claude') await launchAgentWithPrompt(rendered, 'claude', prompt.id, prompt.title);
+    else if (act === 'studio') {
+      bumpDraftRevision();
+      state.ghost = clearGhostUndo(updateGhostDraft(state.ghost, rendered, computeGhostSuggestions(rendered, { lang: currentLang() })));
+      if (state.drawerOpen) closeLayer('drawer');
+      state.tab = 'studio';
+      renderApp({ preserveOverlays: true });
+      showToast(t.toastDraftLoaded, 'neutral');
+    } else if (act === 'fork') {
+      openEditorModal('create', {
+        title: `${prompt.title}${t.copySuffix}`,
+        id: '',
+        category: prompt.category,
+        summary: prompt.summary,
+        whenToUse: prompt.whenToUse,
+        avoidWhen: prompt.avoidWhen,
+        tags: [...(prompt.tags || [])],
+        prompt: prompt.prompt,
+      }, drawerActBtn);
+    } else if (act === 'edit') {
+      openEditorModal('edit', prompt, drawerActBtn);
+    } else if (act === 'delete') {
+      state.confirmModal = {
+        title: t.confirmDeleteTitle,
+        body: t.confirmDeleteBody(prompt.title),
+        confirmLabel: t.btnConfirmDelete,
+        onConfirm: async () => {
+          try {
+            const res = await callWorker('atlas.deleteCustomPrompt', { id: prompt.id });
+            if (res?.ok) {
+              clearVarCache([prompt.id]);
+              if (Array.isArray(res.customPrompts)) {
+                state.customPrompts = res.customPrompts;
+              } else {
+                state.customPrompts = state.customPrompts.filter((x) => x.id !== prompt.id);
+              }
+              if (Number.isFinite(res.customTotal)) {
+                state.customTotal = res.customTotal;
+              } else if (!res.reloadRequired) {
+                state.customTotal = Math.max(0, state.customTotal - 1);
+              }
+              let refreshFailed = false;
+              if (res.reloadRequired && !Array.isArray(res.customPrompts)) {
+                let refOk = false;
+                try {
+                  const ref = await refreshFirstCustomPage();
+                  refOk = Boolean(ref?.ok);
+                } catch {
+                  refOk = false;
+                }
+                if (!refOk) {
+                  refreshFailed = true;
+                  state.customListStale = true;
+                }
+              }
+              state.favorites = Array.isArray(res.favorites) ? res.favorites : state.favorites.filter((x) => x !== prompt.id);
+              closeLayer('confirm');
+              if (state.drawerOpen) closeLayer('drawer');
+              state.selectedPromptId = null;
+              showToast(refreshFailed ? t.errDeleteRefreshFailed : t.toastDeleted, refreshFailed ? 'neutral' : 'success', refreshFailed ? { ms: 5000 } : undefined);
+              renderApp({ preserveOverlays: true });
+            } else {
+              closeLayer('confirm');
+              showToast(translateWorkerError(res).msg, 'error');
+            }
+          } catch (err) {
+            closeLayer('confirm');
+            showToast(t.errGeneric(err?.code || err?.message), 'error');
+          }
+        },
+      };
+      openLayer('confirm', drawerActBtn);
+    }
+    return;
+  }
+
+  const actionBtn = target.closest('[data-action]');
+  if (!actionBtn) return;
+  const act = actionBtn.dataset.action;
+
+  if (act === 'retry-bootstrap') {
+    await bootstrap();
+  } else if (act === 'toggle-lang') {
+    state.langOverride = currentLang() === 'zh-CN' ? 'en' : 'zh-CN';
+    invalidateAiPolish();
+    refreshGhostSuggestions();
+    renderApp({ preserveOverlays: false });
+  } else if (act === 'cycle-theme') {
+    const order = ['auto', 'light', 'dark'];
+    const cur = currentThemePref();
+    state.themeOverride = order[(order.indexOf(cur) + 1) % order.length];
+    applyTheme();
+    patchTopbarAndDrawerTargets();
+  } else if (act === 'refresh-targets') {
+    try {
+      const res = await callWorker('atlas.targets', {});
+      if (res && !res.stale) {
+        applyIncomingTargets(res.workspace || null, res.targets, res.seq);
+        patchTopbarAndDrawerTargets();
+      }
+    } catch (err) {
+      showToast(tr().errGeneric(err?.code || err?.message), 'error');
+    }
+  } else if (act === 'open-palette') {
+    state.paletteOpen = true;
+    state.paletteQuery = '';
+    state.paletteIndex = 0;
+    openLayer('palette', actionBtn);
+  } else if (act === 'close-palette') {
+    closeLayer('palette');
+  } else if (act === 'close-drawer') {
+    closeLayer('drawer');
+  } else if (act === 'close-editor') {
+    closeLayer('editor');
+  } else if (act === 'close-packs') {
+    closeLayer('pack');
+  } else if (act === 'close-confirm') {
+    closeLayer('confirm');
+  } else if (act === 'accept-confirm') {
+    const fn = state.confirmModal?.onConfirm;
+    if (fn) await fn();
+  } else if (act === 'trigger-pack-file') {
+    document.getElementById('pack-file-input')?.click();
+  } else if (act === 'ghost-accept') {
+    const ta = document.getElementById('studio-draft');
+    const res = acceptGhost(state.ghost, ta ? { selectionStart: ta.selectionStart, selectionEnd: ta.selectionEnd } : {});
+    if (res.accepted) {
+      bumpDraftRevision();
+      state.ghost = updateGhostDraft(res.state, res.nextDraft, computeGhostSuggestions(res.nextDraft, { lang: currentLang() }));
+      if (ta) {
+        ta.value = res.nextDraft;
+        ta.focus();
+        ta.setSelectionRange(res.nextDraft.length, res.nextDraft.length);
+      }
+      updateStudioDerivedPanels();
+    }
+  } else if (act === 'ghost-cycle') {
+    state.ghost = cycleGhost(state.ghost, 1);
+    document.getElementById('studio-draft')?.focus();
+    syncGhostCaretAndDom();
+  } else if (act === 'ghost-dismiss') {
+    state.ghost = dismissGhost(state.ghost);
+    document.getElementById('studio-draft')?.focus();
+    syncGhostCaretAndDom();
+  } else if (act === 'ghost-undo') {
+    const res = undoGhostAccept(state.ghost);
+    if (res.restored) {
+      bumpDraftRevision();
+      state.ghost = updateGhostDraft(res.state, res.nextDraft, computeGhostSuggestions(res.nextDraft, { lang: currentLang() }));
+      const ta = document.getElementById('studio-draft');
+      if (ta) {
+        ta.value = res.nextDraft;
+        ta.focus();
+        ta.setSelectionRange(res.nextDraft.length, res.nextDraft.length);
+      }
+      updateStudioDerivedPanels();
+    }
+  } else if (act === 'clear-draft') {
+    bumpDraftRevision();
+    state.ghost = clearGhostUndo(updateGhostDraft(state.ghost, '', computeGhostSuggestions('', { lang: currentLang() })));
+    const ta = document.getElementById('studio-draft');
+    if (ta) {
+      ta.value = '';
+      ta.focus();
+    }
+    updateStudioDerivedPanels();
+  } else if (act === 'push-draft') {
+    await pushPrompt(state.ghost.draft, { enter: false });
+  } else if (act === 'submit-draft') {
+    await pushPrompt(state.ghost.draft, { enter: true });
+  } else if (act === 'copy-draft') {
+    await copyPrompt(state.ghost.draft, '', '', 'draft');
+  } else if (act === 'launch-claude') {
+    await launchAgentWithPrompt(state.ghost.draft, 'claude');
+  } else if (act === 'push-opt') {
+    await pushPrompt(getCurrentOptimizedOutput().text, { enter: false });
+  } else if (act === 'copy-opt') {
+    await copyPrompt(getCurrentOptimizedOutput().text, '', '', 'opt');
+  } else if (act === 'replace-draft') {
+    const text = getCurrentOptimizedOutput().text;
+    bumpDraftRevision();
+    state.ghost = clearGhostUndo(updateGhostDraft(state.ghost, text, computeGhostSuggestions(text, { lang: currentLang() })));
+    const ta = document.getElementById('studio-draft');
+    if (ta) {
+      ta.value = text;
+      ta.focus();
+    }
+    updateStudioDerivedPanels();
+  } else if (act === 'save-opt-custom') {
+    openEditorModal('create', { title: '', id: '', category: 'build-code', summary: '', prompt: getCurrentOptimizedOutput().text, tags: [] }, actionBtn);
+  } else if (act === 'ai-polish') {
+    const seq = ++state.aiRequestSeq;
+    const rev = state.draftRevision;
+    const style = state.optimizerStyle;
+    const lang = currentLang();
+    const draft = state.ghost.draft;
+    state.aiPolishing = true;
+    updateStudioDerivedPanels();
+    try {
+      const res = await callWorker('atlas.aiPolish', { draft, style, lang }, 30_000);
+      if (seq !== state.aiRequestSeq || rev !== state.draftRevision || style !== state.optimizerStyle || lang !== currentLang()) {
+        return;
+      }
+      if (res?.ok && res.optimizedText) {
+        state.aiPolishText = res.optimizedText;
+        state.aiPolishCliUsed = res.cli || state.settings.aiPolishCli;
+        showToast(tr().aiPolishApplied(state.aiPolishCliUsed), 'success');
+      } else {
+        state.aiPolishText = '';
+        showToast(tr().aiPolishFallback(res?.error || 'unavailable'), 'neutral');
+      }
+    } catch (err) {
+      if (seq === state.aiRequestSeq && rev === state.draftRevision && style === state.optimizerStyle && lang === currentLang()) {
+        state.aiPolishText = '';
+        showToast(tr().aiPolishFallback(err?.code || err?.message || 'error'), 'neutral');
+      }
+    } finally {
+      if (seq === state.aiRequestSeq) {
+        state.aiPolishing = false;
+        updateStudioDerivedPanels();
+      }
+    }
+  } else if (act === 'new-prompt') {
+    openEditorModal('create', {}, actionBtn);
+  } else if (act === 'open-packs') {
+    state.packModalSessionSeq++;
+    state.packModalWarnings = [];
+    pendingRetrySavePayload = null;
+    state.packModalOpen = true;
+    openLayer('pack', actionBtn);
+  } else if (act === 'export-pack') {
+    await handleExportPack();
+  } else if (act === 'retry-save-export') {
+    if (pendingRetrySavePayload && api?.files?.saveAs) {
+      await invokeSaveAs(pendingRetrySavePayload, state.packModalSessionSeq, ++exportRequestSeq);
+    }
+  } else if (act === 'submit-import-pack') {
+    const raw = document.getElementById('pack-import-json')?.value || '';
+    await handleImportPackFromText(raw);
+  } else if (act === 'clear-filters') {
+    state.search = '';
+    state.categoryFilter = 'all';
+    state.sourceFilter = 'all';
+    renderApp({ preserveOverlays: true });
+  }
+});
+
+// Input & IME events — keep inputs mounted so caret and Pinyin composition stay smooth.
+document.addEventListener('input', (ev) => {
+  const el = ev.target;
+  if (!(el instanceof Element)) return;
+
+  if (el.closest?.('#custom-prompt-form') && state.editorModal) {
+    state.editorModal.dirty = true;
+    state.editorModal.editSeq++;
+  }
+
+  if (el.id === 'studio-draft') {
+    const nextDraft = el.value;
+    if (nextDraft !== state.ghost.draft) bumpDraftRevision();
+    state.ghost = updateGhostDraft(state.ghost, nextDraft, computeGhostSuggestions(nextDraft, { lang: currentLang() }));
+    if (!state.ghost.isComposing) updateStudioDerivedPanels();
+    else syncGhostCaretAndDom();
+  } else if (el.id === 'library-search') {
+    state.search = el.value;
+    patchLibraryResults();
+  } else if (el.id === 'palette-input') {
+    state.paletteQuery = el.value;
+    state.paletteIndex = 0;
+    patchPaletteList();
+  } else if (el.dataset?.varPrompt) {
+    const prompt = getPromptById(el.dataset.varPrompt);
+    if (!prompt) return;
+    const defs = resolveVariableDefs(prompt);
+    const map = getVarState(prompt, defs);
+    map[el.dataset.varName] = el.value;
+    const rendered = renderPromptTemplate(prompt.prompt, map, defs);
+    const preview = document.getElementById('inspector-prompt-preview');
+    if (preview) preview.innerHTML = highlightPromptHtml(rendered.text);
+    const meter = document.getElementById('inspector-char-meter');
+    if (meter) meter.textContent = tr().charsUnit(rendered.text.length);
+    const badge = document.getElementById('inspector-unfilled-badge');
+    if (badge) {
+      if (rendered.unfilled.length > 0) {
+        badge.textContent = tr().unfilledBadge(rendered.unfilled.length);
+        badge.style.display = '';
+      } else {
+        badge.style.display = 'none';
+      }
+    }
+  }
+});
+
+document.addEventListener('change', async (ev) => {
+  const el = ev.target;
+  if (!(el instanceof Element)) return;
+  if (el.closest?.('#custom-prompt-form') && state.editorModal) {
+    state.editorModal.dirty = true;
+    state.editorModal.editSeq++;
+  }
+
+  if (el.dataset?.targetSelect === 'true') {
+    state.selectedTerminalId = el.value;
+    state.targetNeedsReselect = state.targets.length > 0 && !el.value;
+    patchTopbarAndDrawerTargets();
+  } else if (el.id === 'pack-file-input' && el.files?.[0]) {
+    try {
+      const text = await el.files[0].text();
+      const ta = document.getElementById('pack-import-json');
+      if (ta) ta.value = text;
+    } catch (err) {
+      showToast(tr().errFileReadFailed(err?.message), 'error');
+    } finally {
+      el.value = '';
+    }
+  }
+});
+
+document.addEventListener('submit', async (ev) => {
+  const form = ev.target;
+  if (!(form instanceof HTMLFormElement) || form.id !== 'custom-prompt-form') return;
+  ev.preventDefault();
+  const activeEditor = state.editorModal;
+  if (!activeEditor) return;
+  const submitSessionId = activeEditor.sessionId;
+  const submitEditSeq = activeEditor.editSeq;
+  const mode = activeEditor.mode === 'edit' ? 'edit' : 'create';
+  const init = activeEditor.initialValues || {};
+  const fd = new FormData(form);
+  const rawId = String(fd.get('id') || '').trim();
+
+  const curTitle = String(fd.get('title') || '');
+  const curCat = String(fd.get('category') || 'build-code');
+  const curSummary = String(fd.get('summary') || '');
+  const curWhen = String(fd.get('whenToUse') || '');
+  const curAvoid = String(fd.get('avoidWhen') || '');
+  const curTagsText = String(fd.get('tags') || '');
+  const curPrompt = String(fd.get('prompt') || '');
+
+  const payload = mode === 'edit'
+    ? {
+        mode,
+        id: activeEditor.prompt?.id || rawId,
+        ...(curTitle !== init.title ? { title: curTitle.trim() } : {}),
+        ...(curCat !== init.category ? { category: curCat } : {}),
+        ...(curSummary !== init.summary ? { summary: curSummary.trim() } : {}),
+        ...(curWhen !== init.whenToUse ? { whenToUse: curWhen.trim() } : {}),
+        ...(curAvoid !== init.avoidWhen ? { avoidWhen: curAvoid.trim() } : {}),
+        ...(curTagsText !== init.tagsText
+          ? { tags: curTagsText.split(',').map((s) => s.trim()).filter(Boolean) }
+          : {}),
+        ...(curPrompt !== init.prompt ? { prompt: curPrompt } : {}),
+      }
+    : {
+        mode,
+        ...(rawId ? { id: rawId } : {}),
+        title: curTitle.trim(),
+        category: curCat,
+        summary: curSummary.trim(),
+        whenToUse: curWhen.trim(),
+        avoidWhen: curAvoid.trim(),
+        tags: curTagsText.split(',').map((s) => s.trim()).filter(Boolean),
+        prompt: curPrompt,
+      };
+
+  const submitBtn = form.querySelector('button[type="submit"]');
+  if (submitBtn) submitBtn.disabled = true;
+
+  let res;
+  try {
+    res = await callWorker('atlas.saveCustomPrompt', payload);
+  } catch (err) {
+    if (submitBtn && state.editorModal?.sessionId === submitSessionId) submitBtn.disabled = false;
+    showToast(tr().errGeneric(err?.code || err?.message), 'error');
+    return;
+  }
+
+  if (res?.ok) {
+    if (res.prompt?.id) clearVarCache([res.prompt.id]);
+    let refreshFailed = false;
+    if (Array.isArray(res.customPrompts)) {
+      reconcileCustomPrompts(res.customPrompts);
+      state.customTotal = Number.isFinite(res.customTotal) ? res.customTotal : res.customPrompts.length;
+      state.customListStale = false;
+    } else if (res.reloadRequired) {
+      if (Number.isFinite(res.customTotal)) state.customTotal = res.customTotal;
+      let refOk = false;
+      try {
+        const ref = await refreshFirstCustomPage();
+        refOk = Boolean(ref?.ok);
+      } catch {
+        refOk = false;
+      }
+      if (!refOk) {
+        refreshFailed = true;
+        state.customListStale = true;
+      }
+      // Always merge the freshly saved record even when it sits beyond page 0 (e.g., long54).
+      if (res.prompt?.id) {
+        const exists = state.customPrompts.some((p) => p.id === res.prompt.id);
+        const next = exists
+          ? state.customPrompts.map((p) => (p.id === res.prompt.id ? res.prompt : p))
+          : [res.prompt, ...state.customPrompts];
+        reconcileCustomPrompts(next, { isPartialPage: true });
+      }
+    }
+
+    const sameSession = state.editorModal?.sessionId === submitSessionId;
+    const editedWhileSaving = sameSession && state.editorModal.editSeq !== submitEditSeq;
+    if (sameSession && !editedWhileSaving) {
+      state.selectedPromptId = res.prompt?.id || state.selectedPromptId;
+    }
+    if (state.tab === 'library') renderApp({ preserveOverlays: true });
+    else updateStudioDerivedPanels();
+    if (state.drawerOpen) {
+      renderLayer('drawer');
+      syncOverlayStackZIndex();
+      syncOverlayInertness();
+    }
+
+    if (editedWhileSaving && res.prompt) {
+      const idEl = document.getElementById('ed-id');
+      const liveIdVal = idEl ? idEl.value.trim() : '';
+      const userChangedIdWhileCreating =
+        state.editorModal.mode === 'create' && liveIdVal !== '' && liveIdVal !== res.prompt.id;
+
+      if (!userChangedIdWhileCreating) {
+        state.editorModal.mode = 'edit';
+        state.editorModal.prompt = res.prompt;
+        state.editorModal.initialValues = {
+          title: String(res.prompt.title || ''),
+          category: String(res.prompt.category || 'build-code'),
+          summary: String(res.prompt.summary || ''),
+          whenToUse: String(res.prompt.whenToUse || ''),
+          avoidWhen: String(res.prompt.avoidWhen || ''),
+          tagsText: (res.prompt.tags || []).join(', '),
+          prompt: String(res.prompt.prompt || ''),
+        };
+        if (idEl) {
+          idEl.value = res.prompt.id;
+          idEl.readOnly = true;
+        }
+      }
+      state.editorModal.dirty = true;
+      if (submitBtn) submitBtn.disabled = false;
+      showToast(refreshFailed ? tr().errSaveRefreshFailed : tr().toastSavedKeepEditing, 'neutral', { ms: 4800 });
+    } else if (sameSession) {
+      const savedId = res.prompt?.id;
+      closeLayer('editor');
+      showToast(refreshFailed ? tr().errSaveRefreshFailed : tr().toastSaved, refreshFailed ? 'neutral' : 'success', refreshFailed ? { ms: 5000 } : undefined);
+      if (state.drawerOpen) {
+        document.querySelector('[data-drawer-action="edit"]')?.focus();
+      } else {
+        const cardBtn = savedId
+          ? [...document.querySelectorAll('[data-open-prompt]')].find((el) => el.dataset.openPrompt === savedId)
+          : null;
+        const fallback = cardBtn || document.querySelector('[data-action="new-prompt"]') || document.getElementById('library-search') || document.querySelector('.topbar [data-tab]');
+        fallback?.focus();
+      }
+    }
+  } else {
+    if (submitBtn && state.editorModal?.sessionId === submitSessionId) submitBtn.disabled = false;
+    showToast(translateWorkerError(res).msg, 'error');
+  }
+});
+
+document.addEventListener('compositionstart', (ev) => {
+  const id = ev.target?.id;
+  if (id === 'studio-draft') {
+    state.ghost = { ...state.ghost, isComposing: true };
+    syncGhostCaretAndDom();
+  } else if (id === 'library-search') {
+    state.searchComposing = true;
+  } else if (id === 'palette-input') {
+    state.paletteComposing = true;
+  }
+});
+
+document.addEventListener('compositionend', (ev) => {
+  const id = ev.target?.id;
+  if (id === 'studio-draft') {
+    const val = ev.target.value;
+    state.ghost = { ...state.ghost, isComposing: false };
+    state.ghost = updateGhostDraft(state.ghost, val, computeGhostSuggestions(val, { lang: currentLang() }));
+    updateStudioDerivedPanels();
+  } else if (id === 'library-search') {
+    state.searchComposing = false;
+    state.search = ev.target.value;
+    patchLibraryResults();
+  } else if (id === 'palette-input') {
+    state.paletteComposing = false;
+    state.paletteQuery = ev.target.value;
+    state.paletteIndex = 0;
+    patchPaletteList();
+  }
+});
+
+document.addEventListener('selectionchange', () => {
+  if (document.activeElement?.id === 'studio-draft' && state.tab === 'studio') {
+    syncGhostCaretAndDom();
+  }
+});
+
+document.addEventListener(
+  'scroll',
+  (ev) => {
+    if (ev.target?.id === 'studio-draft') {
+      const backdrop = document.getElementById('ghost-backdrop');
+      if (backdrop) {
+        backdrop.scrollTop = ev.target.scrollTop;
+        backdrop.scrollLeft = ev.target.scrollLeft;
+      }
+    }
+  },
+  true
+);
+
+document.addEventListener('keydown', (ev) => {
+  const topLayer = getTopOpenLayer();
+
+  // Focus trap within topmost active modal/drawer dialog
+  if (ev.key === 'Tab' && topLayer) {
+    const slot = overlayRootEl?.querySelector(`[data-layer="${topLayer}"]`);
+    const dialog = slot?.querySelector('[role="dialog"], [role="alertdialog"]');
+    const focusables = getFocusableElements(dialog);
+    if (focusables.length > 0) {
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      if (!dialog.contains(document.activeElement)) {
+        ev.preventDefault();
+        (ev.shiftKey ? last : first).focus();
+        return;
+      }
+      if (ev.shiftKey && document.activeElement === first) {
+        ev.preventDefault();
+        last.focus();
+        return;
+      }
+      if (!ev.shiftKey && document.activeElement === last) {
+        ev.preventDefault();
+        first.focus();
+        return;
+      }
+    }
+  }
+
+  // Global Cmd/Ctrl+K command palette toggle (stacks cleanly above editor/drawer without destroying them)
+  if ((ev.metaKey || ev.ctrlKey) && ev.key.toLowerCase() === 'k') {
+    const anyComposing = state.ghost.isComposing || state.searchComposing || state.paletteComposing;
+    if (isImeEvent(ev, anyComposing)) return;
+    ev.preventDefault();
+    if (state.paletteOpen) {
+      closeLayer('palette');
+    } else {
+      state.paletteOpen = true;
+      state.paletteQuery = '';
+      state.paletteIndex = 0;
+      openLayer('palette', document.activeElement);
+    }
+    return;
+  }
+
+  // Command palette navigation (topmost only)
+  if (topLayer === 'palette') {
+    if (ev.key === 'Escape') {
+      if (isImeEvent(ev, state.paletteComposing)) return;
+      ev.preventDefault();
+      closeLayer('palette');
+      return;
+    }
+    if (isImeEvent(ev, state.paletteComposing)) return;
+
+    const items = getPaletteItems();
+    if (ev.key === 'ArrowDown') {
+      ev.preventDefault();
+      if (items.length > 0) {
+        state.paletteIndex = (state.paletteIndex + 1) % items.length;
+        syncPaletteActiveItem();
+      }
+    } else if (ev.key === 'ArrowUp') {
+      ev.preventDefault();
+      if (items.length > 0) {
+        state.paletteIndex = (state.paletteIndex - 1 + items.length) % items.length;
+        syncPaletteActiveItem();
+      }
+    } else if (ev.key === 'Enter') {
+      if (ev.target?.closest?.('button[data-action="close-palette"]')) {
+        return;
+      }
+      const isPaletteInput = ev.target?.id === 'palette-input';
+      const focusedPick = ev.target?.closest?.('.palette-item[data-palette-pick]');
+      if (!isPaletteInput && !focusedPick) return;
+      // Resolve strictly from the rendered/highlighted DOM node so async refreshes never redirect selection.
+      const chosenEl = focusedPick || document.querySelector('#palette-list .palette-item.active');
+      const chosenId = chosenEl?.dataset?.palettePick || state.paletteRenderedIds[state.paletteIndex] || '';
+      const chosen = chosenId ? getPromptById(chosenId) : null;
+      if (!chosen) return;
+      ev.preventDefault();
+      const opener = state.overlayFocusReturn.get('palette') || document.activeElement;
+      closeLayer('palette');
+      if (ev.metaKey || ev.ctrlKey) {
+        pushPrompt(getRenderedPrompt(chosen).text, { enter: false, promptId: chosen.id, title: chosen.title });
+      } else {
+        openPromptInspector(chosen.id, opener);
+      }
+    }
+    return;
+  }
+
+  // Topmost-only Escape dismissal for other overlays
+  if (ev.key === 'Escape' && topLayer) {
+    if (isImeEvent(ev)) return;
+    ev.preventDefault();
+    closeLayer(topLayer);
+    return;
+  }
+
+  // Studio ghost-text editor keyboard ergonomics
+  const el = ev.target;
+  if (el?.id === 'studio-draft') {
+    const composing = isImeEvent(ev, state.ghost.isComposing);
+    if (composing) return;
+
+    if (ev.key === 'Tab' && !ev.shiftKey && !ev.altKey && !ev.ctrlKey && !ev.metaKey) {
+      const res = acceptGhost(state.ghost, { selectionStart: el.selectionStart, selectionEnd: el.selectionEnd });
+      if (res.accepted) {
+        ev.preventDefault();
+        bumpDraftRevision();
+        state.ghost = updateGhostDraft(res.state, res.nextDraft, computeGhostSuggestions(res.nextDraft, { lang: currentLang() }));
+        el.value = res.nextDraft;
+        el.setSelectionRange(res.nextDraft.length, res.nextDraft.length);
+        updateStudioDerivedPanels();
+      }
+      return;
+    }
+
+    if (ev.altKey && (ev.key === ']' || ev.key === '[')) {
+      const active = activeGhostSuggestion(state.ghost, { selectionStart: el.selectionStart, selectionEnd: el.selectionEnd });
+      if (active && state.ghost.suggestions.length > 1) {
+        ev.preventDefault();
+        state.ghost = cycleGhost(state.ghost, ev.key === ']' ? 1 : -1);
+        syncGhostCaretAndDom();
+      }
+      return;
+    }
+
+    if (ev.key === 'Escape') {
+      const sug = activeGhostSuggestion(state.ghost, { selectionStart: el.selectionStart, selectionEnd: el.selectionEnd });
+      if (sug) {
+        ev.preventDefault();
+        state.ghost = dismissGhost(state.ghost);
+        syncGhostCaretAndDom();
+      }
+      return;
+    }
+
+    if ((ev.metaKey || ev.ctrlKey) && ev.key === 'Enter') {
+      ev.preventDefault();
+      pushPrompt(state.ghost.draft, { enter: false });
+      return;
+    }
+
+    if ((ev.metaKey || ev.ctrlKey) && ev.key.toLowerCase() === 'z' && !ev.shiftKey && canUndoGhost(state.ghost)) {
+      ev.preventDefault();
+      const res = undoGhostAccept(state.ghost);
+      if (res.restored) {
+        bumpDraftRevision();
+        state.ghost = updateGhostDraft(res.state, res.nextDraft, computeGhostSuggestions(res.nextDraft, { lang: currentLang() }));
+        el.value = res.nextDraft;
+        el.setSelectionRange(res.nextDraft.length, res.nextDraft.length);
+        updateStudioDerivedPanels();
+      }
+    }
+  }
+});
+
+document.addEventListener('focusin', (ev) => {
+  const item = ev.target?.closest?.('.palette-item[data-palette-idx]');
+  if (!item || getTopOpenLayer() !== 'palette') return;
+  const idx = Number(item.dataset.paletteIdx);
+  if (Number.isInteger(idx) && idx >= 0 && idx !== state.paletteIndex) {
+    state.paletteIndex = idx;
+    syncPaletteActiveItem();
+  }
+});
+
+function cleanupHostListeners() {
+  for (const d of hostDisposers) {
+    try {
+      if (typeof d === 'function') d();
+      else d?.dispose?.();
+    } catch {
+      // ignore
+    }
+  }
+  hostDisposers.length = 0;
+}
+
+window.addEventListener('pagehide', cleanupHostListeners);
+window.addEventListener('beforeunload', cleanupHostListeners);
+
+// Orca host event subscriptions
+if (api?.on) {
+  const disp = api.on('theme', () => applyTheme());
+  if (disp) hostDisposers.push(disp);
+}
+if (api?.plugin?.on) {
+  const disp = api.plugin.on('atlas.targetsChanged', (payload) => {
+    if (!payload || payload.stale) return;
+    const applied = applyIncomingTargets(payload.workspace || null, payload.targets, payload.seq);
+    if (applied) patchTopbarAndDrawerTargets();
+  });
+  if (disp) hostDisposers.push(disp);
+}
+
+bootstrap();

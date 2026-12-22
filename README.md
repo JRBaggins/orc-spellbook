@@ -1,0 +1,200 @@
+# Prompt Atlas (`orc-prompt-atlas`)
+
+**Prompt Atlas** is a local-first Orca plugin for learning, organizing, composing, and pushing battle-tested prompts directly into coding agents and terminals.
+
+It ships with **40 curated built-in prompts** across **8 source groups** and **7 scenarios** (with full English and Simplified Chinese parity), a **ChatGPT-style inline `Tab` ghost-text optimizer**, **semantic pattern matching**, a **6-style deterministic rewriter**, **continuous prompt pack updates**, and a **quiet, macOS-craft Magpie-inspired UI** that works seamlessly in both the 420px right sidebar panel and a full-tab `.promptatlas` studio.
+
+---
+
+## Key Features
+
+### 1. Curated 40-Prompt Library (8 Sources × 7 Scenarios)
+
+Built-in prompts are curated, structured with `{{variable}}` slots, annotated with **When to Use / Avoid When / Why It Works** breakdowns, and kept in strict EN/zh-CN parity (`src/data/catalog.mjs` + `src/data/catalog-i18n-zh.mjs`).
+
+**Source Groups (8 built-in + Custom):**
+- **Claude Code Docs** (`anthropic-docs`) — Official Anthropic prompting and Claude Code agent workflow guidance.
+- **OpenAI & Codex Docs** (`openai-docs`) — Official OpenAI prompting guidance and Codex CLI system prompt patterns.
+- **CC Internals & Models** (`claude-code-internals`) — Patterns from Claude Code source architecture and model-family counterweight tuning.
+- **X / Community Viral** (`x-viral`) — Widely adopted reasoning, debugging, and critique prompts from engineers on X.
+- **Matt Pocock & Shumer** (`matt`) — Workflow skills (`/grill-me`, tracer-bullet tickets, strict TDD) and Gauntlet Loop meta-prompts.
+- **Poteto (`@poteto`)** (`poteto`) — Lauren Tan's minimalist, evidence-first, anti-prose agent engineering workflows.
+- **Tibo · Karpathy · Thariq · Oddy** (`thought-leaders`) — Playbooks from Tibo Sottiaux, Andrej Karpathy, Thariq Shihipar, and Viktor Oddy.
+- **Li Jigang (Lisp DSL)** (`li-jigang`) — Humanities-oriented Lisp-style prompts combining functional structure with vivid metaphor and Socratic inquiry.
+- **Custom & Imported** (`custom`) — User-authored prompts and external JSON prompt packs.
+
+**Scenarios (7):**
+`plan-spec` · `build-code` · `debug-verify` · `refactor-clean` · `frontend-ui` · `system-harness` · `humanities-thinking`
+
+### 2. Inline `Tab` Ghost-Text Composer & 6-Dimension Scorer
+
+- **Zero-latency local suggestions**: As you type inside **Compose**, Prompt Atlas scores your draft across 6 dimensions (`Goal`, `Context`, `Constraints`, `Verify`, `Structure`, `Align`) and renders muted inline ghost-text completions.
+- **Keyboard workflow (IME-safe)**:
+  - `Tab` — accept the current ghost-text suggestion (supports undo via `Ctrl/Cmd+Z` when unmodified).
+  - `Alt+]` / `Alt+[` — cycle through 3 distinct variants (`Surgical`, `Interview`, `Structured`).
+  - `Esc` — dismiss the current suggestion.
+  - `Cmd/Ctrl+K` — open the command palette anywhere (preserves unsaved editor overlays underneath).
+- **6 Deterministic Rewrite Styles** with Clean & Diff views:
+  1. `claude-xml` — XML-tagged goal/context/constraints/verify structure
+  2. `openai-structured` — Structured markdown sections with alignment & output gates
+  3. `karpathy-surgical` — Minimal-diff, root-cause-only engineering framing
+  4. `poteto-evidence` — Evidence-first verification and terse reporting
+  5. `matt-grill` — Spec alignment interview before editing code (with dedicated humanities variant)
+  6. `lijigang-lisp` — Lisp-DSL structural framing for concept exploration & humanities writing
+
+### 3. Semantic Pattern Matching
+
+A bilingual BM25 + concept-boost matcher (`src/core/matcher.mjs`) surfaces matching library prompts in real time while you draft, with one-click **Inspect**, **Use in Draft**, or **Push to Input**.
+
+### 4. Direct Copy, Push to Input, Push & Submit, and Launch Agent
+
+- **Target Selector** shows live agents and terminals in the active workspace with safe status dots and zero-truncation workspace labels.
+- **Copy** copies rendered prompts via native clipboard with safe fallback.
+- **Push to Input** inserts sanitized prompts without auto-submitting (uses bracketed paste only on confirmed coding-agent TUIs; flattens safely to a single line on unconfirmed shells).
+- **Push & Submit** strictly sends `enter: true` only when explicitly clicked.
+- **Launch Agent** opens a new agent session seeded with the active prompt (enforcing Orca's 4,096-character limit).
+
+### 5. Optional Read-Only AI Deep Polish
+
+When `aiPolishCli` is set to `codex` or `claude` (default is `off`), clicking **AI Deep Polish** invokes the selected CLI in read-only mode with:
+- strict style allowlist,
+- minimal per-CLI environment allowlist (`OPENAI_API_KEY` / `CODEX_HOME` for Codex, `ANTHROPIC_API_KEY` / `CLAUDE_CONFIG_DIR` for Claude),
+- explicit `12,000`-character draft rejection (no silent truncation),
+- process-group timeout termination and bounded output reads.
+
+### 6. Dual-Mode Offline UI (Panel + Full-Tab Studio)
+
+- **Right Sidebar Panel (`atlas`)**: Compact 420px layout with single-line scrollable filter rails, unified hairline-divided prompt list, and slide-over learning drawer.
+- **Full-Tab Custom Editor (`atlas-tab`, `.promptatlas`)**: Isolated iframe studio with optically centered topbar switcher, 2-column compose + matching-patterns layout, and docked inspector.
+- **Quiet macOS Craft Aesthetic**: Platinum light (`#f4f4f6`) and calm charcoal dark (`#1a1a1e`) palettes, WCAG AA `>= 4.5:1` contrast, 6px semantic source indicator dots, tactile keycaps, thin scrollbars, and **zero external CDN dependencies** (100% offline).
+
+---
+
+## Continuous Prompt Updates
+
+Prompts can be expanded in three ways:
+
+1. **In-App Editor (`+ New` / `Edit` / `Duplicate`)**: Create, edit, and delete custom prompts stored in Orca's partitioned plugin storage (up to `500` custom prompts; `240 KiB` per storage value).
+2. **JSON Pack Import / Export (`Packs`)**: Export all custom prompts with multi-page SHA-256 revision drift protection, or import JSON packs up to `56 KiB` via Orca panel IPC.
+3. **External Local Pack File (`customPackPath` setting)**: Point `customPackPath` (e.g., `~/prompts/team-pack.json`) to a local JSON file up to `2 MiB` to merge team prompts automatically.
+
+### Prompt Pack JSON Schema (Example)
+
+```json
+{
+  "schemaVersion": 1,
+  "name": "Team Prompt Pack",
+  "prompts": [
+    {
+      "id": "team-pr-review",
+      "title": "Minimal Risk PR Review",
+      "sourceId": "custom",
+      "author": "Platform Team",
+      "category": "debug-verify",
+      "difficulty": "intermediate",
+      "tags": ["review", "regression"],
+      "summary": "Review diffs for behavior regressions, missing tests, and unnecessary bloat.",
+      "whenToUse": "Before merging medium-to-large pull requests.",
+      "avoidWhen": "Early brainstorming drafts with no runnable code yet.",
+      "variables": [
+        { "name": "scope", "label": "PR / branch scope", "placeholder": "main..feature/auth" }
+      ],
+      "anatomy": [
+        { "label": "Evidence Gate", "explanation": "Requires line citations and concrete repro steps." }
+      ],
+      "prompt": "Review {{scope}} for correctness, edge cases, and test gaps. Cite file:line for every finding."
+    }
+  ]
+}
+```
+
+**Schema Limits (`src/data/schema.mjs`):**
+- Max prompt body: `24,000` characters
+- Max prompt ID: `96` characters (normalized `[a-z0-9._-]+`; built-in IDs and `pack--` prefix are reserved)
+- Max external filesystem pack: `2 MiB` (`MAX_CUSTOM_PACK_BYTES`)
+- Max in-app IPC import: `56 KiB` (`MAX_IPC_IMPORT_BYTES`)
+- Max custom prompts stored: `500` (`MAX_CUSTOM_PROMPTS`)
+- Max terminal/launch payload: `4,096` characters (`MAX_TERMINAL_TEXT_CHARS`)
+
+---
+
+## Settings (`orca-plugin.json`)
+
+| Key | Default | Values | Description |
+| --- | --- | --- | --- |
+| `language` | `auto` | `auto`, `zh-CN`, `en` | UI and catalog language (`auto` follows Orca locale) |
+| `theme` | `auto` | `auto`, `light`, `dark` | Color palette (`auto` follows system/Orca theme) |
+| `defaultStyle` | `claude-xml` | `claude-xml`, `openai-structured`, `karpathy-surgical`, `poteto-evidence`, `matt-grill`, `lijigang-lisp` | Default rewrite framework in Studio |
+| `pasteMode` | `auto` | `auto`, `bracketed`, `single-line` | Multi-line insertion mode for Push to Input |
+| `aiPolishCli` | `off` | `off`, `codex`, `claude` | Optional user-triggered read-only AI polish CLI |
+| `customPackPath` | `""` | file path | Local JSON prompt pack merged into library |
+
+---
+
+## Capabilities & Security Model
+
+Requested capabilities in `orca-plugin.json`:
+- `workspace:read` / `workspace:write` — Detect workspace context and save `.promptatlas` / exported JSON files
+- `agent:read` — List live coding agents and terminals in the active workspace
+- `terminal:send` — Push sanitized prompts to selected inputs (strict `enter === true` for submission)
+- `agent:launch` — Launch a new agent seeded with the active prompt
+- `storage:own` — Persist partitioned custom prompts, favorites, and usage counters
+- `settings:own` — Read plugin configuration
+
+Hardening invariants:
+- `workspaceEpoch` + monotonic `targetRefreshSeq` prevent stale cross-workspace pushes.
+- `sanitizeTerminalText` strips ANSI/OSC/CSI/C1 control sequences, tabs, and bracketed-paste breakouts.
+- Strict HTML escaping (`esc`) and safe syntax highlighting neutralize XSS inside sandboxed frames.
+- `trusted-worker` executes local Node modules only; zero remote telemetry, zero external CDN fetches.
+
+---
+
+## Development & Orca CLI Commands
+
+```bash
+# Run unit tests (Node built-in test runner, zero dependencies)
+npm test
+
+# Generate Orca plugin type definitions
+orca plugin types . --json
+
+# Validate manifest and check bundle integrity
+orca plugin validate . --json
+orca plugin check . --json
+
+# Inspect requested capabilities before loading
+orca plugin inspect . --json
+
+# Load into Orca for local development (review capabilities before approving)
+orca plugin dev load .
+```
+
+To preview the standalone view locally in a browser:
+
+```bash
+npm run preview
+# Open http://localhost:8771/view/index.html or http://localhost:8771/view/editor.html
+```
+
+---
+
+## Project Layout
+
+```text
+orc-prompt-atlas/
+├── assets/icon.png               # 256x256 Open Atlas Folio macOS squircle icon
+├── orca-plugin.json              # Orca manifest v2 (panel + .promptatlas custom editor)
+├── package.json
+├── templates/studio.promptatlas  # Template for new Studio tab documents
+├── src/
+│   ├── worker.mjs                # Trusted worker entrypoint & IPC handlers
+│   ├── core/                     # Optimizer, matcher, templates, terminal sanitizer
+│   ├── data/                     # Schema, 40-prompt catalog (EN + zh-CN overlays)
+│   └── node/                     # Custom pack loader, clipboard, optional AI polish CLI
+├── view/                         # Zero-dependency offline HTML/CSS/JS frontend
+└── tests/                        # Pure node:test unit & worker-contract suites
+```
+
+## License
+
+MIT — see [LICENSE](./LICENSE).

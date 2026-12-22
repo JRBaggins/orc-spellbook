@@ -1,0 +1,15 @@
+{
+  "name": "orc-prompt-atlas",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Best-practice prompt learning library, inline Tab ghost-text optimizer, and 1-click Copy/Push studio for Orca.",
+  "scripts": {
+    "test": "node --test tests/*.test.mjs",
+    "validate": "orca plugin validate .",
+    "types": "orca plugin types .",
+    "inspect": "orca plugin inspect .",
+    "preview": "python3 -m http.server 8771"
+  },
+  "license": "MIT"
+}

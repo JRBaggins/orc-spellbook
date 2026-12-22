@@ -1,0 +1,661 @@
+// Instant deterministic 6-dimension prompt rubric scorer,
+// inline Tab ghost-text completion engine, and multi-style structural optimizer.
+import { OPTIMIZER_ZH } from './optimizer-i18n-zh.mjs';
+
+export const OPTIMIZATION_STYLES = [
+  { id: 'claude-xml', label: 'Claude XML' },
+  { id: 'openai-structured', label: 'OpenAI Structured' },
+  { id: 'karpathy-surgical', label: 'Karpathy Surgical' },
+  { id: 'poteto-evidence', label: 'Poteto Evidence' },
+  { id: 'matt-grill', label: 'Matt Grill-Me' },
+  { id: 'lijigang-lisp', label: 'Li Jigang Lisp' },
+];
+
+export const DIMENSION_IDS = ['goal', 'context', 'constraints', 'verification', 'structure', 'alignment'];
+export const MAX_DIFF_LINES = 400;
+
+const DIMENSION_WEIGHTS = {
+  goal: 20,
+  context: 18,
+  constraints: 16,
+  verification: 22,
+  structure: 12,
+  alignment: 12,
+};
+
+const EN_META = {
+  dimensions: {
+    goal: { label: 'Goal', hint: 'Lead with a clear action verb and concrete deliverable.' },
+    context: { label: 'Context', hint: 'Name target files, modules, stack, or error symptoms.' },
+    constraints: { label: 'Constraints', hint: 'Specify minimal diff, non-goals, or safety boundaries.' },
+    verification: { label: 'Verify', hint: 'Provide an executable test/build command or done criteria.' },
+    structure: { label: 'Structure', hint: 'Use XML tags, headings, or numbered steps to separate sections.' },
+    alignment: { label: 'Align', hint: 'Ask to confirm assumptions or restate scope before coding.' },
+  },
+  emptyStarters: [
+    {
+      id: 'surgical',
+      label: 'Surgical Coding',
+      text: 'Read the relevant files first, make only the minimal root-cause change without unrelated refactors, run the tests, and report the exact pass output.',
+    },
+    {
+      id: 'interview',
+      label: 'Grill-Me Alignment',
+      text: 'Do not write code yet. Restate this task in your own words with minimal scope, then ask up to 3 sharp questions (with recommended defaults) before implementing.',
+    },
+    {
+      id: 'structured',
+      label: 'Structured XML',
+      text: '<goal>\nDescribe the concrete outcome to achieve\n</goal>\n\n<constraints>\n- Minimal diff; avoid unrelated edits\n- No speculative abstractions\n</constraints>\n\n<verify>\nSpecify the exact test or build command to pass\n</verify>',
+    },
+  ],
+  clauses: {
+    surgical: {
+      goal: 'Deliver a concrete, verifiable outcome.',
+      context: 'Read the relevant source files and existing conventions before editing.',
+      constraints: 'Keep the diff surgical and minimal; avoid drive-by refactors or speculative abstractions.',
+      verification: 'Run the relevant test/build command and paste the exact output proving it passes; report failures faithfully.',
+      structure: '\n<output>\n- Root cause / change\n- Files touched\n- Verification output\n</output>',
+      alignment: 'If an assumption is ambiguous and changes the design, pause to confirm first.',
+    },
+    interview: {
+      goal: 'Converge this into a clear, executable specification first.',
+      context: 'Explore the repository to answer factual questions yourself instead of asking me.',
+      constraints: 'Do not edit files until I approve, and explicitly list non-goals.',
+      verification: 'End with an acceptance checklist and executable verification commands.',
+      structure: '\n### Question Cadence\n1. Ask at most 2-3 targeted questions per turn.\n2. Mark your recommended default for each question.',
+      alignment: 'Start by restating the problem, minimal scope, and non-scope in your own words (max 8 lines).',
+    },
+    structured: {
+      goal: '\n### Goal\nProduce a concrete, verifiable outcome.',
+      context: '\n### Context\nInspect target files, call paths, and existing helpers first.',
+      constraints: '\n### Constraints\nMinimal diff; preserve uncommitted edits; no unrequested abstractions.',
+      verification: '\n### Verify\nRun tests, typecheck, or build and report exact command output.',
+      structure: '\n### Output\n1. Changes & rationale\n2. Verification command & output\n3. Residual risks',
+      alignment: '\n### Alignment\nSurface any misconception or ambiguity immediately instead of guessing.',
+    },
+  },
+  scenarios: {
+    debug: {
+      verification: 'Prove the root cause with evidence and add a regression test that fails before and passes after the fix.',
+      constraints: 'Fix the root cause only; do not suppress checks or widen timeouts. Pause and report after 3 consecutive failed attempts.',
+    },
+    refactor: {
+      verification: 'Preserve external behavior, keep all tests green, and report net lines removed.',
+      constraints: 'Remove only provably safe bloat, dead code, and redundant comments; keep boundary validation intact.',
+    },
+    frontend: {
+      verification: 'Check both 420px sidebar and 1400px desktop viewports in Light and Dark themes for zero overflow and zero console errors.',
+      constraints: 'Avoid generic purple-on-white AI templates; enforce crisp typography, hairline borders, tabular-nums, and restrained motion.',
+    },
+    plan: {
+      verification: 'Finish with vertical slice tickets and executable acceptance commands before writing code.',
+      alignment: 'Walk the design tree branch by branch (2-3 questions per turn) with recommended defaults.',
+    },
+    review: {
+      structure: '\n### Review Output\n1. Lead directly with Findings ordered by severity (P0/P1/P2/P3) with exact file:line and failure scenarios.\n2. End with VERDICT: PASS or VERDICT: FAIL.',
+      constraints: 'Stay strictly read-only; do not edit files. Note residual risks when no defects are found.',
+    },
+    harness: {
+      constraints: 'Isolate static instructions from dynamic session data behind a strict cache boundary; prefer positive literal rules.',
+      verification: 'Include 3 eval cases (normal, edge, adversarial) to verify prompt reliability.',
+    },
+    humanities: {
+      context: 'Ground imagery and distinctions in real usage, etymology, or lived experience; do not fabricate quotes.',
+      constraints: 'Avoid jargon and empty platitudes; keep prose concise with vivid concrete imagery.',
+      constraintsList: [
+        'Avoid jargon and empty platitudes; use vivid concrete imagery.',
+        'Preserve conceptual accuracy instead of oversimplifying into clichés.',
+      ],
+      alignment: 'If a concept admits multiple angles, state the sharpest single lens you chose first.',
+      verification: 'Verify the output includes a one-line essence, a plain-speech analogy, and where the analogy breaks.',
+      structure: 'Present concisely as: (1) Essence, (2) Image/Story, (3) Insight, (4) Analogy Boundary.',
+    },
+  },
+  styles: {
+    'claude-xml': {
+      label: 'Claude XML',
+      improvements: {
+        structure: 'Separated objective, context, constraints, and verification with explicit XML tags.',
+        context: 'Added a grounded-context step so conclusions stay anchored in real evidence.',
+        constraints: 'Added concise scenario-matched constraint boundaries.',
+        verification: 'Added a scenario-matched verification gate before finishing.',
+        alignment: 'Added an explicit check to surface ambiguities instead of guessing.',
+      },
+    },
+    'openai-structured': {
+      label: 'OpenAI Structured',
+      improvements: {
+        structure: 'Separated objective, context, constraints, and verification with clear section headings.',
+        context: 'Added a grounded-context instruction so claims stay anchored in reality.',
+        constraints: 'Added concise scenario-matched constraint boundaries.',
+        verification: 'Added a scenario-matched verification gate before finishing.',
+        alignment: 'Added an upfront alignment step to clarify assumptions or the chosen angle.',
+      },
+    },
+    'karpathy-surgical': {
+      label: 'Karpathy Surgical',
+      improvements: {
+        alignment: 'Added Think Before Coding to stop silent assumptions.',
+        constraints: 'Added Simplicity First and concise scenario-matched boundaries.',
+        verification: 'Added Goal-Driven Execution with scenario-matched checks.',
+        context: 'Grounded output in observed context rather than guesses.',
+        structure: 'Organized into the canonical 4-pillar guardrail layout.',
+      },
+    },
+    'poteto-evidence': {
+      label: 'Poteto Evidence',
+      improvements: {
+        alignment: 'Added in-your-own-words restatement before proceeding.',
+        constraints: 'Added concise anti-bloat constraint boundaries.',
+        verification: 'Added a scenario-matched verification standard before closing.',
+        context: 'Directed grounding in real context before synthesizing.',
+        structure: 'Tightened closeout into a compact reviewer-ready summary.',
+      },
+    },
+    'matt-grill': {
+      label: 'Matt Grill-Me',
+      improvements: {
+        alignment: 'Forced targeted branch-by-branch questioning before jumping to output.',
+        context: 'Required grounding in real context instead of asking obvious questions.',
+        constraints: 'Held output until shared clarity is reached.',
+        verification: 'Ended with a clear distilled checklist and review criteria.',
+        structure: 'Capped cadence at 2-3 questions per turn with recommended defaults.',
+      },
+    },
+    'lijigang-lisp': {
+      label: 'Li Jigang Lisp',
+      improvements: {
+        structure: 'Structured intent, constraints, and output pipeline as modular Lisp defun/let forms.',
+        context: 'Bound input context explicitly as a function stage before execution.',
+        constraints: 'Encoded scope and anti-bloat boundaries as crisp inline rules.',
+        verification: 'Added an explicit verification check before closing.',
+        alignment: 'Added an upfront ambiguity-check step inside the pipeline.',
+      },
+    },
+  },
+  labels: {
+    goalHeader: 'Objective',
+    contextHeader: 'Context & Scope',
+    constraintsHeader: 'Constraints',
+    verifyHeader: 'Verification Gate',
+    alignHeader: 'Pre-Flight Alignment',
+    requestBlock: 'Original Request',
+    outputHeader: 'Closeout Format',
+  },
+  defaultContext: 'Read the relevant files, existing tests, and reuse existing helpers first before deciding the minimal edit. Do not guess unread code.',
+  defaultConstraints: {
+    surgical: 'Keep diffs surgical and minimal; do not refactor or reformat unrelated files.',
+    simplicity: 'Prefer simple, readable code; do not add speculative abstractions or unrequested config knobs.',
+    worktree: 'Preserve any uncommitted changes in a dirty git worktree; never run destructive git commands.',
+  },
+  defaultVerify: 'Run the relevant tests, typecheck, or build command and paste exact output; state clearly if any check could not run.',
+  defaultAlign: 'If an assumption is ambiguous or based on a misconception, state it concisely with a recommended default before editing.',
+  defaultOutput: 'Compact closeout: (1) Change & root cause, (2) Files touched, (3) Verification command & output, (4) Residual risks.',
+  defaultGrillSteps: [
+    'Walk down the design tree resolving dependencies and edge cases, 2-3 questions per turn.',
+    'Mark your recommended default for each question to minimize friction.',
+    'If a question can be answered by reading the repository, inspect the repo instead of asking me.',
+    'Do NOT edit code yet. Finish with a concise spec checklist and executable acceptance commands.',
+  ],
+  humanitiesGrillSteps: [
+    'Probe hidden premises and conceptual tensions branch by branch, 2-3 sharp questions per turn.',
+    'Mark your preferred angle for each question to reduce friction.',
+    'Restate my thesis charitably first so we never argue against a straw man.',
+    'Hold off on drafting the final card until aligned; end with a one-line essence, imagery notes, and boundary checklist.',
+  ],
+};
+
+function hasCjk(text) {
+  return /[\u4e00-\u9fff]/.test(String(text || ''));
+}
+
+export function resolveOptimizerLang(draft, fallbackLang = 'en') {
+  const s = String(draft || '').trim();
+  if (s && hasCjk(s)) return 'zh-CN';
+  if (s && /[a-zA-Z]{3,}/.test(s) && !hasCjk(s)) return 'en';
+  return String(fallbackLang || '').toLowerCase().startsWith('zh') ? 'zh-CN' : 'en';
+}
+
+function getPack(lang) {
+  return String(lang || '').toLowerCase().startsWith('zh') ? OPTIMIZER_ZH : EN_META;
+}
+
+// Strict word-boundary checks for ASCII terms; substring checks strictly for CJK phrases.
+// Prioritize explicit humanities/Lisp-DSL cues before engineering fallbacks so Li Jigang prompts classify accurately.
+const SCENARIO_PATTERNS = [
+  { id: 'humanities', en: /\(defun\s|\b(?:lisp|metaphor|humanities|socratic|feynman|etymology|philosophy|essay|xinjie|lijigang|reinterpret-word|word-card)\b/i, zh: /(李继刚|汉语新解|问题之锤|说人话|费曼|方法论大师|人文|隐喻|苏格拉底|词根|词卡|微故事)/ },
+  { id: 'review', en: /\b(?:review|audit|critique|red[- ]team|redteam|findings|pr\s+diff)\b/i, zh: /(审查|评审|红队|审计)/ },
+  { id: 'debug', en: /\b(?:debug|fix|bug|bugs|error|errors|crash|fail|failing|flaky|race|incident|stack\s+trace)\b/i, zh: /(报错|修复|调试|排障|崩溃|故障|偶发)/ },
+  { id: 'refactor', en: /\b(?:refactor|cleanup|clean\s+up|simplify|slop|bloat|no-prose|purge|dead\s+code)\b/i, zh: /(重构|清理|简化|瘦身|冗余|小作文)/ },
+  { id: 'harness', en: /\b(?:system\s+prompt|claude\.md|agents\.md|cursorrules|prefix\s+cache|cache|caching|xml|json\s+schema|meta-prompt|prompt)\b/i, zh: /(提示词|缓存|规则)/ },
+  { id: 'frontend', en: /\b(?:ui|ux|css|html|frontend|page|layout|sidebar|theme|dark\s+mode|animation|playwright|responsive)\b/i, zh: /(前端|界面|页面|排版|样式|视觉|侧栏|主题|截图)/ },
+  { id: 'plan', en: /\b(?:plan|spec|architect|architecture|design|interview|grill|grill-me|ticket|tickets|roadmap)\b/i, zh: /(规划|方案|架构|设计|规格|访谈|拷问)/ },
+];
+
+export function detectScenario(draft) {
+  const s = String(draft || '');
+  for (const row of SCENARIO_PATTERNS) {
+    if (row.en.test(s) || row.zh.test(s)) return row.id;
+  }
+  return 'general';
+}
+
+// Fast linear-time path/file detector avoiding catastrophic backtracking on long ASCII runs.
+const FAST_PATH_RE = /(?:^|[\s"'`(])(?:[a-z0-9_.-]{1,40}\/[a-z0-9_./-]{1,80}|[a-z0-9_-]{1,40}\.(?:js|mjs|ts|tsx|jsx|py|go|rs|json|md|css|html|sql|yaml|yml))(?=$|[\s"'`),:;])/i;
+
+const RUBRIC_CHECKS = {
+  goal: (s) =>
+    s.length >= 6 &&
+    (/\b(?:build|create|add|implement|fix|debug|refactor|clean|review|audit|design|plan|write|optimize|migrate|update|explain|summarize|draft|convert|map|analyze|verify|check|remove|strip|deliver|converge|produce)\b/i.test(s) ||
+      /(构建|实现|增加|新增|修复|调试|排查|重构|清理|审查|评审|设计|规划|优化|迁移|更新|解释|总结|起草|分析|验证|删除|精简|产出|收敛|写|改|做|查)/.test(s)),
+  context: (s) => {
+    // Fast length shortcut avoids regex scanning on huge uninterrupted inputs.
+    if (s.length >= 120) return true;
+    return (
+      FAST_PATH_RE.test(s) ||
+      /`[^`\n]{1,100}`/.test(s) ||
+      /\b(?:repo|repository|codebase|module|endpoint|api|component|function|stack|error|log|diff|branch|file|files|table|schema|source)\b/i.test(s) ||
+      /(仓库|文件|模块|接口|组件|函数|报错|日志|目录|项目|代码|数据库|分支|源码)/.test(s)
+    );
+  },
+  constraints: (s) =>
+    /\b(?:minimal|surgical|only|must\s+not|do\s+not|don't|never|avoid|without|no\s+refactor|non-goal|non-goals|scope|limit|budget|safe|preserve|dirty|boundary|simple|simplicity|read-only|no\s+speculative|no\s+unrequested)\b/i.test(s) ||
+    /(最小|外科|仅|只改|不要|禁止|避免|严禁|不碰|非目标|范围|上限|安全|保留|简单|只读|约束|限制)/.test(s),
+  verification: (s) =>
+    /\b(?:verify|verification|test|tests|npm\s+test|node\s+--test|pytest|cargo\s+test|lint|typecheck|build|assert|exit\s+code|evidence|proof|output|screenshot|overflow|benchmark|metric|done\s+when|acceptance|pass|fail|passes|green)\b/i.test(s) ||
+    /(验证|验收|测试|构建|单测|证据|输出|截图|溢出|指标|通过|失败|门禁|自检|退出码|回归)/.test(s),
+  structure: (s) =>
+    /<[a-z][a-z0-9_-]*>[\s\S]*?<\/[a-z][a-z0-9_-]*>/i.test(s) ||
+    /\(defun\s+[^\s()]+\s*\(/i.test(s) ||
+    /^#{1,4}[ \t]+\S/m.test(s) ||
+    /"""|```/.test(s) ||
+    (s.match(/^[ \t]*(?:[-*]|\d+[.)])[ \t]+\S/gm) || []).length >= 2,
+  alignment: (s) =>
+    /\b(?:assumption|assumptions|ambiguous|ambiguity|clarify|confirm|interview|question|questions|in\s+your\s+own\s+words|restate|before\s+editing|before\s+writing|pause|approve|approval|misconception|default|defaults)\b/i.test(s) ||
+    /(假设|歧义|澄清|确认|访谈|提问|复述|动手前|改前|写代码前|暂停|批准|误解|默认|先问|对齐)/.test(s),
+};
+
+/**
+ * Scores a prompt across 6 engineering quality dimensions (0..100).
+ */
+export function scorePrompt(draft, { lang = 'en' } = {}) {
+  const text = String(draft ?? '').trim();
+  const effectiveLang = resolveOptimizerLang(text, lang);
+  const pack = getPack(effectiveLang);
+
+  let total = 0;
+  const dimensions = DIMENSION_IDS.map((id) => {
+    const passed = text.length > 0 ? Boolean(RUBRIC_CHECKS[id](text)) : false;
+    const weight = DIMENSION_WEIGHTS[id];
+    if (passed) total += weight;
+    return {
+      id,
+      label: pack.dimensions[id].label,
+      hint: pack.dimensions[id].hint,
+      passed,
+      weight,
+    };
+  });
+
+  return {
+    total: Math.min(100, Math.round(total)),
+    lang: effectiveLang,
+    scenario: detectScenario(text),
+    dimensions,
+    missing: dimensions.filter((d) => !d.passed).map((d) => d.id),
+  };
+}
+
+/**
+ * Returns the tail insertion clause for a single missing rubric dimension.
+ */
+export function getDimensionClause(dimensionId, draft = '', { lang = 'en' } = {}) {
+  const effectiveLang = resolveOptimizerLang(draft, lang);
+  const pack = getPack(effectiveLang);
+  const scenario = detectScenario(draft);
+  const scenarioOverride = dimensionId === 'structure' ? null : pack.scenarios[scenario]?.[dimensionId];
+  const base = scenarioOverride || pack.clauses.surgical[dimensionId] || '';
+  if (!base) return '';
+  const trimmed = String(draft ?? '');
+  if (!trimmed.trim()) return base;
+  if (base.startsWith('\n')) return base;
+  const needsGap = !/[\s\n]$/.test(trimmed);
+  return `${needsGap ? ' ' : ''}${base}`;
+}
+
+/**
+ * Computes up to 3 instant ghost-text continuation suggestions for the inline Tab composer.
+ * Every emitted suggestion genuinely satisfies at least one missing rubric dimension so
+ * repeated Tab acceptance strictly increases score and converges to [].
+ */
+export function computeGhostSuggestions(draft, { lang = 'en' } = {}) {
+  const raw = String(draft ?? '');
+  const trimmed = raw.trim();
+  const effectiveLang = resolveOptimizerLang(trimmed, lang);
+  const pack = getPack(effectiveLang);
+
+  if (!trimmed) {
+    return pack.emptyStarters.map((s) => ({
+      id: s.id,
+      label: s.label,
+      suffix: s.text,
+      isStarter: true,
+      lang: effectiveLang,
+    }));
+  }
+
+  const rubric = scorePrompt(trimmed, { lang: effectiveLang });
+  const missing = rubric.missing;
+  if (missing.length === 0) return [];
+
+  const scenario = rubric.scenario;
+  const scenarioOverrides = pack.scenarios[scenario] || {};
+  const needsLeadingSpace = !/[\s\n]$/.test(raw);
+  const endPunct = /[.!?。！？;；:\n]$/.test(trimmed);
+  const inlineSep = needsLeadingSpace ? (endPunct ? ' ' : effectiveLang === 'zh-CN' ? '。' : '. ') : '';
+
+  const priorityOrder = ['constraints', 'verification', 'alignment', 'context', 'structure', 'goal'];
+  const orderedMissing = priorityOrder.filter((id) => missing.includes(id));
+
+  const formatPiece = (piece, isFirst, wantsBlock) => {
+    if (!piece) return '';
+    if (piece.startsWith('\n') || wantsBlock) {
+      const clean = piece.replace(/^\n+/, '');
+      return isFirst ? `\n${clean}` : `\n${clean}`;
+    }
+    return isFirst ? `${inlineSep}${piece}` : `${effectiveLang === 'zh-CN' ? '' : ' '}${piece}`;
+  };
+
+  const buildSuffix = (variantId) => {
+    const table = pack.clauses[variantId] || pack.clauses.surgical;
+    if (variantId === 'structured') {
+      const picks = orderedMissing.slice(0, 3);
+      const parts = picks.map((id) => (scenarioOverrides[id] || table[id] || '').replace(/^\n+/, '')).filter(Boolean);
+      if (parts.length === 0) return '';
+      return `\n${parts.join('\n')}`;
+    }
+
+    const pickedIds =
+      variantId === 'interview'
+        ? ['alignment', 'context', 'constraints', 'verification', 'structure'].filter((id) => missing.includes(id)).slice(0, 2)
+        : orderedMissing.slice(0, 2);
+
+    let out = '';
+    for (let i = 0; i < pickedIds.length; i++) {
+      const id = pickedIds[i];
+      const rawPiece = scenarioOverrides[id] || table[id] || '';
+      if (!rawPiece) continue;
+      if (trimmed.includes(rawPiece.trim())) continue;
+      out += formatPiece(rawPiece, out.length === 0, rawPiece.startsWith('\n'));
+    }
+    if (out.length === 0 && orderedMissing.length > 0) {
+      return '';
+    }
+    return out;
+  };
+
+  const variants = [
+    { id: 'surgical', label: effectiveLang === 'zh-CN' ? '极简验证' : 'Surgical' },
+    { id: 'interview', label: effectiveLang === 'zh-CN' ? '对齐访谈' : 'Interview' },
+    { id: 'structured', label: effectiveLang === 'zh-CN' ? '结构分块' : 'Structured' },
+  ];
+
+  const out = [];
+  const seen = new Set();
+  for (const v of variants) {
+    const suffix = buildSuffix(v.id);
+    if (!suffix || seen.has(suffix)) continue;
+    // Guarantee acceptance strictly satisfies at least one missing dimension.
+    const nextRubric = scorePrompt(`${raw}${suffix}`, { lang: effectiveLang });
+    if (nextRubric.missing.length >= missing.length) continue;
+    seen.add(suffix);
+    out.push({
+      id: v.id,
+      label: v.label,
+      suffix,
+      isStarter: false,
+      lang: effectiveLang,
+    });
+  }
+  if (out.length === 0 && orderedMissing.length > 0) {
+    // Fallback block guarantee so no missing-dimension draft ever stalls prematurely.
+    const fbLines = orderedMissing.slice(0, 2).map((id) => {
+      const c = pack.clauses.surgical[id] || '';
+      return `- ${c.replace(/^\n+/, '').replace(/\n+/g, ' ')}`;
+    });
+    const fbSuffix = `\n### ${pack.labels.constraintsHeader}\n${fbLines.join('\n')}`;
+    const nextRubric = scorePrompt(`${raw}${fbSuffix}`, { lang: effectiveLang });
+    if (nextRubric.missing.length < missing.length) {
+      out.push({
+        id: 'surgical',
+        label: effectiveLang === 'zh-CN' ? '极简验证' : 'Surgical',
+        suffix: fbSuffix,
+        isStarter: false,
+        lang: effectiveLang,
+      });
+    }
+  }
+  return out;
+}
+
+function buildLineDiff(beforeText, afterText) {
+  const beforeLines = String(beforeText || '').split('\n').map((l) => l.trimEnd());
+  const afterLines = String(afterText || '').split('\n').map((l) => l.trimEnd());
+  const beforeSet = new Set(beforeLines.filter((l) => l.trim().length > 0));
+  const afterSet = new Set(afterLines.filter((l) => l.trim().length > 0));
+
+  const diff = [];
+  for (const line of beforeLines) {
+    if (line.trim() && !afterSet.has(line)) {
+      diff.push({ type: 'removed', text: line });
+      if (diff.length >= MAX_DIFF_LINES) {
+        diff.push({ type: 'truncated', text: '... (diff truncated)' });
+        return diff;
+      }
+    }
+  }
+  for (const line of afterLines) {
+    if (!line.trim()) {
+      diff.push({ type: 'same', text: '' });
+    } else if (beforeSet.has(line)) {
+      diff.push({ type: 'same', text: line });
+    } else {
+      diff.push({ type: 'added', text: line });
+    }
+    if (diff.length >= MAX_DIFF_LINES) {
+      diff.push({ type: 'truncated', text: '... (diff truncated)' });
+      return diff;
+    }
+  }
+  return diff;
+}
+
+/**
+ * Optimizes a draft prompt into one of 5 best-practice frameworks using named
+ * constraint references so scenario overrides never drop or shift guardrails.
+ */
+export function optimizePrompt(draft, { style = 'claude-xml', lang = 'en' } = {}) {
+  const text = String(draft ?? '').trim();
+  const effectiveLang = resolveOptimizerLang(text, lang);
+  const pack = getPack(effectiveLang);
+  const safeStyle = OPTIMIZATION_STYLES.some((s) => s.id === style) ? style : 'claude-xml';
+  const before = scorePrompt(text, { lang: effectiveLang });
+
+  if (!text) {
+    return {
+      style: safeStyle,
+      styleLabel: pack.styles[safeStyle].label,
+      lang: effectiveLang,
+      scenario: 'general',
+      scoreBefore: 0,
+      scoreAfter: 0,
+      dimensionsBefore: before.dimensions,
+      dimensionsAfter: before.dimensions,
+      optimizedText: '',
+      improvements: [],
+      diffLines: [],
+    };
+  }
+
+  const scenario = before.scenario;
+  const scOverrides = pack.scenarios[scenario] || {};
+  const dc = pack.defaultConstraints;
+  const contextLine = scOverrides.context || pack.defaultContext;
+  const constraintList = Array.isArray(scOverrides.constraintsList)
+    ? [...scOverrides.constraintsList]
+    : [
+        ...(scOverrides.constraints ? [scOverrides.constraints] : []),
+        dc.surgical,
+        dc.simplicity,
+        dc.worktree,
+      ];
+  const verifyLine = scOverrides.verification || pack.defaultVerify;
+  const alignLine = scOverrides.alignment || pack.defaultAlign;
+  const outputLine = scOverrides.structure ? scOverrides.structure.replace(/^\n+/, '') : pack.defaultOutput;
+
+  let optimizedText = '';
+  const L = pack.labels;
+
+  if (safeStyle === 'claude-xml') {
+    optimizedText = [
+      `<goal>`,
+      text,
+      `</goal>`,
+      ``,
+      `<context>`,
+      contextLine,
+      `</context>`,
+      ``,
+      `<constraints>`,
+      ...constraintList.map((c) => `- ${c}`),
+      `</constraints>`,
+      ``,
+      `<alignment>`,
+      alignLine,
+      `</alignment>`,
+      ``,
+      `<verify>`,
+      verifyLine,
+      `</verify>`,
+      ``,
+      `<output>`,
+      outputLine,
+      `</output>`,
+    ].join('\n');
+  } else if (safeStyle === 'openai-structured') {
+    optimizedText = [
+      `### ${L.goalHeader}`,
+      text,
+      ``,
+      `### ${L.contextHeader}`,
+      contextLine,
+      ``,
+      `### ${L.constraintsHeader}`,
+      ...constraintList.map((c) => `- ${c}`),
+      ``,
+      `### ${L.alignHeader}`,
+      alignLine,
+      ``,
+      `### ${L.verifyHeader}`,
+      verifyLine,
+      ``,
+      `### ${L.outputHeader}`,
+      outputLine,
+    ].join('\n');
+  } else if (safeStyle === 'karpathy-surgical') {
+    const extraConstraint = scOverrides.constraints ? `\n5. **Scenario Guardrail**: ${scOverrides.constraints}` : '';
+    optimizedText = [
+      `# ${L.goalHeader}`,
+      text,
+      ``,
+      `# Karpathy 4-Pillar Guardrails`,
+      `1. **Think Before Coding**: ${alignLine}`,
+      `2. **Simplicity First**: ${constraintList[0] || dc.simplicity}`,
+      `3. **Surgical Changes**: ${scenario === 'humanities' ? (constraintList[1] || constraintList[0]) : `${dc.surgical} ${dc.worktree}`}`,
+      `4. **Goal-Driven Execution**: ${verifyLine}${extraConstraint}`,
+      ``,
+      `# ${L.contextHeader}`,
+      contextLine,
+    ].join('\n');
+  } else if (safeStyle === 'poteto-evidence') {
+    optimizedText = [
+      `## poteto-mode`,
+      text,
+      ``,
+      `### ${L.alignHeader} (in-your-own-words)`,
+      effectiveLang === 'zh-CN'
+        ? `先用你自己的话（8 行内）复述真问题、核心范围与明确不碰区；有歧义先停下确认。`
+        : `Restate the real problem, minimal scope, and explicit non-scope in your own words (max 8 lines); pause on ambiguity.`,
+      ``,
+      `### ${L.contextHeader}`,
+      contextLine,
+      ``,
+      `### ${L.constraintsHeader}`,
+      ...constraintList.map((c) => `- ${c}`),
+      ``,
+      `### ${L.verifyHeader}`,
+      verifyLine,
+      ``,
+      `### ${L.outputHeader}`,
+      outputLine,
+    ].join('\n');
+  } else if (safeStyle === 'lijigang-lisp') {
+    const safeQuoted = JSON.stringify(text);
+    const constraintsList = constraintList.map((c) => `                        ${JSON.stringify(c)}`).join('\n');
+    optimizedText = [
+      `;; ${effectiveLang === 'zh-CN' ? '李继刚 Lisp 风格结构化提示词' : 'Li Jigang Lisp-DSL structured prompt'}`,
+      `(defun execute-task (request)`,
+      `  (let* ((goal        request)`,
+      `         (context     ${JSON.stringify(contextLine)})`,
+      `         (constraints (list`,
+      constraintsList,
+      `                      ))`,
+      `         (alignment   ${JSON.stringify(alignLine)})`,
+      `         (verify      ${JSON.stringify(verifyLine)}))`,
+      `    (output :compact ${JSON.stringify(outputLine)})))`,
+      ``,
+      `(execute-task ${safeQuoted})`,
+    ].join('\n');
+  } else {
+    const grillSteps = scenario === 'humanities' ? pack.humanitiesGrillSteps : pack.defaultGrillSteps;
+    optimizedText = [
+      `### ${L.requestBlock}`,
+      text,
+      ``,
+      `### ${L.alignHeader} (/grill-me)`,
+      ...grillSteps.map((step, i) => `${i + 1}. ${step}`),
+      ``,
+      `### ${L.contextHeader}`,
+      contextLine,
+      ``,
+      `### ${L.verifyHeader}`,
+      verifyLine,
+    ].join('\n');
+  }
+
+  const after = scorePrompt(optimizedText, { lang: effectiveLang });
+  const styleImp = pack.styles[safeStyle].improvements;
+  const improvements = [];
+  for (const id of DIMENSION_IDS) {
+    const beforePassed = before.dimensions.find((d) => d.id === id)?.passed;
+    const afterPassed = after.dimensions.find((d) => d.id === id)?.passed;
+    if (!beforePassed && afterPassed && styleImp[id]) {
+      improvements.push({ id, label: pack.dimensions[id].label, detail: styleImp[id] });
+    }
+  }
+
+  return {
+    style: safeStyle,
+    styleLabel: pack.styles[safeStyle].label,
+    lang: effectiveLang,
+    scenario,
+    scoreBefore: before.total,
+    scoreAfter: after.total,
+    dimensionsBefore: before.dimensions,
+    dimensionsAfter: after.dimensions,
+    optimizedText,
+    improvements,
+    diffLines: buildLineDiff(text, optimizedText),
+  };
+}

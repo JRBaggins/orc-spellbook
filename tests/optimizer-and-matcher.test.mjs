@@ -1,0 +1,129 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { extractConcepts, matchRelatedPrompts } from '../src/core/matcher.mjs';
+import {
+  OPTIMIZATION_STYLES,
+  computeGhostSuggestions,
+  detectScenario,
+  getDimensionClause,
+  optimizePrompt,
+  scorePrompt,
+} from '../src/core/optimizer.mjs';
+import { getLocalizedCatalog } from '../src/data/catalog.mjs';
+
+test('scorePrompt handles 24k ASCII & newline-heavy inputs quickly and detects Lisp structure', () => {
+  const weak = scorePrompt('fix the bug', { lang: 'en' });
+  assert.ok(weak.total < 40);
+  assert.ok(weak.missing.includes('verification'));
+
+  const lisp = scorePrompt('(defun test-fn (x)\n  (format x))', { lang: 'en' });
+  assert.equal(lisp.dimensions.find((d) => d.id === 'structure').passed, true);
+
+  const t0 = performance.now();
+  scorePrompt('a'.repeat(24_000), { lang: 'en' });
+  const t1 = performance.now();
+  scorePrompt(`a${'\n'.repeat(23_998)}b`, { lang: 'en' });
+  const t2 = performance.now();
+  const dotStart = performance.now();
+  matchRelatedPrompts(`a${'.'.repeat(23_998)}b`, getLocalizedCatalog('en').prompts);
+  const dotElapsed = performance.now() - dotStart;
+  assert.ok(t1 - t0 < 40, `24k ASCII took ${(t1 - t0).toFixed(1)}ms`);
+  assert.ok(t2 - t1 < 40, `24k newline input took ${(t2 - t1).toFixed(1)}ms`);
+  assert.ok(dotElapsed < 50, `24k dot input took ${dotElapsed.toFixed(1)}ms`);
+});
+
+test('all 10 localized Li Jigang prompts classify as humanities and omit git-worktree boilerplate', () => {
+  for (const lang of ['en', 'zh-CN']) {
+    const prompts = getLocalizedCatalog(lang).prompts.filter((p) => p.sourceId === 'li-jigang');
+    for (const p of prompts) {
+      assert.equal(detectScenario(p.prompt), 'humanities', `${lang}:${p.id} misclassified`);
+      for (const style of ['claude-xml', 'openai-structured', 'matt-grill', 'karpathy-surgical', 'poteto-evidence', 'lijigang-lisp']) {
+        const opt = optimizePrompt(p.prompt, { style, lang });
+        assert.ok(!opt.optimizedText.includes('dirty git worktree'), `${lang}:${p.id}:${style} leaked worktree rule`);
+        assert.ok(!opt.optimizedText.includes('脏工作树'), `${lang}:${p.id}:${style} leaked zh worktree rule`);
+        assert.ok(!opt.optimizedText.includes('reading the repository'), `${lang}:${p.id}:${style} leaked repo rule`);
+        assert.ok(!opt.optimizedText.includes('阅读仓库'), `${lang}:${p.id}:${style} leaked zh repo rule`);
+        assert.ok(!opt.improvements.some((i) => /dirty-worktree|command output|脏工作树/.test(i.detail)), `${lang}:${p.id}:${style} bogus improvement`);
+      }
+    }
+  }
+  const hum = optimizePrompt('Write a metaphor about time', { style: 'openai-structured', lang: 'en' });
+  assert.ok(!hum.improvements.some((i) => i.detail.includes('prefix caching')));
+});
+
+test('ASCII scenario detection and matcher strip trailing punctuation without false positives', () => {
+  assert.notEqual(detectScenario('Build a CLI'), 'frontend');
+  assert.equal(detectScenario('prefix cache layout'), 'harness');
+  assert.equal(detectScenario('preview the page'), 'frontend');
+  assert.equal(detectScenario('用李继刚的方式写一段人文隐喻'), 'humanities');
+
+  assert.equal(extractConcepts('price').size, 0);
+  assert.ok(!extractConcepts('Build a REST API').has('frontend'));
+
+  const catalog = getLocalizedCatalog('en').prompts;
+  assert.equal(matchRelatedPrompts('price', catalog).length, 0);
+  assert.ok(matchRelatedPrompts('review.', catalog).length >= 1);
+  assert.ok(matchRelatedPrompts('PR.', catalog).length >= 1);
+  assert.ok(matchRelatedPrompts('UI.', catalog).length >= 1);
+});
+
+test('repeated Tab ghost-text acceptance converges strictly upward (including zh frontend)', () => {
+  for (const seed of [
+    'Add an API. Minimal diff only. Confirm assumptions. Run tests.',
+    '增加接口。最小改动。先确认假设。运行测试。',
+    '### Goal\n实现页面，确认假设并测试文件',
+    'fix the flaky websocket reconnect test',
+  ]) {
+    let draft = seed;
+    for (let step = 0; step < 6; step++) {
+      const before = scorePrompt(draft);
+      const suggestions = computeGhostSuggestions(draft);
+      if (suggestions.length === 0) break;
+      draft = `${draft}${suggestions[0].suffix}`;
+      const after = scorePrompt(draft);
+      assert.ok(after.total > before.total, `Step ${step} did not advance score for "${seed}"`);
+    }
+    assert.equal(computeGhostSuggestions(draft).length, 0, `Did not converge for "${seed}"`);
+  }
+
+  const clause = getDimensionClause('structure', 'Add rate limiter', { lang: 'en' });
+  assert.ok(scorePrompt(`Add rate limiter${clause}`).dimensions.find((d) => d.id === 'structure').passed);
+});
+
+test('optimizePrompt supports all 6 styles (incl. Li Jigang Lisp) and avoids fake improvements', () => {
+  const perfect =
+    '<goal>Fix race condition in src/worker.mjs</goal>\n<constraints>- Minimal diff only; preserve dirty worktree.</constraints>\n<alignment>Pause to confirm any ambiguous assumption before editing.</alignment>\n<verify>Run node --test tests/worker-contract.test.mjs and paste exact output.</verify>';
+  const perfOpt = optimizePrompt(perfect, { style: 'claude-xml', lang: 'en' });
+  assert.equal(perfOpt.scoreBefore, 100);
+  assert.equal(perfOpt.scoreAfter, 100);
+  assert.deepEqual(perfOpt.improvements, []);
+
+  assert.equal(OPTIMIZATION_STYLES.length, 6);
+  for (const s of OPTIMIZATION_STYLES) {
+    const en = optimizePrompt('refactor the sidebar filter logic', { style: s.id, lang: 'en' });
+    assert.ok(en.scoreAfter > en.scoreBefore, `${s.id} (en) failed to raise score`);
+    assert.ok(en.diffLines.some((l) => l.type === 'added'));
+    const zh = optimizePrompt('帮我优化侧栏筛选逻辑', { style: s.id, lang: 'zh-CN' });
+    assert.ok(zh.scoreAfter > zh.scoreBefore, `${s.id} (zh) failed to raise score`);
+  }
+
+  const lisp = optimizePrompt('Explain prefix caching', { style: 'lijigang-lisp', lang: 'en' });
+  assert.ok(lisp.optimizedText.includes('(defun execute-task'));
+});
+
+test('matchRelatedPrompts finds Li Jigang humanities and engineering prompts accurately', () => {
+  const catalog = getLocalizedCatalog('en').prompts;
+  const zhCatalog = getLocalizedCatalog('zh-CN').prompts;
+
+  const ljgHits = matchRelatedPrompts('李继刚 汉语新解', zhCatalog, { limit: 5 });
+  assert.equal(ljgHits[0].prompt.id, 'ljg-hanyu-xinjie');
+
+  const feynmanHits = matchRelatedPrompts('用隐喻说人话解释复杂概念', zhCatalog, { limit: 5 });
+  assert.ok(feynmanHits.some((h) => h.prompt.id === 'ljg-feynman-essence-card'));
+
+  const potetoHits = matchRelatedPrompts('用土豆姐的方法清理仓库里过时的 markdown 小作文', zhCatalog, { limit: 5 });
+  assert.equal(potetoHits[0].prompt.id, 'poteto-no-prose-purge');
+
+  const reviewHits = matchRelatedPrompts('review this PR for security bugs with severity', catalog, { limit: 5 });
+  assert.ok(reviewHits.some((h) => h.prompt.id === 'oai-codex-findings-review'));
+});
