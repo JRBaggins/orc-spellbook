@@ -227,7 +227,7 @@ PR 编号、URL 或当前分支：{{pr_ref}}
 使用 CLI 优先的 \`playwright-cli\` 命令完成自动化（除非明确要求，否则不要改写成 \`@playwright/test\` 文件）：
 1. 前置检查：先确认 \`npx\` 可用（\`command -v npx\`）；若缺失则暂停并提供 Node/npm 安装步骤。
 2. 最小闭环：
-   - \`open {{flow_goal}}\`（需要肉眼观察时加 \`--headed\`）
+   - 从上方请求中单独提取 URL，安全绑定为 shell 变量 \`url\`（用 POSIX 单引号转义，防止查询参数或空格拆断），再执行 \`open "$url"\`（需要肉眼观察时加 \`--headed\`）
    - \`snapshot\` 获取稳定的元素引用（如 \`e3\`、\`e15\`）
    - 严格通过最新快照 ref 执行 \`click\`、\`fill\`、\`type\`、\`press\`，优先于 \`eval\` 或 \`run-code\`
 3. 每次页面跳转、大幅 DOM 变化、弹窗/菜单开合或标签页切换后，必须重新执行 \`snapshot\` 防止 ref 失效。
@@ -725,7 +725,7 @@ PR 编号、URL 或当前分支：{{pr_ref}}
 
 安全执行 Vercel 部署：
 1. 先在不提权状态下检查 CLI 是否安装：\`command -v vercel\`。
-2. 严守 {{target_env}}：默认始终发预览版（\`vercel deploy {{project_path}} -y\`）；只有用户明确说发布生产才加 \`--prod\`。为构建预留充足超时（最长 10 分钟）。
+2. 严守 {{target_env}}：先将上方项目路径安全绑定为 shell 变量 \`project_path\`（用 POSIX 单引号转义，防止 \`./Demo App\` 等含空格路径拆断），默认始终发预览版（\`vercel deploy "$project_path" -y\`）；只有用户明确说发布生产才加 \`--prod\`。为构建预留充足超时（最长 10 分钟）。
 3. 仅在沙盒网络阻止真实部署请求时，才申请网络提权并解释原因。
 4. 若未安装 CLI 或提示缺少凭据，改用无鉴权回退部署脚本（若存在），并返回 \`previewUrl\` 与 \`claimUrl\` 供用户认领管理。
 5. 输出部署链接（回退模式下附带认领链接）。不要 curl 或抓取刚部署的 URL 做“核验”，直接交付链接即可。`,

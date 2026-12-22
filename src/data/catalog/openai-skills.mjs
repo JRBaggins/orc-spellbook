@@ -304,7 +304,7 @@ Artifact directory (default output/playwright/):
 Automate this flow via CLI-first \`playwright-cli\` commands (do NOT generate \`@playwright/test\` files unless asked):
 1. Check prerequisite: verify \`npx\` is available (\`command -v npx\`). If missing, pause and provide Node/npm install instructions.
 2. Core loop:
-   - \`open {{flow_goal}}\` (add \`--headed\` when visual inspection helps)
+   - Extract the URL from the request above, bind it safely to shell variable \`url\` (POSIX single-quoting so query chars/spaces never split), and run \`open "$url"\` (add \`--headed\` when visual inspection helps)
    - \`snapshot\` to obtain stable element refs (e.g., \`e3\`, \`e15\`)
    - Interact strictly via snapshot refs (\`click\`, \`fill\`, \`type\`, \`press\`) rather than \`eval\` or \`run-code\`
 3. Re-snapshot after EVERY navigation, major DOM update, modal/menu toggle, or tab switch so refs never go stale.
@@ -962,7 +962,7 @@ Target environment (default: preview; use production ONLY if explicitly requeste
 
 Deploy safely to Vercel:
 1. Check CLI availability WITHOUT elevated permissions first: \`command -v vercel\`.
-2. Respect {{target_env}}: ALWAYS deploy as preview (\`vercel deploy {{project_path}} -y\`). Add \`--prod\` ONLY if the user explicitly asked for production. Allow a generous build timeout (up to 10 minutes).
+2. Respect {{target_env}}: bind the project path above safely to shell variable \`project_path\` (POSIX single-quoting so spaces like \`./Demo App\` never split), then ALWAYS deploy as preview (\`vercel deploy "$project_path" -y\`). Add \`--prod\` ONLY if the user explicitly asked for production. Allow a generous build timeout (up to 10 minutes).
 3. Escalate network permissions ONLY for the deploy command itself if sandbox networking blocks outbound requests — explain clearly why escalation is needed.
 4. If Vercel CLI is missing or returns an auth error, use the no-auth fallback deploy packager if present and return both \`previewUrl\` and \`claimUrl\` so the user can claim ownership.
 5. Output the deployment URL (plus claim URL if fallback was used). Do NOT curl or fetch the deployed URL to "check" it — simply return the link.`,

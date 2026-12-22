@@ -209,12 +209,22 @@ test('localized zh-CN catalog overlays every built-in prompt and preserves varia
   for (const [label, list] of [['EN', en.prompts], ['ZH', zh.prompts]]) {
     const sentry = list.find((p) => p.id === 'oai-skill-sentry-triage');
     const defs = resolveVariableDefs(sentry);
+    assert.equal(defs.find((d) => d.name === 'query_filter')?.defaultValue, 'is:unresolved environment:production');
+    assert.equal(defs.find((d) => d.name === 'period')?.defaultValue, '24h');
     const blankRes = renderPromptTemplate(sentry.prompt, {}, defs);
     assert.ok(!blankRes.unfilled.includes('query_filter') && !blankRes.unfilled.includes('period'), `${label} Sentry query_filter/period defaults must resolve cleanly`);
-    assert.ok(blankRes.text.includes('is:unresolved environment:production') && blankRes.text.includes('24h'));
+    assert.ok(blankRes.text.includes('\nis:unresolved environment:production\n') && blankRes.text.includes('\n24h\n'));
     const quotedRes = renderPromptTemplate(sentry.prompt, { query_filter: 'is:unresolved user.username:"Jane Doe"', period: '24h' }, defs);
     assert.ok(quotedRes.text.includes('--query "$query_filter" --period "$period"'), `${label} Sentry list command must bind quoted filter via shell variable`);
     assert.equal(quotedRes.text.includes('--query "is:unresolved user.username:"Jane Doe""'), false, `${label} Sentry must not break shell quoting`);
+
+    const pw = list.find((p) => p.id === 'oai-skill-playwright-browser');
+    const pwRes = renderPromptTemplate(pw.prompt, { flow_goal: 'https://localhost:3000/login — sign in and verify dashboard' }, resolveVariableDefs(pw));
+    assert.ok(pwRes.text.includes('open "$url"') && !pwRes.text.includes('open https://localhost:3000/login'), `${label} Playwright must separate URL via $url`);
+
+    const vc = list.find((p) => p.id === 'oai-skill-vercel-deploy');
+    const vcRes = renderPromptTemplate(vc.prompt, { project_path: './Demo App', target_env: 'preview' }, resolveVariableDefs(vc));
+    assert.ok(vcRes.text.includes('vercel deploy "$project_path" -y') && !vcRes.text.includes('vercel deploy ./Demo App -y'), `${label} Vercel deploy must quote project path via $project_path`);
   }
 
   const zhReview = zh.prompts.find((p) => p.id === 'oai-codex-findings-review');
