@@ -308,6 +308,8 @@ test('localized zh-CN catalog overlays every built-in prompt and preserves varia
     const yeet = list.find((p) => p.id === 'oai-skill-yeet-ship');
     assert.equal(yeet.prompt.match(/\{\{checks_cmd\}\}/g)?.length, 1, `${label} yeet checks_cmd must appear once (never in Step 3 command slot)`);
     assert.ok(yeet.prompt.includes(label === 'EN' ? 'not "none (skip checks)"' : ZH_SAMPLES.yeetSkipGuard), `${label} yeet body must guard skip-checks sentinel`);
+    assert.ok(yeet.prompt.includes('git symbolic-ref --quiet HEAD') && yeet.prompt.includes('git push -u origin HEAD'), `${label} yeet must reject detached HEAD and push origin HEAD`);
+    assert.equal(yeet.prompt.includes('git push -u origin $(git branch --show-current)'), false, `${label} yeet must not push bare branch-name refspec`);
 
     const rev = list.find((p) => p.id === 'cc-int-cmd-review');
     assert.ok(rev.prompt.includes('"$pr_num"'), `${label} /review must bind $pr_num safely`);
@@ -315,12 +317,18 @@ test('localized zh-CN catalog overlays every built-in prompt and preserves varia
 
     const ghComments = list.find((p) => p.id === 'oai-skill-gh-address-comments');
     assert.equal(ghComments.prompt.includes('repo + workflow'), false, `${label} gh-address-comments must not demand workflow write scope up front`);
-    assert.ok(ghComments.prompt.includes(label === 'EN' ? 'blank or "none (inspect first)"' : ZH_SAMPLES.ghInspectSentinelGuard), `${label} gh-address-comments must guard inspect-first sentinel`);
+    assert.ok(ghComments.prompt.includes(label === 'EN' ? 'blank or "none (inspect first)", STOP and wait for the user to select which comment numbers to address' : ZH_SAMPLES.ghInspectStopWaitGuard), `${label} gh-address-comments must stop and wait when selection is blank/sentinel`);
     assert.ok(ghComments.prompt.includes(label === 'EN' ? 'do NOT require the write-capable `workflow` scope up front' : ZH_SAMPLES.ghNoWorkflowScopeGuard), `${label} gh-address-comments must explicitly avoid workflow write scope up front`);
 
     const ghCi = list.find((p) => p.id === 'oai-skill-gh-fix-ci');
     assert.equal(ghCi.prompt.includes('repo + workflow'), false, `${label} gh-fix-ci must not demand workflow write scope for read-only inspection`);
     assert.ok(ghCi.prompt.includes(label === 'EN' ? 'do NOT require the write-capable `workflow` scope for inspection' : ZH_SAMPLES.ghCiNoWorkflowScopeGuard), `${label} gh-fix-ci must explicitly avoid workflow write scope for inspection`);
+    assert.ok(
+      ghCi.prompt.includes('gh pr checks "$pr_num" --repo "$pr_repo"')
+        && ghCi.prompt.includes('gh run view "$run_id" --repo "$run_repo" --log')
+        && ghCi.prompt.includes('gh api "/repos/$run_repo/actions/jobs/$job_id/logs"'),
+      `${label} gh-fix-ci must preserve explicit $pr_repo/$run_repo identity across gh commands`
+    );
 
     const shot = list.find((p) => p.id === 'oai-skill-screenshot-verify');
     assert.equal(shot.prompt.includes('--window-id'), false, `${label} screenshot-verify must not use incompatible --window-id flag`);
@@ -328,14 +336,24 @@ test('localized zh-CN catalog overlays every built-in prompt and preserves varia
     assert.ok(shot.prompt.includes(label === 'EN' ? 'captures the active window' : ZH_SAMPLES.screenshotActiveWindowNote), `${label} screenshot-verify must note gnome-screenshot active-window behavior`);
 
     const optPrompt = list.find((p) => p.id === 'oai-cb-optimize-prompts');
+    assert.equal(resolveVariableDefs(optPrompt).find((d) => d.name === 'few_shot_examples')?.defaultValue, label === 'EN' ? 'none provided' : ZH_SAMPLES.optFewShotDefault, `${label} optimize-prompts must declare exact few_shot_examples sentinel default`);
     assert.ok(optPrompt.prompt.includes(label === 'EN' ? 'not "none provided"' : ZH_SAMPLES.optFewShotSentinel), `${label} optimize-prompts must guard empty few-shot sentinel`);
+    assert.ok(optPrompt.prompt.includes(label === 'EN' ? 'otherwise return empty string `""`' : ZH_SAMPLES.optFewShotEmptyFallback), `${label} optimize-prompts must return empty string when few-shot examples are absent`);
 
     const sqlEval = list.find((p) => p.id === 'oai-cb-eval-sql-generation');
-    assert.ok(sqlEval.prompt.includes('"exec_ok": true|false|null') && sqlEval.prompt.includes(label === 'EN' ? '"not run"' : ZH_SAMPLES.sqlEvalNotRunSentinel), `${label} sql eval must support unexecuted exec_ok: null state`);
+    assert.equal(resolveVariableDefs(sqlEval).find((d) => d.name === 'exec_result')?.defaultValue, label === 'EN' ? 'not run' : ZH_SAMPLES.sqlEvalDefault, `${label} sql eval must declare exact exec_result sentinel default`);
+    assert.ok(sqlEval.prompt.includes('"exec_ok": true|false|null') && sqlEval.prompt.includes(label === 'EN' ? 'set `exec_ok: null` when execution result is blank or "not run"' : ZH_SAMPLES.sqlEvalNullRule), `${label} sql eval must require exec_ok: null when unexecuted`);
 
     const a11y = list.find((p) => p.id === 'addy-accessibility-engineering');
+    assert.equal(resolveVariableDefs(a11y).find((d) => d.name === 'target_url')?.defaultValue, label === 'EN' ? 'none (no running preview URL)' : ZH_SAMPLES.a11yDefault, `${label} accessibility must declare exact target_url sentinel default`);
     assert.equal(a11y.prompt.match(/\{\{target_url\}\}/g)?.length, 1, `${label} accessibility target_url must appear once (never raw inside CLI commands)`);
-    assert.ok(a11y.prompt.includes('"$target_url"') && a11y.prompt.includes(label === 'EN' ? 'none (no running preview URL)' : ZH_SAMPLES.a11yNoPreviewSentinel), `${label} accessibility prompt must bind $target_url safely and guard missing preview URL`);
+    assert.ok(a11y.prompt.includes('@axe-core/cli@4.13.0 "$target_url" --exit') && a11y.prompt.includes('pa11y@9.1.1 "$target_url"'), `${label} accessibility must quote "$target_url" independently in both axe-core and pa11y commands`);
+    assert.ok(
+      label === 'EN'
+        ? a11y.prompt.includes('skip URL-based CLI runs') && a11y.prompt.includes('mark live automated checks as `not run`')
+        : a11y.prompt.includes(ZH_SAMPLES.a11ySkipRunRule) && a11y.prompt.includes(ZH_SAMPLES.a11yNotRunLabel),
+      `${label} accessibility must skip live URL CLI runs and mark them not run when preview URL is absent`
+    );
 
     const judge = list.find((p) => p.id === 'oai-cb-custom-llm-judge');
     assert.ok(judge.prompt.includes('D -> B -> A -> E -> C'), `${label} A-E judge must define strict D -> B -> A -> E -> C precedence`);

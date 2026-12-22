@@ -73,10 +73,10 @@ PR 编号、URL 或当前分支：{{pr_ref}}
 
 严格按顺序排查失败的 GitHub Actions 检查：
 1. 前置检查：检查 \`gh auth status\` 确认已登录并具备读取 PR 检查状态与 Actions 日志所需的只读权限（只读排查阶段不要索取可改写工作流的 \`workflow\` 写权限；仅在后续经明确批准的修复确需修改 \`.github/workflows/*\` 时再提示补充）。未认证或缺少读取权限时提示运行 \`gh auth login\` 并停止。
-2. 解析 PR：通过 \`gh pr view --json number,url\` 获取当前分支 PR（或直接使用 {{pr_ref}}）。
-3. 列出检查状态：\`gh pr checks <pr> --json name,state,bucket,link,startedAt,completedAt,workflow\`（若 gh 报错某个字段不支持，剔除后重试）。
+2. 解析 PR：通过 \`gh pr view --json number,url\`（或直接使用 {{pr_ref}}）获取目标 PR，并从解析后的 PR URL 提取 \`$pr_num\` 与 \`$pr_repo\`（\`<owner>/<repo>\`）。
+3. 列出检查状态：\`gh pr checks "$pr_num" --repo "$pr_repo" --json name,state,bucket,link,startedAt,completedAt,workflow\`（若 gh 报错某个字段不支持，剔除后重试）。
 4. 边界过滤：仅深入读取 GitHub Actions 日志。对于外部平台（如 Buildkite），标记为 external 并只输出详情 URL。
-5. 从 link/detailsUrl 提取失败 run ID，运行 \`gh run view <run_id> --log\`（若任务仍在运行，改查 job 日志接口 \`gh api /repos/<owner>/<repo>/actions/jobs/<job_id>/logs\`）。
+5. 从每条 GitHub Actions 的 \`link\`/\`detailsUrl\` 同时提取 \`$run_repo\`（\`<owner>/<repo>\`）与失败 \`$run_id\`（仅当 URL 不含仓库信息时回退 \`$pr_repo\`），运行 \`gh run view "$run_id" --repo "$run_repo" --log\`（若任务仍在运行，改查 job 日志接口 \`gh api "/repos/$run_repo/actions/jobs/$job_id/logs"\`）。
 6. 汇总失败检查名、运行 URL、精简报错日志片段与缺失日志说明，给出最小修复方案，获得明确批准后再改代码。`,
     variables: [
       { name: 'repo_path', label: '仓库路径', placeholder: '.' },
@@ -845,7 +845,7 @@ PR 编号、URL 或当前分支：{{pr_ref}}
 1. 前置校验：检查 \`gh --version\` 与 \`gh auth status\`，任一失败即停止并提示安装或登录。
 2. 分支处理：若在 main/master/默认分支，基于上方变更描述生成合法的 kebab-case 分支名 \`$slug\`，用 \`git check-ref-format --branch "$slug"\` 校验后执行 \`git checkout -b "$slug"\`；否则留在当前分支。
 3. 核对 \`git status -sb\`，暂存改动，用简短描述提交；若上方提供了检查命令（非空且非“无（跳过检查）”），则执行该命令（若缺依赖失败则补装后重跑一次），否则跳过检查。
-4. 追踪推送：\`git push -u origin $(git branch --show-current)\`。
+4. 先确认当前未处于 detached HEAD（\`git symbolic-ref --quiet HEAD\`，若游离则停下），再执行 \`git push -u origin HEAD\` 追踪推送（绝不使用裸 \`$(git branch --show-current)\`，因为 \`+release\` 等合法分支名会被 Git 解析为强制推送 refspec）。
 5. 在 GitHub 支持的全部位置发现 PR 模板：仓库根目录、\`.github/\` 与 \`docs/\`（大小写不敏感匹配 \`pull_request_template.md\` 或 \`PULL_REQUEST_TEMPLATE/\` 下的 \`*.md\`）；若发现多个模板则停下询问选哪个。
 6. 先确定目标 \`$base_repo\`（\`owner/repo\`）、\`$base_branch\`、\`$head_owner\`、\`$head_repo\` 与已推送的 \`$branch\`，再执行 \`gh pr list --repo "$base_repo" --head "$branch" --base "$base_branch" --state open --limit 100 --json number,isDraft,url,headRepository,headRepositoryOwner\`（须用不含 owner 的 \`$branch\`）。若返回满 100 条则改用 GraphQL/REST 分页或停下确认（严禁误判为无匹配）；严格按 \`headRepositoryOwner\`、\`headRepository\` 与 base 分支过滤（命中多个即停下询问）。先将含真实换行的 PR 标题与正文写入临时文件（填好模板、写清 Why / What Changed、关联 Issue 且不自引用，编辑时保留原有有效背景）：命中唯一 open PR 则执行 \`gh pr edit "$pr_number" --repo "$base_repo" --title "$title" --body-file "$body_file"\`（保留草稿/就绪状态）；无匹配则用 \`GH_PROMPT_DISABLED=1 GIT_TERMINAL_PROMPT=0 gh pr create --repo "$base_repo" --draft --head "$head_ref" --base "$base_branch" --title "$title" --body-file "$body_file"\` 非交互创建草稿（同仓传 \`$branch\`，个人 fork 传 \`$head_owner:$branch\`；组织 fork 因 \`gh pr create --head\` 不支持组织 owner 应停下改用网页或 REST API 创建）。`,
     variables: [
