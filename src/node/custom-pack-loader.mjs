@@ -32,12 +32,12 @@ async function readHandleBounded(handle, maxBytes) {
 }
 
 export function createCustomPackLoader({ home = homedir(), reservedIds = null } = {}) {
-  let cache = { key: '', result: { prompts: [], meta: null, warnings: [], path: '' } };
+  let cache = { key: '', result: { prompts: [], meta: null, warnings: [], path: '', readFailed: false } };
 
   async function load(rawPath) {
     const resolved = expandPackPath(rawPath, home);
     if (!resolved) {
-      return { prompts: [], meta: null, warnings: [], path: '' };
+      return { prompts: [], meta: null, warnings: [], path: '', readFailed: false };
     }
 
     if (extname(resolved).toLowerCase() !== '.json') {
@@ -46,6 +46,7 @@ export function createCustomPackLoader({ home = homedir(), reservedIds = null } 
         meta: null,
         warnings: ['Custom prompt pack must point to a .json file.'],
         path: resolved,
+        readFailed: true,
       };
     }
 
@@ -59,6 +60,7 @@ export function createCustomPackLoader({ home = homedir(), reservedIds = null } 
           meta: null,
           warnings: ['Custom prompt pack path must be a regular file.'],
           path: resolved,
+          readFailed: true,
         };
       }
       if (st.size > MAX_CUSTOM_PACK_BYTES) {
@@ -67,6 +69,7 @@ export function createCustomPackLoader({ home = homedir(), reservedIds = null } 
           meta: null,
           warnings: [`Custom prompt pack exceeds ${Math.round(MAX_CUSTOM_PACK_BYTES / 1024)} KiB limit.`],
           path: resolved,
+          readFailed: true,
         };
       }
 
@@ -82,6 +85,7 @@ export function createCustomPackLoader({ home = homedir(), reservedIds = null } 
           meta: null,
           warnings: [`Custom prompt pack exceeds ${Math.round(MAX_CUSTOM_PACK_BYTES / 1024)} KiB limit.`],
           path: resolved,
+          readFailed: true,
         };
       }
 
@@ -94,6 +98,7 @@ export function createCustomPackLoader({ home = homedir(), reservedIds = null } 
           meta: null,
           warnings: [`Invalid JSON in custom prompt pack: ${err?.message || 'parse error'}.`],
           path: resolved,
+          readFailed: true,
         };
       }
 
@@ -108,6 +113,7 @@ export function createCustomPackLoader({ home = homedir(), reservedIds = null } 
         meta: validated.meta,
         warnings: validated.warnings,
         path: resolved,
+        readFailed: false,
       };
       cache = { key: cacheKey, result };
       return result;
@@ -117,6 +123,7 @@ export function createCustomPackLoader({ home = homedir(), reservedIds = null } 
         meta: null,
         warnings: [`Could not access custom prompt pack: ${err?.code || 'IO_ERROR'}.`],
         path: resolved,
+        readFailed: true,
       };
     } finally {
       if (handle) {

@@ -586,6 +586,7 @@ test('pack rescan failure preserves packTotal, Load more button, and renders an 
     await ctx.flush();
     assert.deepEqual(calls, [2, 0]);
     assert.ok(ctx.document.querySelector('[data-load-more="pack"]'), 'Load more button must stay visible on rescan failure');
+    assert.ok(ctx.document.querySelector('#toast-root .toast.error'), 'Expected .toast.error on rescan failure');
     assert.ok(ctx.document.getElementById('toast-root').textContent.trim().length > 0, 'Expected error toast on rescan failure');
   } finally {
     ctx.cleanup();

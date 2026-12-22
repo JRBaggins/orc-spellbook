@@ -349,6 +349,23 @@ export async function startWorker(
     let nextIndex = [...idxRes.value];
     let stagedNew = false;
 
+    async function tryRecoverStagedReplacement(oldId) {
+      if (!pendingMap.has(oldId)) return { ok: true, recoveredId: null };
+      const targetId = pendingMap.get(oldId);
+      const stagedRes = await readStorageStrict(customPromptKey(targetId), null);
+      if (!stagedRes.ok) {
+        publishMigrationWarning(`Could not verify staged custom prompt "${targetId}" (${stagedRes.error}).`);
+        return { ok: false, error: stagedRes.error };
+      }
+      if (stagedRes.value === null) return { ok: true, recoveredId: null };
+      const stagedCheck = validatePrompt(stagedRes.value, {
+        defaultSourceId: 'custom',
+        origin: 'custom',
+        reservedIds: RESERVED_BUILTIN_IDS,
+      });
+      return stagedCheck.ok ? { ok: true, recoveredId: targetId } : { ok: true, recoveredId: null };
+    }
+
     // Phase 2: stage migrated entries and persist durable journal BEFORE mutating customIndex.
     for (const oldId of colliding) {
       const entryRes = await readStorageStrict(customPromptKey(oldId), null);
@@ -357,17 +374,13 @@ export async function startWorker(
         return { ok: false, error: entryRes.error, migrated: [], warnings: migrationWarnings };
       }
       if (entryRes.value === null) {
-        if (pendingMap.has(oldId)) {
-          const targetId = pendingMap.get(oldId);
-          const stagedRes = await readStorageStrict(customPromptKey(targetId), null);
-          if (!stagedRes.ok) {
-            publishMigrationWarning(`Could not verify staged custom prompt "${targetId}" (${stagedRes.error}).`);
-            return { ok: false, error: stagedRes.error, migrated: [], warnings: migrationWarnings };
-          }
-          if (stagedRes.value !== null) {
-            nextIndex = nextIndex.map((x) => (x === oldId ? targetId : x));
-            continue;
-          }
+        const rec = await tryRecoverStagedReplacement(oldId);
+        if (!rec.ok) {
+          return { ok: false, error: rec.error, migrated: [], warnings: migrationWarnings };
+        }
+        if (rec.recoveredId) {
+          nextIndex = nextIndex.map((x) => (x === oldId ? rec.recoveredId : x));
+          continue;
         }
         dangling.add(oldId);
         continue;
@@ -379,6 +392,15 @@ export async function startWorker(
         reservedIds: null,
       });
       if (!rawCheck.ok) {
+        const rec = await tryRecoverStagedReplacement(oldId);
+        if (!rec.ok) {
+          return { ok: false, error: rec.error, migrated: [], warnings: migrationWarnings };
+        }
+        if (rec.recoveredId) {
+          nextIndex = nextIndex.map((x) => (x === oldId ? rec.recoveredId : x));
+          pendingDelete.add(oldId);
+          continue;
+        }
         skippedInvalid.add(oldId);
         publishMigrationWarning(`Skipped migrating invalid custom prompt "${oldId}" (${rawCheck.error}).`);
         continue;
@@ -417,6 +439,15 @@ export async function startWorker(
       usedIds.add(newId);
       nextIndex = nextIndex.map((x) => (x === oldId ? newId : x));
       stagedNew = true;
+    }
+
+    if (skippedInvalid.size > 0) {
+      return {
+        ok: false,
+        error: 'invalid_legacy_record',
+        migrated: [],
+        warnings: migrationWarnings,
+      };
     }
 
     if (dangling.size > 0) {
@@ -529,15 +560,6 @@ export async function startWorker(
         publishMigrationWarning(`Migrated custom IDs, but failed clearing migration journal (${delJournal.error}).`);
         return { ok: false, error: delJournal.error, migrated: [], warnings: migrationWarnings };
       }
-    }
-
-    if (skippedInvalid.size > 0) {
-      return {
-        ok: false,
-        error: 'invalid_legacy_record',
-        migrated: [...pendingMap.entries()].map(([from, to]) => ({ from, to })),
-        warnings: migrationWarnings,
-      };
     }
 
     migrationDone = true;
@@ -839,6 +861,9 @@ export async function startWorker(
     if (source === 'pack') {
       const cfg = await readSettings();
       const packRes = await packLoader.load(cfg.customPackPath);
+      if (packRes.readFailed) {
+        return { ok: false, error: 'pack_read_failed', warnings: packRes.warnings || [] };
+      }
       const customRes = await readCustomPromptsStrict();
       if (!customRes.ok) return { ok: false, error: customRes.error };
       const customIds = new Set(customRes.value.map((p) => p.id));
