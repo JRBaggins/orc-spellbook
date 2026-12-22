@@ -843,10 +843,7 @@ PR 编号、URL 或当前分支：{{pr_ref}}
 3. 核对 \`git status -sb\`，暂存改动，用简短描述提交，并运行 {{checks_cmd}}（若缺依赖失败则补装后重跑一次）。
 4. 追踪推送：\`git push -u origin $(git branch --show-current)\`。
 5. 从仓库根目录按序查找 PR 模板：\`.github/pull_request_template.md\`、\`.github/PULL_REQUEST_TEMPLATE.md\` 或同名目录下的单个 \`*.md\`；若发现多个模板则停下询问选哪个。
-6. 先查 \`gh pr list --head "$(git branch --show-current)" --state open --json number,isDraft,url\`：仅当返回 open PR 时原地更新该 PR（忽略同名分支历史上的已关闭/已合并 PR，并保留草稿/就绪状态）；若无 open PR，则按非交互参数新建草稿 PR：
-   - 若找到单个模板：\`GH_PROMPT_DISABLED=1 GIT_TERMINAL_PROMPT=0 gh pr create --draft --fill --template "$template" --head "$(git branch --show-current)"\`
-   - 若无模板：\`GH_PROMPT_DISABLED=1 GIT_TERMINAL_PROMPT=0 gh pr create --draft --fill --head "$(git branch --show-current)"\`
-   随后将真实换行的 PR 描述写入临时文件，显式针对该 open 或新建 PR 编号执行 \`gh pr edit "$pr_number" --title "$title" --body-file "$body_file"\` 更新标题与正文（避免转义 \`\\n\`）。更新既有 PR 正文时务必保留原有有效背景信息与必需的模板章节，按“Why / What Changed”写清净变更，关联相关 Issue 且不要自引用当前 PR。`,
+6. 先确定当前推送的 \`$branch\`、\`$head_owner\`、\`$head_repo\` 与目标 \`$base_branch\`，再执行 \`gh pr list --head "$head_owner:$branch" --base "$base_branch" --state open --json number,isDraft,url,headRepository,headRepositoryOwner\`，并严格核对 \`headRepositoryOwner\`、\`headRepository\` 与目标 base 分支（若命中多个则停下询问）。先将含真实换行的 PR 标题与正文写入临时文件（若找到单个模板须提前填好全部必需章节，写清 Why / What Changed，关联相关 Issue 且不要自引用；更新既有 PR 时保留原有有效背景信息）：命中唯一 open PR 时执行 \`gh pr edit "$pr_number" --title "$title" --body-file "$body_file"\` 原地更新（保留草稿/就绪状态）；无匹配时直接用 \`GH_PROMPT_DISABLED=1 GIT_TERMINAL_PROMPT=0 gh pr create --draft --head "$head_owner:$branch" --base "$base_branch" --title "$title" --body-file "$body_file"\` 非交互创建草稿 PR（避免 \`--fill --template\` 跳过模板加载）。`,
     variables: [
       { name: 'change_summary', label: '变更摘要', placeholder: 'fix-retry-backoff-jitter' },
       { name: 'checks_cmd', label: '检查命令', placeholder: 'npm test && npm run lint' },
