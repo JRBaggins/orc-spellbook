@@ -603,14 +603,14 @@ PR 编号、URL 或当前分支：{{pr_ref}}
 1. 若未登录，提示用户本地执行 \`sentry auth login\` 或配置 \`SENTRY_AUTH_TOKEN\`——严禁让用户在聊天里粘贴完整 Token，也严禁回显 Token。
 2. 优先依赖 DSN 自动探测 org/project，除非 {{sentry_target}} 显式覆写。始终使用 \`--json --fields\` 裁剪返回字段（如 \`shortId,title,priority,level,status\`）防止噪音爆窗。
 3. 常用只读命令：
-   - 列表：\`sentry issue list --query "{{query_filter}}" --period "{{period}}" --limit 20 --json --fields shortId,title,priority,level,status\`
+   - 列表：先将上方查询条件与时间窗安全地绑定为 shell 变量 \`query_filter\` 与 \`period\`（例如使用单引号 heredoc 或 POSIX 单引号转义，防止 \`user.username:"Jane Doe"\` 等内嵌引号拆断参数边界），再执行 \`sentry issue list --query "$query_filter" --period "$period" --limit 20 --json --fields shortId,title,priority,level,status\`
    - 详情/事件：\`sentry issue view <ABC-123> --json\`（使用 short ID 而非数字 ID）及 \`sentry issue events <ABC-123> --limit 20 --json\`
    - 已有 Seer 分析（只读）：\`sentry issue view <ABC-123> --json --fields shortId,seer\`——未经明确授权禁止执行会触发新分析的 \`explain\`/\`plan\`。
 4. 输出按时间排序的摘要：标题、short ID、次数、最近发生、版本与 URL；无结果时明确说明。输出前脱敏 PII（邮箱、IP），禁止倾倒原始堆栈。`,
     variables: [
       { name: 'sentry_target', label: '组织/项目或 short ID', placeholder: '自动探测（或 ABC-123）' },
-      { name: 'query_filter', label: '查询条件', placeholder: 'is:unresolved environment:production' },
-      { name: 'period', label: '时间窗', placeholder: '24h' },
+      { name: 'query_filter', label: '查询条件', placeholder: 'is:unresolved environment:production', defaultValue: 'is:unresolved environment:production' },
+      { name: 'period', label: '时间窗', placeholder: '24h', defaultValue: '24h' },
     ],
     anatomy: [
       { label: '只读与零密钥红线', explanation: '禁止写操作，且绝不要求在对话中传输或回显 Sentry Token。' },

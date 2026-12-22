@@ -800,14 +800,14 @@ Run read-only observability triage using the \`sentry\` CLI:
 1. If unauthenticated, tell the user to run \`sentry auth login\` or set \`SENTRY_AUTH_TOKEN\` locally — NEVER ask them to paste tokens in chat and never echo tokens.
 2. Rely on auto-detected org/project unless {{sentry_target}} specifies an override. Use \`--json --fields\` to keep output compact (e.g., \`shortId,title,priority,level,status\`).
 3. Core read-only commands:
-   - List: \`sentry issue list --query "{{query_filter}}" --period "{{period}}" --limit 20 --json --fields shortId,title,priority,level,status\`
+   - List: bind the filter and period values above to safely shell-quoted variables \`query_filter\` and \`period\` (e.g., via a quoted heredoc or POSIX single-quoting so embedded quotes like \`user.username:"Jane Doe"\` never break argument boundaries), then run \`sentry issue list --query "$query_filter" --period "$period" --limit 20 --json --fields shortId,title,priority,level,status\`
    - Detail/events: \`sentry issue view <ABC-123> --json\` (use short ID, not numeric ID) and \`sentry issue events <ABC-123> --limit 20 --json\`
    - Existing Seer analysis (read-only): \`sentry issue view <ABC-123> --json --fields shortId,seer\` — ask explicit permission before running \`explain\`/\`plan\`, which initiate new Seer work.
 4. Output ordered summary with title, short ID, counts, last seen, release, and URL. Explicitly state if empty. Redact PII (emails, IPs) and do NOT dump raw stack traces.`,
     variables: [
       { name: 'sentry_target', label: 'Org/project or short ID', placeholder: 'auto-detect (or ABC-123)' },
-      { name: 'query_filter', label: 'Query filter', placeholder: 'is:unresolved environment:production' },
-      { name: 'period', label: 'Time window', placeholder: '24h' },
+      { name: 'query_filter', label: 'Query filter', placeholder: 'is:unresolved environment:production', defaultValue: 'is:unresolved environment:production' },
+      { name: 'period', label: 'Time window', placeholder: '24h', defaultValue: '24h' },
     ],
     anatomy: [
       { label: 'Read-only + zero-secret rule', explanation: 'Blocks destructive state mutations and never asks users to paste Sentry tokens in chat.' },

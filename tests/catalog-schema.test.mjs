@@ -162,6 +162,8 @@ test('localized zh-CN catalog overlays every built-in prompt and preserves varia
     'app/api/webhooks/creem/route.ts',
     'Creem.io',
     'en, es, ja, fr, zh-CN',
+    'is:unresolved environment:production',
+    '24h',
   ]);
   for (let i = 0; i < en.prompts.length; i++) {
     const ep = en.prompts[i];
@@ -202,6 +204,18 @@ test('localized zh-CN catalog overlays every built-in prompt and preserves varia
   const zhLongCtx = zh.prompts.find((p) => p.id === 'oai-cb-gpt41-long-context');
   const zhLongCtxRendered = renderPromptTemplate(zhLongCtx.prompt, {}, resolveVariableDefs(zhLongCtx)).text;
   assert.ok(zhLongCtxRendered.includes(ZH_SAMPLES.zhLongCtxRelianceDefault) && !zhLongCtxRendered.includes('Strict external-only'), 'ZH long-context prompt must render Chinese reliance policy default');
+
+  // Verify Sentry triage renders explicit defaults and keeps quoted filters out of double-quoted CLI args.
+  for (const [label, list] of [['EN', en.prompts], ['ZH', zh.prompts]]) {
+    const sentry = list.find((p) => p.id === 'oai-skill-sentry-triage');
+    const defs = resolveVariableDefs(sentry);
+    const blankRes = renderPromptTemplate(sentry.prompt, {}, defs);
+    assert.ok(!blankRes.unfilled.includes('query_filter') && !blankRes.unfilled.includes('period'), `${label} Sentry query_filter/period defaults must resolve cleanly`);
+    assert.ok(blankRes.text.includes('is:unresolved environment:production') && blankRes.text.includes('24h'));
+    const quotedRes = renderPromptTemplate(sentry.prompt, { query_filter: 'is:unresolved user.username:"Jane Doe"', period: '24h' }, defs);
+    assert.ok(quotedRes.text.includes('--query "$query_filter" --period "$period"'), `${label} Sentry list command must bind quoted filter via shell variable`);
+    assert.equal(quotedRes.text.includes('--query "is:unresolved user.username:"Jane Doe""'), false, `${label} Sentry must not break shell quoting`);
+  }
 
   const zhReview = zh.prompts.find((p) => p.id === 'oai-codex-findings-review');
   assert.ok(zhReview.prompt.includes('P0') && zhReview.prompt.includes('P1') && zhReview.prompt.includes('P2'));
