@@ -846,7 +846,7 @@ PR 编号、URL 或当前分支：{{pr_ref}}
 6. 先查 \`gh pr view "$(git branch --show-current)" --json number,isDraft,url\`：已有 PR 则原地更新（保留草稿/就绪状态）；没有则按非交互参数新建草稿 PR：
    - 若找到单个模板：\`GH_PROMPT_DISABLED=1 GIT_TERMINAL_PROMPT=0 gh pr create --draft --fill --template "$template" --head "$(git branch --show-current)"\`
    - 若无模板：\`GH_PROMPT_DISABLED=1 GIT_TERMINAL_PROMPT=0 gh pr create --draft --fill --head "$(git branch --show-current)"\`
-   随后将真实换行的 PR 描述写入临时文件并通过 \`--body-file\` 或 \`gh pr edit --body-file\` 更新标题与正文（避免转义 \`\\n\`），按“Why / What Changed”写清净变更，关联相关 Issue 且不要自引用当前 PR。`,
+   随后将真实换行的 PR 描述写入临时文件，显式执行 \`gh pr edit --title "$title" --body-file "$body_file"\` 更新标题与正文（避免转义 \`\\n\`）。更新既有 PR 正文时务必保留原有有效背景信息与必需的模板章节，按“Why / What Changed”写清净变更，关联相关 Issue 且不要自引用当前 PR。`,
     variables: [
       { name: 'change_summary', label: '变更摘要', placeholder: 'fix-retry-backoff-jitter' },
       { name: 'checks_cmd', label: '检查命令', placeholder: 'npm test && npm run lint' },

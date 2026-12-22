@@ -130,9 +130,37 @@ test('localized zh-CN catalog overlays every built-in prompt and preserves varia
   const zhBodies = new Set();
   const varOccurrences = (text) => [...text.matchAll(/\{\{\s*(\w+)\s*\}\}/g)].map((m) => m[1]).sort();
   const allowedTechDefaults = new Set([
+    'medium',
     'PDF + PNG',
     'TypeScript SDK v2, stdio',
     'React, Tailwind CSS, Lucide icons',
+    'coding-agent-workspace/app',
+    '.agent/execplans/plan.md',
+    '0.5',
+    '1',
+    '2',
+    '3',
+    '4',
+    '5',
+    '250',
+    '/backend',
+    '/tests',
+    'outputs/memo.md',
+    'Opus 4.6',
+    'terse',
+    'origin/HEAD',
+    'slides',
+    'tasks/todo.md',
+    'interactive',
+    'DB Expand/Contract',
+    'adr',
+    'Claude Opus 4.6',
+    '.scratch/decision-log.tsv',
+    'brain',
+    'SPEC.md',
+    'auto',
+    'app/api/webhooks/creem/route.ts',
+    'Creem.io',
     'en, es, ja, fr, zh-CN',
   ]);
   for (let i = 0; i < en.prompts.length; i++) {
@@ -144,6 +172,7 @@ test('localized zh-CN catalog overlays every built-in prompt and preserves varia
     zhBodies.add(normZhBody);
     assert.match(zp.title, /[\u4e00-\u9fff]/, `${zp.id} title not localized`);
     assert.match(zp.summary, /[\u4e00-\u9fff]/, `${zp.id} summary not localized`);
+    assert.match(zp.prompt, /[\u4e00-\u9fff]/, `${zp.id} prompt body not localized`);
     assert.match(zp.whenToUse, /[\u4e00-\u9fff]/, `${zp.id} whenToUse not localized`);
     assert.match(zp.avoidWhen, /[\u4e00-\u9fff]/, `${zp.id} avoidWhen not localized`);
     assert.match(zp.originNote, /[\u4e00-\u9fff]/, `${zp.id} originNote missing Han localization`);
@@ -152,10 +181,8 @@ test('localized zh-CN catalog overlays every built-in prompt and preserves varia
     assert.ok(zp.prompt.length <= MAX_TERMINAL_TEXT_CHARS, `${zp.id} zh exceeds push cap (${zp.prompt.length})`);
     for (const v of zp.variables) {
       assert.match(v.label, /[\u4e00-\u9fff]/, `${zp.id}.${v.name} ZH label missing Han`);
-      if (v.defaultValue && !/[\u4e00-\u9fff]/.test(v.defaultValue) && !allowedTechDefaults.has(v.defaultValue)) {
-        const words = v.defaultValue.trim().split(/\s+/);
-        assert.notEqual(v.defaultValue, 'English', `${zp.id}.${v.name} inherited English default`);
-        assert.ok(words.length < 3 || /[/_.:]/.test(v.defaultValue), `${zp.id}.${v.name} inherited English prose default: ${v.defaultValue}`);
+      if (v.defaultValue && !/[\u4e00-\u9fff]/.test(v.defaultValue)) {
+        assert.ok(allowedTechDefaults.has(v.defaultValue), `${zp.id}.${v.name} non-Han ZH default must be localized (got ${JSON.stringify(v.defaultValue)})`);
       }
     }
     for (const a of zp.anatomy) {

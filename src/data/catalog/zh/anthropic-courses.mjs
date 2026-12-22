@@ -147,7 +147,7 @@ export const ANTHROPIC_COURSES_ZH = {
   },
   'cc-tut-05-format-prefill': {
     title: 'XML 输出封装与 Assistant 预填充规范',
-    summary: '用 XML 容器标签与 stop_sequences 提取干净载荷，并明确区分旧版 Claude 3.x 预填充与 Claude 4.6 的 HTTP 400 限制。',
+    summary: '用 XML 容器标签与 stop_sequences 提取干净载荷；将已退役 Claude 3.x 预填充标为历史范式并补全定界符重建说明。',
     whenToUse: '下游程序需要直接用正则或 JSON 解析模型输出，绝不容许夹带开场寒暄或收尾总结时。',
     avoidWhen: '向 Claude Sonnet 4.6 或 Opus 4.6 发送末尾 assistant 预填充（会返回 HTTP 400）；4.6+ 请改用严格 XML 指令或原生结构化输出。',
     prompt: `请处理以下输入内容，并严格将最终结果封装在指定的输出容器内。
@@ -161,11 +161,11 @@ export const ANTHROPIC_COURSES_ZH = {
 - 外层标签或起始定界符：{{opening_delimiter}}
 - 容器外部严禁输出任何问候语、解释说明或多余的 Markdown 代码块围栏。
 
-通过 Messages API 集成时，请按模型代际正确选型：
-1. 仅限支持预填充的旧版模型（如 Claude 3.x）：可在末尾追加一条 role 为 "assistant" 的消息填入起始定界符（如 "<result>" 或左花括号），迫使模型直接从载荷内部开始续写。
-2. Claude Sonnet 4.6 / Opus 4.6 及更新模型：严禁发送末尾 assistant 预填充——这些模型会直接返回 HTTP 400。请改用严格 XML 容器指令或原生结构化输出。
-3. 终止序列（stop_sequences）：在接口支持时将闭合标签（如 "</result>"）传入 stop_sequences，及时停机以节省 Token 并降低末尾脏文本风险。
-4. 下游提取：解析时先校验容器是否完整闭合，避免因 max_tokens 截断导致半截 JSON 或未闭合标签被误用。
+通过 Messages API 集成时，请按现行规范与历史背景区分处理：
+1. 现行模型（Claude Sonnet 4.6 / Opus 4.6 及更新版本）：严禁发送末尾 assistant 预填充——这些模型会直接返回 HTTP 400。请改用严格 XML 容器指令或原生结构化输出。
+2. 历史教程背景（已退役的 Claude 3.x，如 3.5 / 3.7 Sonnet）：旧教程曾在末尾 assistant 消息预填起始定界符以跳过寒暄。由于 API 响应不包含预填前缀，也不包含命中的 stop_sequences，解析器在解析 XML 或 JSON 前必须**先补回起始定界符，并在 stop_reason 命中时补回闭合定界符**。
+3. 终止序列（stop_sequences）：支持时可将闭合标签（如 "</result>"）传入 stop_sequences 以减少末尾脏文本，并在解析前检查 stop_reason 及容器是否完整闭合。
+4. 下游提取：防范 max_tokens 截断导致的半截 JSON 或未闭合标签被误用。
 
 现在请直接产出符合上述规范的结果。`,
     variables: [
@@ -175,8 +175,8 @@ export const ANTHROPIC_COURSES_ZH = {
     ],
     anatomy: [
       { label: '稳定提取契约', explanation: '为下游正则或 JSON 解析器划定无歧义边界，消除人工清洗成本。' },
-      { label: '模型代际预填充护栏', explanation: '将 assistant 预填充限定在旧版 Claude 3.x，明确避开 Sonnet 4.6 / Opus 4.6 的 HTTP 400 拒绝。' },
-      { label: 'stop_sequences 降本', explanation: '落地章节彩蛋技巧，在闭合标签处即时停止采样，节省延迟与费用。' },
+      { label: '历史范式与现行模型区分', explanation: '将已退役 Claude 3.x 预填充仅作历史参考，并明确 Sonnet 4.6 / Opus 4.6 会以 HTTP 400 拒绝末尾预填充。' },
+      { label: '定界符重建与截断校验', explanation: '提醒解析器补回预填起始符及被 API 剔除的命中闭合停止序列，防止残缺 XML/JSON 导致解析失败。' },
     ],
     tags: ['官方教程', '预填充', '格式控制', '停止序列'],
     originNote: '改编自 anthropics/prompt-eng-interactive-tutorial（Anthropic 1P/05_Formatting_Output_and_Speaking_for_Claude.ipynb，commit 277b2b9）。',

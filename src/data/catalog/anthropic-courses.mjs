@@ -192,10 +192,10 @@ Return only the processed result with no wrapper explanation unless <instruction
     authorHandle: '@AnthropicAI',
     category: 'build-code',
     difficulty: 'starter',
-    bestModels: ['Claude 3.7 Sonnet (Prefill)', 'Claude 3.5 Sonnet (Prefill)', 'Claude Sonnet 4.6 (XML/JSON Only)'],
-    summary: 'Wrap outputs in XML/JSON tags and stop sequences; notes legacy Claude 3.x prefill vs Claude 4.6 HTTP 400 rejection.',
+    bestModels: ['Claude Sonnet 4.6', 'Claude Opus 4.6', 'Claude Haiku 4.5'],
+    summary: 'Wrap outputs in XML/JSON tags and stop sequences; treats Claude 3.x prefill as historical only and documents delimiter reconstruction.',
     whenToUse: 'Downstream code parses model outputs into XML blocks or JSON objects and cannot tolerate intro/outro prose.',
-    avoidWhen: 'Sending trailing assistant prefills to Claude Sonnet 4.6 or Opus 4.6 (rejected with HTTP 400); use XML instructions or native structured outputs instead.',
+    avoidWhen: 'Sending trailing assistant prefills to Claude Sonnet 4.6 or Opus 4.6 (rejected with HTTP 400); use strict XML instructions or native structured outputs instead.',
     prompt: `Process the input below and emit the result strictly inside the requested format container.
 
 <input>
@@ -208,9 +208,9 @@ Output specification:
 - Emit no greetings, commentary, or markdown fences outside the container.
 
 When integrating via the Messages API:
-1. Legacy prefill-capable models (e.g., Claude 3.x) only: you may seed the terminal assistant message with the opening delimiter (for example "<result>" or a single opening brace) so generation starts directly inside the payload.
-2. Claude Sonnet 4.6 / Opus 4.6 and later: do NOT send a trailing assistant prefill — those models reject assistant prefills with HTTP 400. Rely on strict XML wrapper instructions or native structured outputs instead.
-3. Add the matching closing tag (for example "</result>") to stop_sequences when supported to cut off trailing remarks and save output tokens.
+1. Active Claude models (Sonnet 4.6 / Opus 4.6 and later): do NOT send a trailing assistant prefill — those models reject assistant prefills with HTTP 400. Rely on strict XML wrapper instructions or native structured outputs instead.
+2. Historical tutorial context only (retired Claude 3.x models such as 3.5/3.7 Sonnet): prefilling the terminal assistant message with the opening delimiter forced output to begin inside the payload. Because the API omits the prefilled prefix and any matched stop sequence from the generated text, parsers MUST prepend the opening delimiter and re-append the matched closing stop sequence (if stopped by stop_sequences) before parsing XML or JSON.
+3. Add the matching closing tag (for example "</result>") to stop_sequences when supported to cut off trailing remarks, checking stop_reason and reconstructing the closing tag before parsing.
 
 Now produce the exact formatted output.`,
     variables: [
@@ -220,8 +220,8 @@ Now produce the exact formatted output.`,
     ],
     anatomy: [
       { label: 'XML/JSON extraction contract', explanation: 'Guarantees downstream regex or JSON parsers can pull the exact payload reliably.' },
-      { label: 'Model-version prefill guard', explanation: 'Scopes assistant prefill to legacy Claude 3.x models because Claude Sonnet 4.6 and Opus 4.6 return HTTP 400 on trailing assistant prefills.' },
-      { label: 'Stop-sequence cost tip', explanation: 'Applies the chapter bonus lesson to halt generation right after the closing tag.' },
+      { label: 'Historical prefill vs active models', explanation: 'Documents Claude 3.x prefill strictly as historical context (those models are retired on Anthropic platforms) and warns that Claude 4.6 rejects trailing assistant prefills with HTTP 400.' },
+      { label: 'Delimiter reconstruction & stop_sequences', explanation: 'Reminds parsers to prepend any prefilled opening delimiter and re-append a matched closing stop sequence (since the API excludes it) before parsing XML or JSON.' },
     ],
     tags: ['prefill', 'output-formatting', 'stop-sequences', 'xml-tags', 'tutorial'],
     originNote: 'Adapted from anthropics/prompt-eng-interactive-tutorial (Anthropic 1P/05_Formatting_Output_and_Speaking_for_Claude.ipynb, commit 277b2b9).',

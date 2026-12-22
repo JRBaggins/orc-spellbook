@@ -1123,7 +1123,7 @@ Execute this end-to-end shipping flow ONLY when explicitly requested:
 6. Check \`gh pr view "$(git branch --show-current)" --json number,isDraft,url\`: update existing PR in place (keeping draft/ready state), OR open a new draft PR non-interactively:
    - With one template: \`GH_PROMPT_DISABLED=1 GIT_TERMINAL_PROMPT=0 gh pr create --draft --fill --template "$template" --head "$(git branch --show-current)"\`
    - Without a template: \`GH_PROMPT_DISABLED=1 GIT_TERMINAL_PROMPT=0 gh pr create --draft --fill --head "$(git branch --show-current)"\`
-   Update PR title and body from a temp file via \`--body-file\` / \`gh pr edit --body-file\` (avoiding escaped \`\\n\`) to summarize net diff (Why / What Changed) and link related issues without self-referencing.`,
+   Update PR title and body explicitly via \`gh pr edit --title "$title" --body-file "$body_file"\` (using a temp file with real newlines to avoid escaped \`\\n\`). Preserve existing meaningful PR context and all required template sections when updating a body; summarize the net diff (Why / What Changed) and link related issues without self-referencing.`,
     variables: [
       { name: 'change_summary', label: 'Change description', placeholder: 'fix-retry-backoff-jitter' },
       { name: 'checks_cmd', label: 'Checks command', placeholder: 'npm test && npm run lint' },
