@@ -790,20 +790,24 @@ Synthesize across workspace sources with full citation traceability (pause for O
     prompt: `Target org/project (blank for DSN auto-detect) and issue short ID (optional):
 {{sentry_target}}
 
-Query filter & time window (default: is:unresolved environment:production, 24h):
-{{query_window}}
+Query filter (default: is:unresolved environment:production):
+{{query_filter}}
+
+Time window (default: 24h):
+{{period}}
 
 Run read-only observability triage using the \`sentry\` CLI:
 1. If unauthenticated, tell the user to run \`sentry auth login\` or set \`SENTRY_AUTH_TOKEN\` locally — NEVER ask them to paste tokens in chat and never echo tokens.
 2. Rely on auto-detected org/project unless {{sentry_target}} specifies an override. Use \`--json --fields\` to keep output compact (e.g., \`shortId,title,priority,level,status\`).
-3. Core commands:
-   - List: \`sentry issue list --query "{{query_window}}" --limit 20 --json --fields shortId,title,priority,level,status\`
+3. Core read-only commands:
+   - List: \`sentry issue list --query "{{query_filter}}" --period "{{period}}" --limit 20 --json --fields shortId,title,priority,level,status\`
    - Detail/events: \`sentry issue view <ABC-123> --json\` (use short ID, not numeric ID) and \`sentry issue events <ABC-123> --limit 20 --json\`
-   - Root cause/plan: \`sentry issue explain <ABC-123>\` / \`sentry issue plan <ABC-123>\`
+   - Existing Seer analysis (read-only): \`sentry issue view <ABC-123> --json --fields shortId,seer\` — ask explicit permission before running \`explain\`/\`plan\`, which initiate new Seer work.
 4. Output ordered summary with title, short ID, counts, last seen, release, and URL. Explicitly state if empty. Redact PII (emails, IPs) and do NOT dump raw stack traces.`,
     variables: [
       { name: 'sentry_target', label: 'Org/project or short ID', placeholder: 'auto-detect (or ABC-123)' },
-      { name: 'query_window', label: 'Query & period', placeholder: 'is:unresolved environment:production --period 24h' },
+      { name: 'query_filter', label: 'Query filter', placeholder: 'is:unresolved environment:production' },
+      { name: 'period', label: 'Time window', placeholder: '24h' },
     ],
     anatomy: [
       { label: 'Read-only + zero-secret rule', explanation: 'Blocks destructive state mutations and never asks users to paste Sentry tokens in chat.' },
@@ -1119,8 +1123,8 @@ Execute this end-to-end shipping flow ONLY when explicitly requested:
 2. Branch: if on main/master/default, derive a valid kebab-case slug \`$slug\` from the description above, verify it with \`git check-ref-format --branch "$slug"\`, and create \`git checkout -b "$slug"\`; otherwise stay on the current branch.
 3. Inspect \`git status -sb\`, stage changes, commit tersely with the change description above, and run {{checks_cmd}} (if missing deps fail checks, install once and re-run).
 4. Push with tracking: \`git push -u origin $(git branch --show-current)\`.
-5. Discover PR template from repo root in order: \`.github/pull_request_template.md\`, \`.github/PULL_REQUEST_TEMPLATE.md\`, or single \`*.md\` inside those folders. If multiple exist, stop and ask which to use.
-6. Resolve the pushed \`$branch\`, \`$head_owner\`, \`$head_repo\`, and target \`$base_branch\`, then query \`gh pr list --head "$branch" --base "$base_branch" --state open --limit 100 --json number,isDraft,url,headRepository,headRepositoryOwner\` (unqualified \`--head "$branch"\`, because \`gh pr list --head\` does not support \`owner:branch\`). Filter strictly to exact matching \`headRepositoryOwner\`, \`headRepository\`, and base branch (stop and ask if multiple match). Prepare the PR title and body in a temp file with real newlines (filling any discovered template, summarizing Why / What Changed, linking related issues without self-referencing, and preserving existing meaningful context when editing). Update a unique matching open PR via \`gh pr edit "$pr_number" --title "$title" --body-file "$body_file"\` (keeping its draft/ready state). If none matches, create a new draft PR non-interactively via \`GH_PROMPT_DISABLED=1 GIT_TERMINAL_PROMPT=0 gh pr create --draft --head "$head_ref" --base "$base_branch" --title "$title" --body-file "$body_file"\` (use unqualified \`$branch\` for same-repo PRs, \`$head_owner:$branch\` only for user-owned forks, and stop to report GitHub web/REST creation for organization-owned forks because \`gh pr create --head\` does not support org owners).`,
+5. Discover PR templates across GitHub-supported locations: repository root, \`.github/\`, and \`docs/\` (case-insensitive \`pull_request_template.md\` or \`*.md\` inside \`PULL_REQUEST_TEMPLATE/\`). If multiple exist, stop and ask which to use.
+6. Resolve \`$base_repo\` (\`owner/repo\`), \`$base_branch\`, \`$head_owner\`, \`$head_repo\`, and pushed \`$branch\`. Query \`gh pr list --repo "$base_repo" --head "$branch" --base "$base_branch" --state open --limit 100 --json number,isDraft,url,headRepository,headRepositoryOwner\` (unqualified \`--head "$branch"\`, since \`gh pr list --head\` rejects \`owner:branch\`). If 100 items return, paginate via GraphQL/REST or stop before concluding none match; filter strictly by exact \`headRepositoryOwner\`, \`headRepository\`, and base branch (stop on multiple matches). Compose PR title and body in a temp file with real newlines (filling any template, summarizing Why / What Changed, linking related issues without self-referencing, and preserving existing context on updates). Update a unique match via \`gh pr edit "$pr_number" --repo "$base_repo" --title "$title" --body-file "$body_file"\` (preserving draft/ready state). Otherwise create a draft via \`GH_PROMPT_DISABLED=1 GIT_TERMINAL_PROMPT=0 gh pr create --repo "$base_repo" --draft --head "$head_ref" --base "$base_branch" --title "$title" --body-file "$body_file"\` (\`$branch\` for same-repo, \`$head_owner:$branch\` only for user forks; stop and use web/REST for org forks).`,
     variables: [
       { name: 'change_summary', label: 'Change description', placeholder: 'fix-retry-backoff-jitter' },
       { name: 'checks_cmd', label: 'Checks command', placeholder: 'npm test && npm run lint' },

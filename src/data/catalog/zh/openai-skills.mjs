@@ -593,20 +593,24 @@ PR 编号、URL 或当前分支：{{pr_ref}}
     prompt: `目标 org/project（留空走 DSN 自动探测）与 issue short ID（可选）：
 {{sentry_target}}
 
-查询条件与时间窗（默认：is:unresolved environment:production，24h）：
-{{query_window}}
+查询条件（默认：is:unresolved environment:production）：
+{{query_filter}}
+
+时间窗（默认：24h）：
+{{period}}
 
 使用 \`sentry\` CLI 执行只读可观测性分诊：
 1. 若未登录，提示用户本地执行 \`sentry auth login\` 或配置 \`SENTRY_AUTH_TOKEN\`——严禁让用户在聊天里粘贴完整 Token，也严禁回显 Token。
 2. 优先依赖 DSN 自动探测 org/project，除非 {{sentry_target}} 显式覆写。始终使用 \`--json --fields\` 裁剪返回字段（如 \`shortId,title,priority,level,status\`）防止噪音爆窗。
 3. 常用只读命令：
-   - 列表：\`sentry issue list --query "{{query_window}}" --limit 20 --json --fields shortId,title,priority,level,status\`
+   - 列表：\`sentry issue list --query "{{query_filter}}" --period "{{period}}" --limit 20 --json --fields shortId,title,priority,level,status\`
    - 详情/事件：\`sentry issue view <ABC-123> --json\`（使用 short ID 而非数字 ID）及 \`sentry issue events <ABC-123> --limit 20 --json\`
-   - 根因与方案：\`sentry issue explain <ABC-123>\` / \`sentry issue plan <ABC-123>\`
+   - 已有 Seer 分析（只读）：\`sentry issue view <ABC-123> --json --fields shortId,seer\`——未经明确授权禁止执行会触发新分析的 \`explain\`/\`plan\`。
 4. 输出按时间排序的摘要：标题、short ID、次数、最近发生、版本与 URL；无结果时明确说明。输出前脱敏 PII（邮箱、IP），禁止倾倒原始堆栈。`,
     variables: [
       { name: 'sentry_target', label: '组织/项目或 short ID', placeholder: '自动探测（或 ABC-123）' },
-      { name: 'query_window', label: '查询与时间窗', placeholder: 'is:unresolved environment:production --period 24h' },
+      { name: 'query_filter', label: '查询条件', placeholder: 'is:unresolved environment:production' },
+      { name: 'period', label: '时间窗', placeholder: '24h' },
     ],
     anatomy: [
       { label: '只读与零密钥红线', explanation: '禁止写操作，且绝不要求在对话中传输或回显 Sentry Token。' },
@@ -842,8 +846,8 @@ PR 编号、URL 或当前分支：{{pr_ref}}
 2. 分支处理：若在 main/master/默认分支，基于上方变更描述生成合法的 kebab-case 分支名 \`$slug\`，用 \`git check-ref-format --branch "$slug"\` 校验后执行 \`git checkout -b "$slug"\`；否则留在当前分支。
 3. 核对 \`git status -sb\`，暂存改动，用简短描述提交，并运行 {{checks_cmd}}（若缺依赖失败则补装后重跑一次）。
 4. 追踪推送：\`git push -u origin $(git branch --show-current)\`。
-5. 从仓库根目录按序查找 PR 模板：\`.github/pull_request_template.md\`、\`.github/PULL_REQUEST_TEMPLATE.md\` 或同名目录下的单个 \`*.md\`；若发现多个模板则停下询问选哪个。
-6. 先确定当前推送的 \`$branch\`、\`$head_owner\`、\`$head_repo\` 与目标 \`$base_branch\`，再执行 \`gh pr list --head "$branch" --base "$base_branch" --state open --limit 100 --json number,isDraft,url,headRepository,headRepositoryOwner\`（必须使用不含 owner 的 \`$branch\`，因为 \`gh pr list --head\` 不支持 \`owner:branch\`），并严格按 \`headRepositoryOwner\`、\`headRepository\` 与目标 base 分支精确过滤（若命中多个则停下询问）。先将含真实换行的 PR 标题与正文写入临时文件（若找到单个模板须提前填好全部必需章节，写清 Why / What Changed，关联相关 Issue 且不要自引用；更新既有 PR 时保留原有有效背景信息）：命中唯一 open PR 时执行 \`gh pr edit "$pr_number" --title "$title" --body-file "$body_file"\` 原地更新（保留草稿/就绪状态）；无匹配时直接用 \`GH_PROMPT_DISABLED=1 GIT_TERMINAL_PROMPT=0 gh pr create --draft --head "$head_ref" --base "$base_branch" --title "$title" --body-file "$body_file"\` 非交互创建草稿 PR（避免 \`--fill --template\` 跳过模板加载；同仓传 \`$branch\`，个人 fork 传 \`$head_owner:$branch\`，组织 fork 因 \`gh pr create --head\` 不支持组织 owner 应停下改用网页或 REST API 创建）。`,
+5. 在 GitHub 支持的全部位置发现 PR 模板：仓库根目录、\`.github/\` 与 \`docs/\`（大小写不敏感匹配 \`pull_request_template.md\` 或 \`PULL_REQUEST_TEMPLATE/\` 下的 \`*.md\`）；若发现多个模板则停下询问选哪个。
+6. 先确定目标 \`$base_repo\`（\`owner/repo\`）、\`$base_branch\`、\`$head_owner\`、\`$head_repo\` 与已推送的 \`$branch\`，再执行 \`gh pr list --repo "$base_repo" --head "$branch" --base "$base_branch" --state open --limit 100 --json number,isDraft,url,headRepository,headRepositoryOwner\`（须用不含 owner 的 \`$branch\`）。若返回满 100 条则改用 GraphQL/REST 分页或停下确认（严禁误判为无匹配）；严格按 \`headRepositoryOwner\`、\`headRepository\` 与 base 分支过滤（命中多个即停下询问）。先将含真实换行的 PR 标题与正文写入临时文件（填好模板、写清 Why / What Changed、关联 Issue 且不自引用，编辑时保留原有有效背景）：命中唯一 open PR 则执行 \`gh pr edit "$pr_number" --repo "$base_repo" --title "$title" --body-file "$body_file"\`（保留草稿/就绪状态）；无匹配则用 \`GH_PROMPT_DISABLED=1 GIT_TERMINAL_PROMPT=0 gh pr create --repo "$base_repo" --draft --head "$head_ref" --base "$base_branch" --title "$title" --body-file "$body_file"\` 非交互创建草稿（同仓传 \`$branch\`，个人 fork 传 \`$head_owner:$branch\`；组织 fork 因 \`gh pr create --head\` 不支持组织 owner 应停下改用网页或 REST API 创建）。`,
     variables: [
       { name: 'change_summary', label: '变更摘要', placeholder: 'fix-retry-backoff-jitter' },
       { name: 'checks_cmd', label: '检查命令', placeholder: 'npm test && npm run lint' },
