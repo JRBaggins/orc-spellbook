@@ -1,13 +1,23 @@
 // Simplified Chinese localization overlays for the Prompt Atlas built-in catalog.
 // Isolated localization resource per project language policy.
 import { ANTHROPIC_DOCS_ZH } from './catalog/zh/anthropic-docs.mjs';
+import { ANTHROPIC_COOKBOOK_CORE_ZH } from './catalog/zh/anthropic-cookbook-core.mjs';
+import { ANTHROPIC_COOKBOOK_AGENTS_ZH } from './catalog/zh/anthropic-cookbook-agents.mjs';
+import { ANTHROPIC_COURSES_ZH } from './catalog/zh/anthropic-courses.mjs';
 import { OPENAI_DOCS_ZH } from './catalog/zh/openai-docs.mjs';
+import { OPENAI_COOKBOOK_GUIDES_ZH } from './catalog/zh/openai-cookbook-guides.mjs';
+import { OPENAI_COOKBOOK_AGENTS_EVALS_ZH } from './catalog/zh/openai-cookbook-agents-evals.mjs';
+import { OPENAI_SKILLS_ZH } from './catalog/zh/openai-skills.mjs';
 import { CLAUDE_CODE_INTERNALS_ZH } from './catalog/zh/claude-code-internals.mjs';
 import { ADDY_OSMANI_ZH } from './catalog/zh/addy-osmani.mjs';
 import { MATT_ZH } from './catalog/zh/matt.mjs';
 import { POTETO_ZH } from './catalog/zh/poteto.mjs';
 import { THOUGHT_LEADERS_ZH } from './catalog/zh/thought-leaders.mjs';
 import { X_VIRAL_ZH } from './catalog/zh/x-viral.mjs';
+import { X_VIRAL_EXTRA_ZH } from './catalog/zh/x-viral-extra.mjs';
+import { RETRO_REFLECTION_ZH } from './catalog/zh/retro-reflection.mjs';
+import { SUPERPOWERS_PATTERNS_ZH } from './catalog/zh/superpowers-patterns.mjs';
+import { FABRIC_PATTERNS_ZH } from './catalog/zh/fabric-patterns.mjs';
 import { LI_JIGANG_ZH } from './catalog/zh/li-jigang.mjs';
 import { LIU_XIAOPAI_ZH } from './catalog/zh/liu-xiaopai.mjs';
 
@@ -55,10 +65,20 @@ export const ZH_CATALOG = {
       shortLabel: 'Claude 官方',
       description: 'Anthropic 官方 Prompt 指南与 anthropics/skills 官方技能库。',
     },
+    'anthropic-cookbook': {
+      label: 'Claude Cookbook 与官方插件',
+      shortLabel: 'Claude 教程',
+      description: '改编自 anthropics/claude-cookbooks、互动教程、courses、quickstarts 与官方 Claude Code 插件。',
+    },
     'openai-docs': {
       label: 'OpenAI & Codex 源码',
       shortLabel: 'OpenAI Codex',
       description: 'OpenAI 官方指南与 Codex CLI Rust 仓库内置系统提示词模板。',
+    },
+    'openai-cookbook': {
+      label: 'OpenAI Cookbook 与技能库',
+      shortLabel: 'OpenAI 指南',
+      description: '改编自 openai/openai-cookbook（GPT-5/4.1/o 系列、Evals、Agents SDK、Codex）与 openai/skills。',
     },
     'claude-code-internals': {
       label: 'CC 源码与 Claude Design',
@@ -88,7 +108,17 @@ export const ZH_CATALOG = {
     'x-viral': {
       label: 'X 社区高赞实践',
       shortLabel: 'X 爆款',
-      description: 'X 工程社区高频传播的推理、排障、安全审计与架构减负提示词。',
+      description: 'X 工程社区高频传播的推理、写作、产品、排障、安全审计与架构减负提示词。',
+    },
+    'retro-reflection': {
+      label: '复盘与反思方法论',
+      shortLabel: '复盘反思',
+      description: '日/周/月/项目/SRE 事后复盘、Fabric 自我反思模式与 Superpowers 会话诊断。',
+    },
+    'community-patterns': {
+      label: 'Fabric 与 Superpowers 模式库',
+      shortLabel: 'Fabric/SP',
+      description: '改编自 obra/superpowers 与 danielmiessler/Fabric 的开源工程与分析工作流。',
     },
     'li-jigang': {
       label: '李继刚 (Lisp 风格)',
@@ -108,13 +138,23 @@ export const ZH_CATALOG = {
   },
   prompts: {
     ...ANTHROPIC_DOCS_ZH,
+    ...ANTHROPIC_COOKBOOK_CORE_ZH,
+    ...ANTHROPIC_COOKBOOK_AGENTS_ZH,
+    ...ANTHROPIC_COURSES_ZH,
     ...OPENAI_DOCS_ZH,
+    ...OPENAI_COOKBOOK_GUIDES_ZH,
+    ...OPENAI_COOKBOOK_AGENTS_EVALS_ZH,
+    ...OPENAI_SKILLS_ZH,
     ...CLAUDE_CODE_INTERNALS_ZH,
     ...ADDY_OSMANI_ZH,
     ...MATT_ZH,
     ...POTETO_ZH,
     ...THOUGHT_LEADERS_ZH,
     ...X_VIRAL_ZH,
+    ...X_VIRAL_EXTRA_ZH,
+    ...RETRO_REFLECTION_ZH,
+    ...SUPERPOWERS_PATTERNS_ZH,
+    ...FABRIC_PATTERNS_ZH,
     ...LI_JIGANG_ZH,
     ...LIU_XIAOPAI_ZH,
   },

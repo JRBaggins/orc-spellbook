@@ -80,9 +80,13 @@ html.light:not([data-theme="dark"]),
 
   /* Qualitative source indicator dots (6px dots only — never pastel pill fills) */
   --src-anthropic: #d97706;
+  --src-anthropic-cookbook: #b45309;
   --src-openai: #059669;
+  --src-openai-cookbook: #0d9488;
   --src-internals: #2563eb;
   --src-xviral: #0891b2;
+  --src-retro: #e11d48;
+  --src-community: #65a30d;
   --src-matt: #ca8a04;
   --src-poteto: #db2777;
   --src-leaders: #4f46e5;
@@ -166,9 +170,13 @@ html.light:not([data-theme="dark"]),
     --diff-rem-bg: rgba(244, 140, 132, 0.14);
     --diff-rem-fg: #f6a09a;
     --src-anthropic: #fbbf24;
+    --src-anthropic-cookbook: #f59e0b;
     --src-openai: #34d399;
+    --src-openai-cookbook: #2dd4bf;
     --src-internals: #60a5fa;
     --src-xviral: #22d3ee;
+    --src-retro: #fb7185;
+    --src-community: #a3e635;
     --src-matt: #facc15;
     --src-poteto: #f472b6;
     --src-leaders: #a5b4fc;
@@ -233,9 +241,13 @@ html.dark:not([data-theme="light"]),
   --diff-rem-bg: rgba(244, 140, 132, 0.14);
   --diff-rem-fg: #f6a09a;
   --src-anthropic: #fbbf24;
+  --src-anthropic-cookbook: #f59e0b;
   --src-openai: #34d399;
+  --src-openai-cookbook: #2dd4bf;
   --src-internals: #60a5fa;
   --src-xviral: #22d3ee;
+  --src-retro: #fb7185;
+  --src-community: #a3e635;
   --src-matt: #facc15;
   --src-poteto: #f472b6;
   --src-leaders: #a5b4fc;
@@ -1514,9 +1526,13 @@ body[data-mode="panel"] .source-row::-webkit-scrollbar {
 }
 
 .src-badge.src-anthropic-docs { --src-dot: var(--src-anthropic); }
+.src-badge.src-anthropic-cookbook { --src-dot: var(--src-anthropic-cookbook); }
 .src-badge.src-openai-docs { --src-dot: var(--src-openai); }
+.src-badge.src-openai-cookbook { --src-dot: var(--src-openai-cookbook); }
 .src-badge.src-claude-code-internals { --src-dot: var(--src-internals); }
 .src-badge.src-x-viral { --src-dot: var(--src-xviral); }
+.src-badge.src-retro-reflection { --src-dot: var(--src-retro); }
+.src-badge.src-community-patterns { --src-dot: var(--src-community); }
 .src-badge.src-matt { --src-dot: var(--src-matt); }
 .src-badge.src-poteto { --src-dot: var(--src-poteto); }
 .src-badge.src-thought-leaders { --src-dot: var(--src-leaders); }

@@ -2,25 +2,29 @@
 
 **Prompt Atlas** is a local-first Orca plugin for learning, organizing, composing, and pushing battle-tested prompts directly into coding agents and terminals.
 
-It ships with **228 curated prompts** across **10 source groups** and **7 scenarios** (combining direct documentation and repository adaptations, clearly labeled third-party reverse-engineered references, and curated community syntheses, with full English and Simplified Chinese parity), a **ChatGPT-style inline `Tab` ghost-text optimizer**, **semantic pattern matching**, a **6-style deterministic rewriter**, **continuous prompt pack updates**, and a **quiet, macOS-craft Magpie-inspired UI** that works seamlessly in both the 420px right sidebar panel and a full-tab `.promptatlas` studio.
+It ships with **528 curated prompts** across **14 source groups** and **7 scenarios** (combining direct documentation and pinned GitHub repository adaptations from Anthropic cookbooks/courses/official plugins, OpenAI cookbooks/skills, Codex, Fabric, Superpowers, clearly labeled third-party reverse-engineered references, retrospectives, and community syntheses, with full English and Simplified Chinese parity), a **ChatGPT-style inline `Tab` ghost-text optimizer**, **semantic pattern matching**, a **6-style deterministic rewriter**, **continuous prompt pack updates**, and a **quiet, macOS-craft Magpie-inspired UI** that works seamlessly in both the 420px right sidebar panel and a full-tab `.promptatlas` studio.
 
 ---
 
 ## Key Features
 
-### 1. Curated 228-Prompt Library (10 Sources × 7 Scenarios)
+### 1. Curated 528-Prompt Library (14 Sources × 7 Scenarios)
 
-Built-in prompts combine direct adaptations from official docs and open repositories (with pinned commit links where upstream `main` paths move), clearly labeled third-party reverse-engineered references (such as `asgeirtj/system_prompts_leaks`), and curated community syntheses. Each prompt is structured with `{{variable}}` slots, annotated with **When to Use / Avoid When / Why It Works / Source & Attribution** notes and direct jump links, kept strictly under Orca's `4,096`-character push ceiling, and maintained in full EN/zh-CN parity (`src/data/catalog/*.mjs` + `src/data/catalog/zh/*.mjs`).
+Built-in prompts combine direct adaptations from official docs and open repositories (with pinned commit SHA links where upstream `main`/`master` paths move), clearly labeled third-party reverse-engineered references (such as `asgeirtj/system_prompts_leaks`), and curated community syntheses. Each prompt is structured with `{{variable}}` slots, annotated with **When to Use / Avoid When / Why It Works / Source & Attribution** notes and direct jump links, kept strictly under Orca's `4,096`-character push ceiling, and maintained in full EN/zh-CN parity (`src/data/catalog/*.mjs` + `src/data/catalog/zh/*.mjs`).
 
-**Source Groups (10 built-in + Custom):**
+**Source Groups (14 built-in + Custom):**
 - **Claude Code Docs & Skills** (`anthropic-docs`, 22) — Official Anthropic prompting guides and `anthropics/skills` repository workflows.
+- **Claude Cookbooks, Courses & Plugins** (`anthropic-cookbook`, 96) — Adaptations from `anthropics/claude-cookbooks` (`6456e20168`), `anthropics/courses` (`f4dbb137d7`), `anthropics/prompt-eng-interactive-tutorial` (`277b2b93f2`), `anthropics/claude-quickstarts` (`9089c6a3c9`), `anthropics/claude-code` (`efbf289785`), and `anthropics/claude-plugins-official` (`c9308d8f85`).
 - **OpenAI & Codex Source** (`openai-docs`, 28) — OpenAI prompting adaptations (including a community 3-strike guardrail adaptation) and Codex CLI Rust repository templates pinned to commit `c38b2e9ba6`.
+- **OpenAI Cookbook & Skills** (`openai-cookbook`, 96) — Adaptations from `openai/openai-cookbook` (`4daef60675` — GPT-5/4.1/o-series prompting guides, evals, Agents SDK, Codex workflows) and `openai/skills` (`49f948faa9`).
 - **CC Internals & Claude Design** (`claude-code-internals`, 32) — Adaptations of Claude Code source prompts (including `/insights` facet extraction, chunk summary, narrative synthesis, 9-section compaction, Auto-Dream, bundled skills, built-in agents) and third-party reverse-engineered Claude Design specs (`asgeirtj/system_prompts_leaks`).
 - **Addy Osmani (`@addyosmani`)** (`addy-osmani`, 24) — Production engineering skills, anti-rationalization tables, and loop engineering from `addyosmani/agent-skills`.
 - **Matt Pocock & Shumer** (`matt`, 28) — Full workflow skills from `mattpocock/skills` plus Matt Shumer `unslop`, `autonomous-researcher`, and `Claude-of-Duty` patterns.
 - **Poteto (`@poteto`)** (`poteto`, 30) — Lauren Tan's workflows and core principles from `backnotprop/pstack` and `poteto/noodle`.
 - **Tibo · Karpathy · Thariq** (`thought-leaders`, 16) — Playbooks from Tibo Sottiaux, Andrej Karpathy, and Thariq Shihipar.
-- **X / Community Viral** (`x-viral`, 16) — Battle-tested reasoning, debugging, SQL forensics, threat-modeling, and architecture critique prompts widely shared on X.
+- **X / Community Viral** (`x-viral`, 40) — Battle-tested reasoning, writing, product, research, debugging, SQL forensics, threat-modeling, and architecture critique prompts widely shared on X.
+- **Retrospectives & Reflection** (`retro-reflection`, 40) — Daily/weekly/monthly/quarterly/project/SRE postmortems, `danielmiessler/Fabric` (`6a95da89f3`) reflection patterns, and `obra/superpowers` (`522986dabe`) session-diagnosis audits.
+- **Fabric & Superpowers** (`community-patterns`, 44) — Open-source engineering, spec, review, debugging, and analysis workflows adapted from `obra/superpowers` (`522986dabe`) and `danielmiessler/Fabric` (`6a95da89f3`).
 - **Li Jigang (Lisp DSL)** (`li-jigang`, 18) — Complete Lisp-DSL humanities prompt suite distilled from `lijigang/write-prompt`.
 - **Liu Xiaopai (Idea-To-Business)** (`liu-xiaopai`, 14) — Five patterns grounded in `raphael-starterkit-v1` (starter rules, Creem webhook billing, landing copy, auth smoke, subscription tiers) plus nine community syntheses of publicly shared Idea-To-Business and parallel Claude Code workflows.
 - **Custom & Imported** (`custom`) — User-authored prompts and external JSON prompt packs.
@@ -191,7 +195,7 @@ orc-prompt-atlas/
 ├── src/
 │   ├── worker.mjs                # Trusted worker entrypoint & IPC handlers
 │   ├── core/                     # Optimizer, matcher, templates, terminal sanitizer
-│   ├── data/                     # Schema, aggregators, 228-prompt modular catalog (catalog/*.mjs + catalog/zh/*.mjs)
+│   ├── data/                     # Schema, aggregators, 528-prompt modular catalog (catalog/*.mjs + catalog/zh/*.mjs)
 │   └── node/                     # Custom pack loader, clipboard, optional AI polish CLI
 ├── view/                         # Zero-dependency offline HTML/CSS/JS frontend
 └── tests/                        # Pure node:test unit & worker-contract suites

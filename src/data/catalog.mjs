@@ -1,19 +1,29 @@
-// Curated Prompt Atlas built-in catalog (228 primary-source prompts across 10 curated source groups & 7 scenarios).
+// Curated Prompt Atlas built-in catalog (528 primary-source prompts across 14 curated source groups & 7 scenarios).
 // All identifiers, comments, and default copy remain English-only.
 // Simplified Chinese overlays live exclusively in ./catalog-i18n-zh.mjs and ./catalog/zh/*.mjs.
 import { ANTHROPIC_DOCS_PROMPTS } from './catalog/anthropic-docs.mjs';
+import { ANTHROPIC_COOKBOOK_CORE_PROMPTS } from './catalog/anthropic-cookbook-core.mjs';
+import { ANTHROPIC_COOKBOOK_AGENTS_PROMPTS } from './catalog/anthropic-cookbook-agents.mjs';
+import { ANTHROPIC_COURSES_PROMPTS } from './catalog/anthropic-courses.mjs';
 import { OPENAI_DOCS_PROMPTS } from './catalog/openai-docs.mjs';
+import { OPENAI_COOKBOOK_GUIDES_PROMPTS } from './catalog/openai-cookbook-guides.mjs';
+import { OPENAI_COOKBOOK_AGENTS_EVALS_PROMPTS } from './catalog/openai-cookbook-agents-evals.mjs';
+import { OPENAI_SKILLS_PROMPTS } from './catalog/openai-skills.mjs';
 import { CLAUDE_CODE_INTERNALS_PROMPTS } from './catalog/claude-code-internals.mjs';
 import { ADDY_OSMANI_PROMPTS } from './catalog/addy-osmani.mjs';
 import { MATT_PROMPTS } from './catalog/matt.mjs';
 import { POTETO_PROMPTS } from './catalog/poteto.mjs';
 import { THOUGHT_LEADERS_PROMPTS } from './catalog/thought-leaders.mjs';
 import { X_VIRAL_PROMPTS } from './catalog/x-viral.mjs';
+import { X_VIRAL_EXTRA_PROMPTS } from './catalog/x-viral-extra.mjs';
+import { RETRO_REFLECTION_PROMPTS } from './catalog/retro-reflection.mjs';
+import { SUPERPOWERS_PATTERNS_PROMPTS } from './catalog/superpowers-patterns.mjs';
+import { FABRIC_PATTERNS_PROMPTS } from './catalog/fabric-patterns.mjs';
 import { LI_JIGANG_PROMPTS } from './catalog/li-jigang.mjs';
 import { LIU_XIAOPAI_PROMPTS } from './catalog/liu-xiaopai.mjs';
 import { ZH_CATALOG } from './catalog-i18n-zh.mjs';
 
-export const CATALOG_VERSION = '2026.12.2';
+export const CATALOG_VERSION = '2026.12.3';
 export const CATALOG_UPDATED_AT = '2026-12-22';
 
 export const CATEGORIES = [
@@ -69,10 +79,22 @@ export const SOURCES = [
     description: 'Official Anthropic prompting guides and anthropics/skills repository workflows.',
   },
   {
+    id: 'anthropic-cookbook',
+    label: 'Claude Cookbooks, Courses & Plugins',
+    shortLabel: 'Claude Cookbook',
+    description: 'Adaptations from anthropics/claude-cookbooks, interactive prompt engineering tutorials, courses, quickstarts, and official Claude Code plugins.',
+  },
+  {
     id: 'openai-docs',
     label: 'OpenAI & Codex Source',
     shortLabel: 'OpenAI Codex',
     description: 'Official OpenAI guidance and Codex CLI Rust repository prompt templates.',
+  },
+  {
+    id: 'openai-cookbook',
+    label: 'OpenAI Cookbook & Skills',
+    shortLabel: 'OpenAI Cookbook',
+    description: 'Adaptations from openai/openai-cookbook (GPT-5/4.1/o-series, evals, Agents SDK, Codex workflows) and openai/skills.',
   },
   {
     id: 'claude-code-internals',
@@ -108,7 +130,19 @@ export const SOURCES = [
     id: 'x-viral',
     label: 'X / Community Viral',
     shortLabel: 'X Viral',
-    description: 'Battle-tested reasoning, debugging, security, and critique prompts widely shared on X.',
+    description: 'Battle-tested reasoning, writing, product, debugging, security, and critique prompts widely shared on X.',
+  },
+  {
+    id: 'retro-reflection',
+    label: 'Retrospectives & Reflection',
+    shortLabel: 'Retros',
+    description: 'Daily/weekly/project/SRE postmortems, Fabric reflection patterns, and Superpowers session diagnostics.',
+  },
+  {
+    id: 'community-patterns',
+    label: 'Fabric & Superpowers',
+    shortLabel: 'Fabric/SP',
+    description: 'Open-source engineering and analysis workflows adapted from obra/superpowers and danielmiessler/Fabric.',
   },
   {
     id: 'li-jigang',
@@ -132,13 +166,23 @@ export const SOURCES = [
 
 export const BUILTIN_PROMPTS = [
   ...ANTHROPIC_DOCS_PROMPTS,
+  ...ANTHROPIC_COOKBOOK_CORE_PROMPTS,
+  ...ANTHROPIC_COOKBOOK_AGENTS_PROMPTS,
+  ...ANTHROPIC_COURSES_PROMPTS,
   ...OPENAI_DOCS_PROMPTS,
+  ...OPENAI_COOKBOOK_GUIDES_PROMPTS,
+  ...OPENAI_COOKBOOK_AGENTS_EVALS_PROMPTS,
+  ...OPENAI_SKILLS_PROMPTS,
   ...CLAUDE_CODE_INTERNALS_PROMPTS,
   ...ADDY_OSMANI_PROMPTS,
   ...MATT_PROMPTS,
   ...POTETO_PROMPTS,
   ...THOUGHT_LEADERS_PROMPTS,
   ...X_VIRAL_PROMPTS,
+  ...X_VIRAL_EXTRA_PROMPTS,
+  ...RETRO_REFLECTION_PROMPTS,
+  ...SUPERPOWERS_PATTERNS_PROMPTS,
+  ...FABRIC_PATTERNS_PROMPTS,
   ...LI_JIGANG_PROMPTS,
   ...LIU_XIAOPAI_PROMPTS,
 ];

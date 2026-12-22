@@ -19,13 +19,17 @@ export const SCENARIO_IDS = [
 
 export const SOURCE_IDS = [
   'anthropic-docs',
+  'anthropic-cookbook',
   'openai-docs',
+  'openai-cookbook',
   'claude-code-internals',
   'addy-osmani',
   'matt',
   'poteto',
   'thought-leaders',
   'x-viral',
+  'retro-reflection',
+  'community-patterns',
   'li-jigang',
   'liu-xiaopai',
   'custom',

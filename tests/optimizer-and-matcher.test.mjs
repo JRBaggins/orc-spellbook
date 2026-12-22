@@ -140,6 +140,21 @@ test('matchRelatedPrompts finds Li Jigang humanities and engineering prompts acc
   const lxpHits = matchRelatedPrompts('raphael creem saas starterkit seo', catalog, { limit: 5 });
   assert.ok(lxpHits.some((h) => h.prompt.sourceId === 'liu-xiaopai'));
 
+  const ccCbHits = matchRelatedPrompts('claude cookbook prompt caching evals', catalog, { limit: 5 });
+  assert.ok(ccCbHits.some((h) => h.prompt.sourceId === 'anthropic-cookbook'));
+
+  const oaiCbHits = matchRelatedPrompts('openai cookbook gpt-5 exec plans', catalog, { limit: 5 });
+  assert.ok(oaiCbHits.some((h) => h.prompt.sourceId === 'openai-cookbook'));
+
+  const retroHits = matchRelatedPrompts(ZH_SAMPLES.queryRetroPostmortem, zhCatalog, { limit: 5 });
+  assert.ok(retroHits.some((h) => h.prompt.sourceId === 'retro-reflection'));
+
+  const spHits = matchRelatedPrompts('superpowers systematic debugging', catalog, { limit: 5 });
+  assert.ok(spHits.some((h) => h.prompt.id === 'sp-systematic-debugging'));
+
+  const fabHits = matchRelatedPrompts('fabric extract wisdom', catalog, { limit: 5 });
+  assert.ok(fabHits.some((h) => h.prompt.id === 'fab-extract-wisdom'));
+
   matchRelatedPrompts('warmup query', catalog, { limit: 5 });
   const t0 = performance.now();
   matchRelatedPrompts('debug flaky auth test and review diff', catalog, { limit: 5 });

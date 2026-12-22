@@ -7,21 +7,26 @@ import { MAX_PROMPT_LENGTH, SCENARIO_IDS, SOURCE_IDS, validatePrompt, validatePr
 import { MAX_TERMINAL_TEXT_CHARS } from '../src/core/terminal-paste.mjs';
 import { extractVariables } from '../src/core/templates.mjs';
 
-test('built-in catalog delivers 200+ primary-source prompts across 10 curated sources and 7 scenarios', () => {
+test('built-in catalog delivers 500+ primary-source prompts across 14 curated sources and 7 scenarios', () => {
   const expectedSources = [
     'anthropic-docs',
+    'anthropic-cookbook',
     'openai-docs',
+    'openai-cookbook',
     'claude-code-internals',
     'addy-osmani',
     'matt',
     'poteto',
     'thought-leaders',
     'x-viral',
+    'retro-reflection',
+    'community-patterns',
     'li-jigang',
     'liu-xiaopai',
   ];
-  assert.ok(BUILTIN_PROMPTS.length >= 200, `Expected >=200 built-in prompts, got ${BUILTIN_PROMPTS.length}`);
-  assert.equal(SOURCES.length, 11);
+  assert.ok(BUILTIN_PROMPTS.length >= 500, `Expected >=500 built-in prompts, got ${BUILTIN_PROMPTS.length}`);
+  assert.equal(BUILTIN_PROMPTS.length, 528);
+  assert.equal(SOURCES.length, 15);
   assert.equal(CATEGORIES.length, 7);
   assert.deepEqual(CATEGORIES.map((c) => c.id), SCENARIO_IDS);
 
@@ -53,11 +58,29 @@ test('built-in catalog delivers 200+ primary-source prompts across 10 curated so
   assert.ok(ljgPrompts.every((p) => p.category === 'humanities-thinking' && p.prompt.includes('(defun ')));
 });
 
-test('every built-in prompt passes strict schema validation, push cap, and English-only module rule', () => {
+test('every built-in prompt passes strict schema validation, push cap, dedupe, variable parity, pinned URLs, and English-only module rule', () => {
+  const pinnedRepos = [
+    'openai/codex',
+    'anthropics/claude-cookbooks',
+    'anthropics/courses',
+    'anthropics/prompt-eng-interactive-tutorial',
+    'anthropics/claude-code',
+    'anthropics/claude-plugins-official',
+    'anthropics/claude-quickstarts',
+    'openai/openai-cookbook',
+    'openai/openai-agents-python',
+    'openai/skills',
+    'danielmiessler/Fabric',
+    'obra/superpowers',
+  ];
   const ids = new Set();
+  const bodies = new Set();
   for (const raw of BUILTIN_PROMPTS) {
     assert.ok(!ids.has(raw.id), `Duplicate prompt id: ${raw.id}`);
     ids.add(raw.id);
+    const normBody = raw.prompt.replace(/\s+/g, ' ').trim();
+    assert.ok(!bodies.has(normBody), `Duplicate EN prompt body: ${raw.id}`);
+    bodies.add(normBody);
     const res = validatePrompt(raw, { origin: 'builtin' });
     assert.equal(res.ok, true, `Validation failed for ${raw.id}: ${res.error}`);
     assert.ok(SOURCE_IDS.includes(res.prompt.sourceId));
@@ -66,7 +89,14 @@ test('every built-in prompt passes strict schema validation, push cap, and Engli
     assert.ok(raw.anatomy.length >= 2, `${raw.id} needs >=2 anatomy items`);
     assert.ok(raw.bestModels.length >= 1, `${raw.id} needs bestModels`);
     assert.ok(raw.prompt.length <= MAX_TERMINAL_TEXT_CHARS, `${raw.id} exceeds push cap (${raw.prompt.length})`);
-    assert.equal(raw.sourceUrl.includes('github.com/openai/codex/blob/main/'), false, `${raw.id} uses floating Codex main branch URL`);
+    const declaredVars = raw.variables.map((v) => v.name).sort();
+    const usedVars = extractVariables(raw.prompt).sort();
+    assert.deepEqual(usedVars, declaredVars, `${raw.id} EN variable declaration mismatch`);
+    assert.equal(/\s/.test(raw.sourceUrl), false, `${raw.id} sourceUrl contains whitespace`);
+    for (const repo of pinnedRepos) {
+      assert.equal(raw.sourceUrl.includes(`github.com/${repo}/blob/main/`), false, `${raw.id} uses floating main URL for ${repo}`);
+      assert.equal(raw.sourceUrl.includes(`github.com/${repo}/blob/master/`), false, `${raw.id} uses floating master URL for ${repo}`);
+    }
     assert.match(raw.sourceUrl, /^https?:\/\//, `${raw.id} missing valid http(s) sourceUrl`);
   }
 
@@ -90,12 +120,18 @@ test('localized zh-CN catalog overlays every built-in prompt and preserves varia
     assert.equal(zhAgain.prompts[i], zh.prompts[i], `zh-CN prompt identity not memoized at index ${i}`);
   }
 
+  const zhBodies = new Set();
   for (let i = 0; i < en.prompts.length; i++) {
     const ep = en.prompts[i];
     const zp = zh.prompts[i];
     assert.equal(zp.id, ep.id);
+    const normZhBody = zp.prompt.replace(/\s+/g, ' ').trim();
+    assert.ok(!zhBodies.has(normZhBody), `Duplicate ZH prompt body: ${zp.id}`);
+    zhBodies.add(normZhBody);
     assert.match(zp.title, /[\u4e00-\u9fff]/, `${zp.id} title not localized`);
     assert.match(zp.summary, /[\u4e00-\u9fff]/, `${zp.id} summary not localized`);
+    assert.match(zp.whenToUse, /[\u4e00-\u9fff]/, `${zp.id} whenToUse not localized`);
+    assert.match(zp.avoidWhen, /[\u4e00-\u9fff]/, `${zp.id} avoidWhen not localized`);
     assert.match(zp.originNote, /[\u4e00-\u9fff]/, `${zp.id} originNote missing Han localization`);
     assert.ok(zp.tags.some((t) => /[\u4e00-\u9fff]/.test(t)), `${zp.id} tags missing Han localization`);
     assert.ok(zp.tags.length <= 14, `${zp.id} merged tags exceed 14 (${zp.tags.length})`);

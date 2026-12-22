@@ -12,5 +12,6 @@ export const ZH_SAMPLES = {
   queryLiJigangXinjie: '李继刚 汉语新解',
   queryFeynmanMetaphor: '用隐喻说人话解释复杂概念',
   queryPotetoPurge: '用土豆姐的方法清理仓库里过时的 markdown 小作文',
+  queryRetroPostmortem: '复盘 故障 postmortem 盲区',
   legacyZhSearchTerms: ['缓存优化', '盲审循环', '提示词优化'],
 };

@@ -27,6 +27,9 @@ const SYNONYM_GROUPS = [
   { concept: 'humanities', terms: ['humanities', 'lisp', 'metaphor', 'socratic', 'feynman', 'etymology', 'philosophy', 'essay', 'writing', 'story', 'card', 'svg', '新解', '人文', '隐喻', '苏格拉底', '费曼', '说人话', '方法论', '卡片', '写作', '本质', '词根', '故事'] },
   { concept: 'li-jigang', terms: ['lijigang', 'li-jigang', 'xinjie', 'hanyu', '李继刚', '汉语新解', '问题之锤', '说人话', '方法论大师'] },
   { concept: 'liu-xiaopai', terms: ['liuxiaopai', 'xiaopai', 'raphael', 'indie', 'saas', 'seo', 'creem', 'starterkit', '刘小排', '出海', '独立开发', '一人公司', '落地页'] },
+  { concept: 'retro', terms: ['retro', 'retrospective', 'postmortem', 'debrief', 'reflection', 'mistakes', 'blindspots', 'grai', '复盘', '反思', '事后复盘', '周复盘', '月复盘', '项目复盘', '故障复盘', '总结', '盲区'] },
+  { concept: 'cookbook', terms: ['cookbook', 'tutorial', 'course', 'eval', 'evals', 'grader', 'rubric', 'rag', 'embeddings', 'mcp', '教程', '评测', '评估', '打分'] },
+  { concept: 'community-patterns', terms: ['fabric', 'superpowers', 'miessler', 'obra', 'brainstorming', 'wisdom', 'extract_wisdom', '模式库', '智慧提取'] },
 ];
 
 const ASCII_TERM_TO_CONCEPTS = new Map();
@@ -159,7 +162,7 @@ function inferPreferredCategories(concepts) {
   if (concepts.has('refactor')) cats.add('refactor-clean');
   if (concepts.has('frontend')) cats.add('frontend-ui');
   if (concepts.has('harness')) cats.add('system-harness');
-  if (concepts.has('humanities') || concepts.has('li-jigang')) cats.add('humanities-thinking');
+  if (concepts.has('humanities') || concepts.has('li-jigang') || concepts.has('retro')) cats.add('humanities-thinking');
   return cats;
 }
 
