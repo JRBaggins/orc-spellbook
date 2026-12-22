@@ -150,7 +150,7 @@ Report estimated token reduction (%) and propose exact deletions plus lint/test 
       { label: 'Fix-then-recapture loop', explanation: 'Prevents stopping after merely noticing a visual flaw.' },
     ],
     tags: ['poteto', 'playwright', 'visual-qa', 'frontend', 'verification'],
-    originNote: 'Based on Lauren Tan (@poteto) automated browser self-verification loop workflow.',
+    originNote: 'Community adaptation inspired by Lauren Tan (@poteto) automated browser self-verification loop (not a verbatim file in backnotprop/pstack).',
     sourceUrl: 'https://github.com/backnotprop/pstack',
     version: '1.0',
     origin: 'builtin',

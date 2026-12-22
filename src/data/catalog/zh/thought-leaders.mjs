@@ -31,6 +31,8 @@ export const THOUGHT_LEADERS_ZH = {
       { label: '品味前置化', explanation: '把 Code Review 时才说的经验提前变成输入护栏。' },
       { label: '显式交代权衡', explanation: '让设计取舍透明可见。' },
     ],
+    originNote: '社区提炼自 Tibo Sottiaux (@thsottiaux, OpenAI Codex) 关于零脚手架与 Taste as a Spec 的分享。',
+    tags: ['Tibo', '品味规格', '零脚手架'],
   },
   'leader-tibo-scaffolding-review': {
     title: 'Tibo「脚手架即权宜」冗余清理审计',
@@ -58,6 +60,8 @@ export const THOUGHT_LEADERS_ZH = {
       { label: '守住真实硬不变量', explanation: '区分该删的软引导文案与必须保留的安全/沙箱硬约束。' },
       { label: '评测兜底减法', explanation: '用可复现对比证明删掉脚手架后结果更稳更好。' },
     ],
+    originNote: '综合整理自 Tibo Sottiaux (@thsottiaux) 关于为更强模型拆除旧版 Agent 脚手架的分享。',
+    tags: ['脚手架清理', '能力倒挂', '原生原语', '架构瘦身'],
   },
   'leader-tibo-agentic-ux-craft': {
     title: 'Tibo Agentic UX 交互质感打磨',
@@ -85,6 +89,8 @@ export const THOUGHT_LEADERS_ZH = {
       { label: '决策级可审查性', explanation: '直呈证据与关键变更，让人的品味能跟上生成速度。' },
       { label: '反 AI 浮夸装饰', explanation: '去掉廉价科技噱头，回归冷静克制的工程工具质感。' },
     ],
+    originNote: '社区综合提炼，灵感源自 Tibo Sottiaux (@thsottiaux) 关于 Codex 人机交互工学与产品品味的分享。',
+    tags: ['智能体体验', '产品品味', '纠偏控制', '界面打磨'],
   },
   'leader-tibo-repo-orientation': {
     title: 'Tibo 高信噪比仓库就绪度简报',
@@ -108,6 +114,8 @@ export const THOUGHT_LEADERS_ZH = {
       { label: '修仓库而非补提示词', explanation: '用清晰入口与确定性门禁永久消除反复出错的土壤。' },
       { label: '1 页信噪比上限', explanation: '把宝贵上下文留给真实问题而非无意义目录树。' },
     ],
+    originNote: '社区综合提炼，灵感源自 Tibo Sottiaux (@thsottiaux) 关于仓库就绪度与清晰原语的观点。',
+    tags: ['仓库就绪度', '项目定位', '命令原语', '工程规范'],
   },
   'leader-karpathy-4-pillars': {
     title: 'Karpathy 四大编码护栏准则',
@@ -142,6 +150,8 @@ export const THOUGHT_LEADERS_ZH = {
       { label: '复杂度天花板', explanation: '有效遏制模型爱堆企业级抽象的毛病。' },
       { label: '外科手术最小面', explanation: '严防误伤邻近正常功能。' },
     ],
+    originNote: '整理自 Andrej Karpathy 广受引用的 LLM 编码洞察及 karpathy-guidelines.md。',
+    tags: ['Karpathy', '外科手术', '简单优先'],
   },
   'leader-karpathy-autoresearch': {
     title: 'Karpathy Autoresearch 指标爬山环',
@@ -172,6 +182,8 @@ export const THOUGHT_LEADERS_ZH = {
       { label: '单调保留/回滚', explanation: '保证每一步都真正比基线更好。' },
       { label: '单变量归因', explanation: '看清到底是哪个改动真正起效。' },
     ],
+    originNote: '灵感源自 Andrej Karpathy 的 autoresearch 自主实验方法论。',
+    tags: ['Karpathy', '实验循环', '爬山调优'],
   },
   'leader-karpathy-think-before-coding': {
     title: 'Karpathy 编程前假设核查',
@@ -195,6 +207,8 @@ export const THOUGHT_LEADERS_ZH = {
       { label: '显式授权反驳', explanation: '鼓励模型在需求本身过于绕远时提出更简解。' },
       { label: '主动暴露困惑', explanation: '把藏在代码背后的矛盾提前摊开在桌面上。' },
     ],
+    originNote: '提炼自 forrestchang/andrej-karpathy-skills CLAUDE.md 第 1 条准则及 Andrej Karpathy 的 X 分享。',
+    tags: ['编程前思考', '假设核查', '需求对齐', '避免瞎猜'],
   },
   'leader-karpathy-simplicity-anti-bloat': {
     title: 'Karpathy 简单优先反膨胀精简',
@@ -222,6 +236,8 @@ export const THOUGHT_LEADERS_ZH = {
       { label: '禁单调用抽象', explanation: '直砍 AI 最爱堆的“以防万一”包装层与工厂类。' },
       { label: '清零假防御', explanation: '删掉内部路径噪音 try/catch，保留真正外部边界校验。' },
     ],
+    originNote: '提炼自 forrestchang/andrej-karpathy-skills CLAUDE.md 第 2 条准则（简单优先）。',
+    tags: ['简单优先', '反膨胀', '精简重构', '极简编码'],
   },
   'leader-karpathy-surgical-diff': {
     title: 'Karpathy 外科手术式 Diff 纪律',
@@ -248,6 +264,8 @@ export const THOUGHT_LEADERS_ZH = {
       { label: '仅清自身孤儿', explanation: '防止误删尚未读懂的既有代码。' },
       { label: '报告但不擅删', explanation: '把技术债安全暴露出来，不与 Bug 修复混在一起。' },
     ],
+    originNote: '提炼自 forrestchang/andrej-karpathy-skills CLAUDE.md 第 3 条准则（外科手术式改动）。',
+    tags: ['外科手术', '最小改动', '遗留代码', '差异卫生'],
   },
   'leader-karpathy-software-3-spec': {
     title: 'Karpathy Software 3.0（LLM 编译器）架构规格',
@@ -278,6 +296,8 @@ export const THOUGHT_LEADERS_ZH = {
       { label: '上下文即内存预算', explanation: '像管理 RAM 一样按需换页，而不是把整座仓库灌进每轮调用。' },
       { label: '自治滑块与验证环', explanation: '用高效人工核验 UI 配上紧凑的客观验证循环。' },
     ],
+    originNote: '社区综合提炼，灵感源自 Andrej Karpathy 的 Software 3.0 框架及智能体工程分享。',
+    tags: ['软件架构', '上下文内存', '边界切分', '编译范式'],
   },
   'leader-thariq-interview-first': {
     title: 'Thariq 反向访谈规格生成器',
@@ -302,6 +322,8 @@ export const THOUGHT_LEADERS_ZH = {
       { label: '每轮 5 题节奏', explanation: '既高效又能保持人类专注作答。' },
       { label: '落盘 SPEC.md', explanation: '让共识脱离临时聊天窗口，可跨会话复用。' },
     ],
+    originNote: '源自 Claude Code 团队 Thariq Shihipar (@trq212) 的“让 Claude 访谈你”技巧。',
+    tags: ['Thariq', '反向访谈', 'SPEC'],
   },
   'leader-thariq-thin-prompt-notes': {
     title: 'Thariq 薄提示词 + implementation-notes.md',
@@ -326,6 +348,8 @@ export const THOUGHT_LEADERS_ZH = {
       { label: '打破执行黑盒', explanation: '把 Agent 默默拍板的细节全部暴露出来。' },
       { label: '热点导航图', explanation: '把千行 Diff 审查压缩成几分钟重点核验。' },
     ],
+    originNote: '源自 Thariq Shihipar (@trq212) 的“Thin prompts, thick artifacts”与 implementation-notes.md 模式。',
+    tags: ['Thariq', '决策日志', '厚工件'],
   },
   'leader-thariq-skill-progressive-disclosure': {
     title: 'Thariq 渐进式揭露 SKILL.md 编写法',
@@ -358,6 +382,8 @@ export const THOUGHT_LEADERS_ZH = {
       { label: '高精准触发描述', explanation: '平时的发现层只读 Frontmatter，描述写不准就永远不会被正确唤醒。' },
       { label: '零上下文腐化', explanation: '常驻开销极小，同时保留随时下钻完整细节的深度。' },
     ],
+    originNote: '提炼自 Thariq Shihipar (@trq212) 与 Claude Code 团队关于编写 Skill 的实践总结。',
+    tags: ['渐进式揭露', '技能封装', '按需加载', '上下文卫生'],
   },
   'leader-thariq-html-prototype-first': {
     title: 'Thariq 交互式 HTML 原型先行法',
@@ -388,6 +414,8 @@ export const THOUGHT_LEADERS_ZH = {
       { label: '零仓库污染', explanation: '把探索期的反复推翻全部关在一张一次性 HTML 文件里。' },
       { label: '无缝衔接切片', explanation: '交互定稿后再拆细任务，避免边写业务边猜 UI。' },
     ],
+    originNote: '源自 Thariq Shihipar (@trq212) 的工作流实践：规格 → 访谈 → 可交互 HTML 原型 → 拆小任务。',
+    tags: ['原型先行', '交互验证', '体验迭代', '单文件原型'],
   },
   'leader-thariq-subagent-entropy-split': {
     title: 'Thariq 子代理低熵拆解派发法',
@@ -416,6 +444,8 @@ export const THOUGHT_LEADERS_ZH = {
       { label: '按职能预载技能', explanation: '还原 Claude Code 子代理设计：专家自带精简工具包而非全局硬塞。' },
       { label: '20 行回传上限', explanation: '哪怕同时扇出多个子代理，主会话依然保持极高信噪比。' },
     ],
+    originNote: '提炼自 Thariq Shihipar (@trq212) 关于 Claude Code 子代理拆分与技能预载的实践模式。',
+    tags: ['子代理', '低熵拆解', '技能预载', '并行协作'],
   },
   'leader-thariq-compaction-checkpoint': {
     title: 'Thariq 防腐化上下文压缩检查点',
@@ -444,5 +474,7 @@ export const THOUGHT_LEADERS_ZH = {
       { label: '死路一行备忘', explanation: '保留踩坑结论而不拖带 500 行早已无用的历史报错。' },
       { label: '匹配正确清理指令', explanation: '按继续、换题或回溯精准选用 /compact、/clear 或 /rewind。' },
     ],
+    originNote: '提炼自 Thariq Shihipar (@trq212) 关于长会话卫生治理（/compact、/clear、/rewind）的建议。',
+    tags: ['上下文腐化', '会话压缩', '检查点', '状态交接'],
   },
 };

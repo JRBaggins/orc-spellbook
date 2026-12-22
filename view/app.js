@@ -232,6 +232,27 @@ function difficultyLabel(diff) {
   return t.difficultyIntermediate;
 }
 
+function fmtSourceHostLabel(rawUrl) {
+  try {
+    const u = new URL(rawUrl);
+    const parts = u.pathname.split('/').filter(Boolean);
+    if (u.hostname === 'github.com' && parts.length >= 2) {
+      return `github.com/${parts[0]}/${parts[1]}`;
+    }
+    return u.hostname.replace(/^www\./, '');
+  } catch {
+    return rawUrl;
+  }
+}
+
+function ensureSelectedVisible(filtered) {
+  if (!state.selectedPromptId || !Array.isArray(filtered) || filtered.length === 0) return;
+  const idx = filtered.findIndex((p) => p.id === state.selectedPromptId);
+  if (idx >= state.libraryVisibleLimit) {
+    state.libraryVisibleLimit = Math.ceil((idx + 1) / LIBRARY_PAGE_STEP) * LIBRARY_PAGE_STEP;
+  }
+}
+
 function getActiveTarget() {
   if (!state.selectedTerminalId) return null;
   return state.targets.find((x) => x.terminalId === state.selectedTerminalId) || null;
@@ -815,11 +836,15 @@ function renderRelatedInner() {
         .map((h) => {
           const p = h.prompt;
           const src = getSourceMeta(p.sourceId);
+          const safeUrl = fmtSafeUrl(p.sourceUrl);
           return `
             <article class="related-item">
               <div class="card-top">
                 <span class="src-badge src-${esc(p.sourceId)}">${esc(src.shortLabel || src.label)}</span>
-                <span class="rel-score">${esc(t.relatedScore(h.score))}</span>
+                <div style="display:flex;align-items:center;gap:8px;flex-shrink:0;">
+                  ${safeUrl ? `<button type="button" class="inline-ext-btn" data-open-url="${esc(safeUrl)}" title="${esc(t.openSourceLinkTitle(safeUrl))}" aria-label="${esc(t.openSourceLinkTitle(safeUrl))}">${esc(t.btnSourceShort)} ↗</button>` : ''}
+                  <span class="rel-score">${esc(t.relatedScore(h.score))}</span>
+                </div>
               </div>
               <h3 class="card-title" style="font-size:12.5px;">${esc(p.title)}</h3>
               <p class="card-summary">${esc(p.summary || p.whenToUse)}</p>
@@ -1077,13 +1102,14 @@ function renderInspectorContentHtml(prompt, { showClose = false, headingId = 'in
         </div>
         <h2 id="${esc(headingId)}" class="card-title" style="font-size:15px;">${esc(prompt.title)}</h2>
         ${(() => {
-          if (!prompt.author) return '';
-          const normAuthor = String(prompt.author).toLowerCase().replace(/[^a-z0-9\u4e00-\u9fff]+/g, '');
+          const normAuthor = prompt.author ? String(prompt.author).toLowerCase().replace(/[^a-z0-9\u4e00-\u9fff]+/g, '') : '';
           const rawHandle = String(prompt.authorHandle || '').trim();
           const normHandle = rawHandle.replace(/^@/, '').toLowerCase().replace(/[^a-z0-9\u4e00-\u9fff]+/g, '');
           const showHandle = rawHandle && normHandle && normHandle !== normAuthor;
           const formattedHandle = showHandle ? (rawHandle.startsWith('@') ? rawHandle : `@${rawHandle}`) : '';
-          return `<div class="section-sub">${esc(prompt.author)}${formattedHandle ? ` · ${esc(formattedHandle)}` : ''}</div>`;
+          const authorText = prompt.author ? `${prompt.author}${formattedHandle ? ` · ${formattedHandle}` : ''}` : '';
+          if (!authorText && !safeUrl) return '';
+          return `<div class="drawer-subline">${authorText ? `<span>${esc(authorText)}</span>` : ''}${authorText && safeUrl ? `<span class="subline-sep" aria-hidden="true">·</span>` : ''}${safeUrl ? `<button type="button" class="inline-ext-btn" data-open-url="${esc(safeUrl)}" title="${esc(t.openSourceLinkTitle(safeUrl))}" aria-label="${esc(t.openSourceLinkTitle(safeUrl))}">${esc(fmtSourceHostLabel(safeUrl))} ↗</button>` : ''}</div>`;
         })()}
       </div>
       <div style="display:flex;gap:4px;flex-shrink:0;">
@@ -1109,7 +1135,7 @@ function renderInspectorContentHtml(prompt, { showClose = false, headingId = 'in
         </div>
         ${anatomyHtml}
         ${prompt.bestModels?.length ? `<div><h3 class="section-title" style="margin-bottom:4px;">${esc(t.bestModelsTitle)}</h3><div class="card-meta">${prompt.bestModels.map((m) => `<span class="meta-chip">${esc(m)}</span>`).join('')}</div></div>` : ''}
-        ${prompt.originNote || safeUrl ? `<div><h3 class="section-title" style="margin-bottom:4px;">${esc(t.originTitle)}</h3>${prompt.originNote ? `<div class="section-sub">${esc(prompt.originNote)}</div>` : ''}${safeUrl ? `<button type="button" class="link-btn" style="margin-top:4px;" data-open-url="${esc(safeUrl)}">${esc(t.openSourceLink)} ↗</button>` : ''}</div>` : ''}
+        ${prompt.originNote || safeUrl ? `<div><h3 class="section-title" style="margin-bottom:4px;">${esc(t.originTitle)}</h3>${prompt.originNote ? `<div class="section-sub">${esc(prompt.originNote)}</div>` : ''}${safeUrl ? `<button type="button" class="link-btn" style="margin-top:4px;" data-open-url="${esc(safeUrl)}" title="${esc(t.openSourceLinkTitle(safeUrl))}">${esc(t.openSourceLink)} (${esc(fmtSourceHostLabel(safeUrl))}) ↗</button>` : ''}</div>` : ''}
       </div>
     </div>
     <div class="drawer-footer">
@@ -1160,6 +1186,7 @@ function renderLibraryResultsInner(filtered) {
   const remainingCustom = Math.max(0, state.customTotal - state.customPrompts.length);
   const remainingPack = Math.max(0, state.packTotal - state.packPrompts.length);
   const selectedId = viewMode === 'tab' ? getEffectiveDockedPrompt(filtered)?.id || null : state.selectedPromptId;
+  ensureSelectedVisible(filtered);
 
   const warningsHtml = [
     ...(state.truncatedForIpc ? [t.packTruncatedNotice] : []),
@@ -1179,6 +1206,7 @@ function renderLibraryResultsInner(filtered) {
           const cm = getCategoryMeta(p.category);
           const isFav = favSet.has(p.id);
           const isSelected = selectedId === p.id;
+          const safeUrl = fmtSafeUrl(p.sourceUrl);
           return `
             <article class="prompt-card ${isSelected ? 'selected' : ''}" data-card-id="${esc(p.id)}">
               <div class="card-top">
@@ -1195,6 +1223,7 @@ function renderLibraryResultsInner(filtered) {
                 <button type="button" class="btn btn-card-push btn-sm" data-push-prompt="${esc(p.id)}">${esc(t.btnPushInput)}</button>
                 <button type="button" class="btn btn-ghost btn-sm" data-copy-prompt="${esc(p.id)}">${esc(state.copiedKey === `card:${p.id}` ? t.btnCopied : t.btnCopy)}</button>
                 <button type="button" class="btn btn-ghost btn-sm" data-open-prompt="${esc(p.id)}">${esc(t.btnLearn)}</button>
+                ${safeUrl ? `<button type="button" class="btn btn-ghost btn-sm btn-ext-link" data-open-url="${esc(safeUrl)}" title="${esc(t.openSourceLinkTitle(safeUrl))}" aria-label="${esc(t.openSourceLinkTitle(safeUrl))}">${esc(t.btnSourceShort)} ↗</button>` : ''}
                 <span class="spacer"></span>
                 <span class="char-meter" title="${esc(t.charsUnit(p.prompt.length))}">${esc(t.charsUnit(p.prompt.length))}</span>
               </div>
@@ -1679,6 +1708,7 @@ function renderApp({ preserveOverlays = true } = {}) {
 
 function openPromptInspector(id, openerEl = document.activeElement, { pinDocked = false } = {}) {
   state.selectedPromptId = id;
+  ensureSelectedVisible(getFilteredPrompts());
   if (viewMode === 'tab' && state.tab === 'library') {
     state.pinnedDockedPromptId = pinDocked ? id : null;
     state.drawerOpen = false;
@@ -2260,7 +2290,9 @@ document.addEventListener('click', async (ev) => {
           const seen = new Set(state.packPrompts.map((x) => x.id));
           state.packPrompts = [...state.packPrompts, ...res.items.filter((x) => !seen.has(x.id))];
           state.packTotal = res.total;
+          state.libraryVisibleLimit = Math.max(state.libraryVisibleLimit, state.customPrompts.length + state.packPrompts.length + 40);
           patchLibraryResults();
+          reconcileOpenPalette();
         } else {
           showToast(translateWorkerError(res).msg, 'error');
         }
@@ -2353,7 +2385,14 @@ document.addEventListener('click', async (ev) => {
     const url = fmtSafeUrl(openUrlBtn.dataset.openUrl);
     if (!url) return;
     if (api?.shell?.openExternal) {
-      await api.shell.openExternal(url).catch(() => {});
+      try {
+        const res = await api.shell.openExternal(url);
+        if (res && res.opened === false && res.reason === 'consent-unavailable') {
+          showToast(tr().toastLinkBlocked, 'error');
+        }
+      } catch (err) {
+        showToast(tr().errGeneric(err?.code || err?.message), 'error');
+      }
     } else {
       window.open(url, '_blank', 'noopener,noreferrer');
     }
@@ -2623,8 +2662,13 @@ document.addEventListener('click', async (ev) => {
     const raw = document.getElementById('pack-import-json')?.value || '';
     await handleImportPackFromText(raw);
   } else if (act === 'show-more-library') {
+    const prevCount = document.querySelectorAll('#library-results .prompt-card').length;
     state.libraryVisibleLimit += LIBRARY_PAGE_STEP;
     patchLibraryResults();
+    const cards = document.querySelectorAll('#library-results .prompt-card');
+    const nextFocusTarget = cards[prevCount]?.querySelector?.('.prompt-card-title-btn')
+      || document.querySelector('[data-action="show-more-library"]');
+    nextFocusTarget?.focus?.();
   } else if (act === 'clear-filters') {
     state.search = '';
     state.categoryFilter = 'all';

@@ -21,22 +21,21 @@ Plan / idea:
 {{plan}}
 
 Rules:
-- Walk down each branch of the design tree, resolving dependencies between decisions one by one.
-- Ask at most 2-3 crisp questions per turn, with your recommended default marked clearly.
+- Walk the design tree in rounds: ask the entire frontier of currently answerable decisions in one numbered round (every decision whose prerequisites are settled), with your recommended default marked clearly so "yes" accepts it.
 - If a question can be answered by exploring the codebase, explore the codebase yourself instead of asking me.
 - Do NOT write implementation code yet.
-- Once every branch is settled, summarize our locked decisions as a concise spec checklist.`,
+- Once the frontier is empty and every branch is settled, summarize our locked decisions as a concise spec checklist.`,
     variables: [
       { name: 'plan', label: 'Rough plan or idea', placeholder: 'Add team-shared prompt packs with version pinning and offline cache.' },
     ],
     anatomy: [
-      { label: 'Design-tree traversal', explanation: 'Resolves upstream architectural forks before wasting questions on downstream details.' },
+      { label: 'Design-tree frontier rounds', explanation: 'Resolves every currently unlocked decision in one round before advancing to downstream branches.' },
       { label: 'Codebase-first rule', explanation: 'Stops the agent from lazily asking facts it can read from package.json or source files.' },
       { label: 'Recommended defaults', explanation: 'Reduces cognitive load so you can accept or override rapidly.' },
     ],
     tags: ['matt-pocock', 'grill-me', 'interview', 'spec', 'alignment'],
-    originNote: 'Adapted from mattpocock/skills/skills/productivity/grill-me/SKILL.md.',
-    sourceUrl: 'https://github.com/mattpocock/skills/blob/main/skills/productivity/grill-me/SKILL.md',
+    originNote: 'Adapted from mattpocock/skills/skills/productivity/grilling/SKILL.md (invoked by grill-me).',
+    sourceUrl: 'https://github.com/mattpocock/skills/blob/main/skills/productivity/grilling/SKILL.md',
     version: '1.0',
     origin: 'builtin',
   },

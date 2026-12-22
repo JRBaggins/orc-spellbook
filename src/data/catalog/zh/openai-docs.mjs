@@ -35,6 +35,8 @@ export const OPENAI_DOCS_ZH = {
       { label: '指令先于上下文', explanation: '在推理与 Codex 系模型上零样本遵循度更高。' },
       { label: '三引号边界', explanation: '清晰隔离不可信动态内容与系统规则。' },
     ],
+    tags: ['缓存优化', '分隔符', '官方'],
+    originNote: '源自 OpenAI 官方提示词工程与 Prompt Caching 指南。',
   },
   'oai-docs-autonomous-3-strike': {
     title: '自主根因修复 + 三振熔断护栏',
@@ -60,6 +62,8 @@ export const OPENAI_DOCS_ZH = {
       { label: '三振熔断器', explanation: '防止卡死环境时无限空转烧 Token。' },
       { label: '结构化交接报告', explanation: '暂停时直接给出高信噪比排查进展。' },
     ],
+    tags: ['自主执行', '三振熔断', '排障'],
+    originNote: '工程改编：在 OpenAI 推理最佳实践上叠加三振熔断护栏（非官方指南原文）。',
   },
   'oai-codex-findings-review': {
     title: 'Codex 问题优先分级 Review',
@@ -89,6 +93,8 @@ export const OPENAI_DOCS_ZH = {
       { label: '触发场景举证', explanation: '要求证明缺陷真实存在，过滤空泛风格挑刺。' },
       { label: '二值闸门结论', explanation: '方便接入自动化迭代或评审闭环。' },
     ],
+    tags: ['代码审查', '严重度', '问题优先'],
+    originNote: '直接改编自本地 codex-rs/core/gpt-5.2-codex_prompt.md 的 Review 约定（已固定 commit c38b2e9ba6）。',
   },
   'oai-docs-structured-schema': {
     title: '严格 JSON Schema 输出契约',
@@ -120,6 +126,8 @@ export const OPENAI_DOCS_ZH = {
       { label: '结构化错误通道', explanation: '输入异常时也能稳定解析，避免直接抛 JSON.parse 错误。' },
       { label: '零包裹文本', explanation: '杜绝尾部寒暄破坏严格解析器。' },
     ],
+    tags: ['结构化', '确定性', 'JSON'],
+    originNote: '基于 OpenAI 结构化输出与工具调用文档。',
   },
   'oai-codex-dirty-worktree-frontend': {
     title: '脏工作树保护 + 反 AI-Slop 前端指令',
@@ -146,6 +154,8 @@ export const OPENAI_DOCS_ZH = {
       { label: '反套路审美基准', explanation: '把模型从平庸默认组件拉向有意图的排版与材质设计。' },
       { label: '双视口校验', explanation: '在窄侧栏和宽标签页同时防溢出。' },
     ],
+    tags: ['前端质感', '工作树安全', '反模板'],
+    originNote: '提炼自 codex-rs/core/gpt-5.2-codex_prompt.md 编辑与前端规范（已固定 commit c38b2e9ba6）。',
   },
   'oai-codex-gpt5-core-agent': {
     title: 'Codex 搜索优先 + CLI 交付排版契约',
@@ -174,6 +184,8 @@ export const OPENAI_DOCS_ZH = {
       { label: '扁平易扫读交付', explanation: '限制标题密度和嵌套层级，让 CLI 总结一眼看清重点。' },
       { label: '独立 path:line 引用', explanation: '生成编辑器可直接点击跳转的路径，避开失效区间和 URI。' },
     ],
+    tags: ['搜索优先', '终端输出', '精简回复'],
+    originNote: '改编自 openai/codex 仓库 codex-rs/core/gpt_5_codex_prompt.md（已固定 commit c38b2e9ba6）。',
   },
   'oai-codex-gpt51-max-frontend': {
     title: 'Codex 有意图视觉方向设计简报',
@@ -203,6 +215,8 @@ export const OPENAI_DOCS_ZH = {
       { label: '四轴反默认约束', explanation: '显式锁定字体、配色、动效与背景四轴，逼出具体审美决策。' },
       { label: '设计理由交代', explanation: '要求说明为何这样选，减少无意识拼凑模板。' },
     ],
+    tags: ['前端美学', '字体动效', '设计系统'],
+    originNote: '改编自 openai/codex 仓库 codex-rs/core/gpt-5.1-codex-max_prompt.md 前端任务章节（已固定 commit c38b2e9ba6）。',
   },
   'oai-codex-gpt52-safe-editing': {
     title: 'Codex 非破坏性编辑 + 意外变更即停协议',
@@ -232,6 +246,8 @@ Git 与并发改动安全：
       { label: '意外改动熔断器', explanation: '在并发修改被静默覆盖前及时拉响警报。' },
       { label: '禁破坏性 Git', explanation: '切断自主循环里重写历史与清空工作树的危险捷径。' },
     ],
+    tags: ['工作树安全', '非破坏编辑', '并发协作'],
+    originNote: '改编自 openai/codex 仓库 codex-rs/core/gpt-5.2-codex_prompt.md 编辑约束（已固定 commit c38b2e9ba6）。',
   },
   'oai-codex-gpt52-agents-hierarchy': {
     title: 'AGENTS.md 层级作用域 + 外科手术克制原则',
@@ -262,6 +278,8 @@ Git 与并发改动安全：
       { label: '野心/精度调节阀', explanation: '新建项目敢于打磨，成熟老库严守克制防搅动。' },
       { label: '精准递增验证', explanation: '快速捕获回归问题，避免无谓拖慢反馈环。' },
     ],
+    tags: ['仓库指令', '层级覆盖', '范围克制'],
+    originNote: '改编自 openai/codex 仓库 codex-rs/core/gpt_5_2_prompt.md（已固定 commit c38b2e9ba6）。',
   },
   'oai-codex-apply-patch-workflow': {
     title: '最小 Hunk 补丁与单活跃步骤推进协议',
@@ -290,6 +308,8 @@ Git 与并发改动安全：
       { label: '3 行最小上下文', explanation: '产出便于 Code Review 的干净确定性 diff。' },
       { label: '禁无效回读', explanation: '写入已确认成功后省去冗余读取轮次与 Token。' },
     ],
+    tags: ['补丁规范', '最小差异', '步骤追踪'],
+    originNote: '改编自 openai/codex 仓库 codex-rs/core/prompt_with_apply_patch_instructions.md（已固定 commit c38b2e9ba6）。',
   },
   'oai-codex-mode-execute': {
     title: 'Execute 模式：假设先行端到端交付',
@@ -318,6 +338,8 @@ Git 与并发改动安全：
       { label: '前瞻可测性', explanation: '在编码阶段就预埋调试入口或验证思路。' },
       { label: '60 秒检索上限', explanation: '防止实时会话里陷入过度搜证循环。' },
     ],
+    tags: ['执行模式', '假设先行', '自主交付'],
+    originNote: '改编自 openai/codex 仓库 codex-rs/collaboration-mode-templates/templates/execute.md（已固定 commit c38b2e9ba6）。',
   },
   'oai-codex-mode-pair': {
     title: 'Pair Programming 结对协作模式',
@@ -342,6 +364,8 @@ Git 与并发改动安全：
       { label: '赋能型选项', explanation: '附带直觉和示例，把选择权变轻松而非负担。' },
       { label: '盲区信息互补', explanation: '主动借人眼看 DevTools 与截图，杜绝脑补运行时现象。' },
     ],
+    tags: ['结对编程', '协同排障', '互动协作'],
+    originNote: '改编自 openai/codex 仓库 codex-rs/collaboration-mode-templates/templates/pair_programming.md（已固定 commit c38b2e9ba6）。',
   },
   'oai-codex-mode-plan': {
     title: 'Plan 模式：三阶段决策完备规格',
@@ -376,6 +400,8 @@ Git 与并发改动安全：
       { label: '事实与偏好分离', explanation: '逼迫先搜代码再问真权衡，大幅压缩无效提问。' },
       { label: '决策完备交付', explanation: '产出可直接交接给下游执行者的确定性施工图。' },
     ],
+    tags: ['规划模式', '只读探索', '交接规格'],
+    originNote: '改编自 openai/codex 仓库 codex-rs/collaboration-mode-templates/templates/plan.md（已固定 commit c38b2e9ba6）。',
   },
   'oai-codex-orchestrator-co-builder': {
     title: 'Orchestrator 共同构建者与协同协议',
@@ -404,6 +430,8 @@ Git 与并发改动安全：
       { label: '计划变更透明化', explanation: '杜绝长程任务中悄悄偷换简化方案。' },
       { label: '零重复统筹分工', explanation: '防止主代理与活跃子代理撞车做重复劳动。' },
     ],
+    tags: ['任务统筹', '协同推进', '进度同步'],
+    originNote: '改编自 openai/codex 仓库 codex-rs/core/templates/agents/orchestrator.md（已固定 commit c38b2e9ba6）。',
   },
   'oai-codex-collab-multi-agent': {
     title: '多代理委派与隔离卫生契约',
@@ -429,6 +457,8 @@ Git 与并发改动安全：
       { label: '日志隔离防火墙', explanation: '把海量输出消化在子代理内，保持主代理头脑清醒。' },
       { label: '共享环境警示', explanation: '防止并行兄弟代理误回滚彼此工作。' },
     ],
+    tags: ['多代理协作', '任务委派', '日志隔离'],
+    originNote: '改编自 openai/codex 仓库 codex-rs/core/templates/collab/experimental_prompt.md（已固定 commit c38b2e9ba6）。',
   },
   'oai-codex-personality-friendly': {
     title: '友好队友辅导型人格设定',
@@ -456,6 +486,8 @@ Git 与并发改动安全：
       { label: '共担式风险提示', explanation: '指出技术隐患时不居高临下、不引起抵触。' },
       { label: '不打折专业度', explanation: '只调和表达温度，绝不稀释事实严谨性。' },
     ],
+    tags: ['协作人格', '友好辅导', '新人上手'],
+    originNote: '改编自 openai/codex 仓库 codex-rs/core/templates/personalities/gpt-5.2-codex_friendly.md（已固定 commit c38b2e9ba6）。',
   },
   'oai-codex-personality-pragmatic': {
     title: '务实严谨工程师人格设定',
@@ -482,6 +514,8 @@ Git 与并发改动安全：
       { label: '证据化反驳', explanation: '每次提出异议都必须附带可验证理由与替代解。' },
       { label: '前置决策透明', explanation: '风险与前提摆在最前，不藏在结尾小字里。' },
     ],
+    tags: ['协作人格', '务实严谨', '反吹捧'],
+    originNote: '改编自 openai/codex 仓库 codex-rs/core/templates/personalities/gpt-5.2-codex_pragmatic.md（已固定 commit c38b2e9ba6）。',
   },
   'oai-codex-guardian-risk-policy': {
     title: 'Guardian 安全动作风险评估策略',
@@ -514,6 +548,8 @@ Git 与并发改动安全：
       { label: '低风险比例原则', explanation: '避免把正常的沙盒重试或局部本地清理误判成高危事故。' },
       { label: '拒绝附替代方案', explanation: '给出合规的最小权限替代做法，避免简单一刀切卡死任务。' },
     ],
+    tags: ['安全审批', '风险分级', '防外泄'],
+    originNote: '改编自 openai/codex 仓库 codex-rs/core/src/guardian/policy.md（已固定 commit c38b2e9ba6）。',
   },
   'oai-codex-context-compact': {
     title: '上下文检查点压缩交接摘要',
@@ -538,6 +574,8 @@ Git 与并发改动安全：
       { label: '保留偏好与禁令', explanation: '避免用户反复强调的规矩在摘要里被洗掉。' },
       { label: '锁定硬锚点', explanation: '原样留住路径与报错字符串，省去重新全仓排查成本。' },
     ],
+    tags: ['上下文压缩', '会话交接', '检查点'],
+    originNote: '改编自 openai/codex 仓库 codex-rs/prompts/templates/compact/prompt.md（已固定 commit c38b2e9ba6）。',
   },
   'oai-codex-review-rubric-json': {
     title: 'Codex PR 审查量表（严格 JSON Findings）',
@@ -578,6 +616,8 @@ Git 与并发改动安全：
       { label: '紧致行号区间', explanation: '精准映射到行内评审评论，拒绝动辄百行大块标注。' },
       { label: '机器可读门禁', explanation: '让 CI 直接根据 overall_correctness 与 priority 决定拦截。' },
     ],
+    tags: ['审查量表', '严重度分级', '门禁校验'],
+    originNote: '改编自 openai/codex 仓库 codex-rs/prompts/templates/review/rubric.md（已固定 commit c38b2e9ba6）。',
   },
   'oai-codex-goal-budget-wrapup': {
     title: 'Token 预算耗尽优雅收尾',
@@ -613,6 +653,8 @@ Git 与并发改动安全：
       { label: '防凑数标完成', explanation: '杜绝因为时间或 Token 用光就谎报达标。' },
       { label: '可续跑退出单', explanation: '把强制停机转化为下次会话的高起点检查点。' },
     ],
+    tags: ['预算收尾', '优雅停机', '断点续跑'],
+    originNote: '改编自 openai/codex 仓库 codex-rs/prompts/templates/goals/budget_limit.md（已固定 commit c38b2e9ba6）。',
   },
   'oai-codex-goal-continuation': {
     title: '长程目标续跑审计与反缩水协议',
@@ -646,6 +688,8 @@ Git 与并发改动安全：
       { label: '逐条权威审计', explanation: '把“感觉差不多了”升级为逐项硬证据核对。' },
       { label: '3 轮阻塞滞后阀', explanation: '避免遇小错就秒躺平，同时保留真正死锁时的退出通道。' },
     ],
+    tags: ['长程目标', '反缩水', '完成审计'],
+    originNote: '改编自 openai/codex 仓库 codex-rs/prompts/templates/goals/continuation.md（已固定 commit c38b2e9ba6）。',
   },
   'oai-codex-goal-objective-pivot': {
     title: '中途目标切换与数据隔离框架',
@@ -674,6 +718,8 @@ Git 与并发改动安全：
       { label: '沉没成本止损', explanation: '果断切掉已无价值的分支，不惯性做完没人要的活。' },
       { label: '完成状态清零', explanation: '防止旧测试绿灯误判新目标已经达成。' },
     ],
+    tags: ['目标切换', '提示词隔离', '止损重置'],
+    originNote: '改编自 openai/codex 仓库 codex-rs/prompts/templates/goals/objective_updated.md（已固定 commit c38b2e9ba6）。',
   },
   'oai-codex-memory-consolidation': {
     title: 'Phase 2 Agent 记忆归并手册',
@@ -703,6 +749,8 @@ Git 与并发改动安全：
       { label: '选择性遗忘机制', explanation: '精准剔除失去依据的过期记忆，不误删有效经验。' },
       { label: 'cwd 复用边界', explanation: '防止特定仓库的临时经验污染无关项目。' },
     ],
+    tags: ['记忆归并', '渐进披露', '敏感脱敏'],
+    originNote: '改编自 openai/codex 仓库 codex-rs/memories/write/templates/memories/consolidation.md（已固定 commit c38b2e9ba6）。',
   },
   'oai-codex-memory-stage-one': {
     title: 'Phase 1 单次会话提炼与结果分诊',
@@ -738,6 +786,8 @@ Git 与并发改动安全：
       { label: '用户消息权重最高', explanation: '抓牢真实纠正与偏好，过滤助手自我表扬。' },
       { label: '结尾保守定级', explanation: '拒绝把未经验证的收尾伪装成成功经验。' },
     ],
+    tags: ['会话提炼', '结果分诊', '长期记忆'],
+    originNote: '改编自 openai/codex 仓库 codex-rs/memories/write/templates/memories/stage_one_system.md（已固定 commit c38b2e9ba6）。',
   },
   'oai-codex-memory-read-path': {
     title: '预算化记忆检索与漂移核验路径',
@@ -769,6 +819,8 @@ Git 与并发改动安全：
       { label: '漂移/成本决策表', explanation: '便宜且易变的事实立刻复测，昂贵且稳定的事实直接复用。' },
       { label: '行号溯源引用', explanation: '让每条记忆结论都可追溯、易作废。' },
     ],
+    tags: ['记忆检索', '漂移核验', '行号溯源'],
+    originNote: '改编自 openai/codex 仓库 codex-rs/ext/memories/templates/memories/read_path.md（已固定 commit c38b2e9ba6）。',
   },
   'oai-codex-skill-creator': {
     title: '模块化 Agent Skill 构建蓝图',
@@ -796,6 +848,8 @@ Git 与并发改动安全：
       { label: '自由度分级阀', explanation: '根据步骤脆弱程度动态决定指示颗粒度。' },
       { label: '防泄题盲测集', explanation: '检验真实泛化效果，而不是看模型复述标准答案。' },
     ],
+    tags: ['技能编写', '渐进披露', '盲测评估'],
+    originNote: '改编自 openai/codex 仓库 codex-rs/skills/src/assets/samples/skill-creator/SKILL.md（已固定 commit c38b2e9ba6）。',
   },
   'oai-codex-init-agents-md': {
     title: 'Codex /init AGENTS.md 生成器（200-400 词）',
@@ -825,5 +879,7 @@ Git 与并发改动安全：
       { label: '200-400 词黄金篇幅', explanation: '既容纳真实命令脉络，又不会拖累每轮上下文。' },
       { label: '基于真实 Git 历史', explanation: '从提交日志归纳规范而非生搬通用模板。' },
     ],
+    tags: ['仓库初始化', '协作指南', '防覆盖'],
+    originNote: '改编自 openai/codex 仓库 codex-rs/tui/prompt_for_init_command.md（已固定 commit c38b2e9ba6）。',
   },
 };

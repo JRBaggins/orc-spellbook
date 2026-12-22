@@ -5,7 +5,7 @@
   "id": "orc-prompt-atlas",
   "name": "Prompt Atlas",
   "version": "0.1.0",
-  "description": "200+ curated primary-source prompts from Claude Code docs & internals (/insights, Claude Design), OpenAI Codex, Addy Osmani, Matt Pocock & Shumer, Poteto (pstack & noodle), Tibo, Karpathy, Thariq, X, Li Jigang, and Liu Xiaopai, with inline Tab ghost-text optimization, semantic matching, and 1-click Copy or Push to Orca inputs.",
+  "description": "228 curated prompts adapted from official docs, open repositories (Claude Code, OpenAI Codex, Addy Osmani, Matt Pocock & Shumer, Poteto, Li Jigang, Liu Xiaopai), labeled reverse-engineered refs, and community syntheses, with Tab ghost-text optimization, semantic matching, direct source links, and 1-click Copy or Push to Orca inputs.",
   "author": {
     "name": "Prompt Atlas"
   },

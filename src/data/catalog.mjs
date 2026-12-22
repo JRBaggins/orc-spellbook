@@ -155,57 +155,89 @@ function normalizeVarOverrideMap(rawVars) {
   return rawVars;
 }
 
+const LOCALIZED_CATALOG_CACHE = new Map();
+
+function freezePromptEntry(p) {
+  Object.freeze(p.variables);
+  for (const v of p.variables) Object.freeze(v);
+  Object.freeze(p.anatomy);
+  for (const a of p.anatomy) Object.freeze(a);
+  Object.freeze(p.bestModels);
+  Object.freeze(p.tags);
+  return Object.freeze(p);
+}
+
 /**
  * Returns localized view of categories, sources, and built-in prompts.
  * English strings come directly from ./catalog/*.mjs; zh-CN overlays apply strictly from ./catalog-i18n-zh.mjs.
+ * Results are memoized and frozen so consecutive calls share prompt object identities safely.
  */
 export function getLocalizedCatalog(lang = 'en') {
   const isZh = String(lang || '').toLowerCase().startsWith('zh');
+  const cacheKey = isZh ? 'zh-CN' : 'en';
+  const cached = LOCALIZED_CATALOG_CACHE.get(cacheKey);
+  if (cached) return cached;
+
+  let result;
   if (!isZh) {
-    return {
+    result = Object.freeze({
       version: CATALOG_VERSION,
       updatedAt: CATALOG_UPDATED_AT,
-      categories: CATEGORIES.map((c) => ({ ...c })),
-      sources: SOURCES.map((s) => ({ ...s })),
-      prompts: BUILTIN_PROMPTS.map((p) => ({
+      categories: Object.freeze(CATEGORIES.map((c) => Object.freeze({ ...c }))),
+      sources: Object.freeze(SOURCES.map((s) => Object.freeze({ ...s }))),
+      prompts: Object.freeze(BUILTIN_PROMPTS.map((p) => freezePromptEntry({
         ...p,
         variables: p.variables.map((v) => ({ ...v })),
         anatomy: p.anatomy.map((a) => ({ ...a })),
         bestModels: [...p.bestModels],
         tags: [...p.tags],
+      }))),
+    });
+  } else {
+    const zhCats = ZH_CATALOG.categories || {};
+    const zhSrcs = ZH_CATALOG.sources || {};
+    const zhPrompts = ZH_CATALOG.prompts || {};
+
+    result = Object.freeze({
+      version: CATALOG_VERSION,
+      updatedAt: CATALOG_UPDATED_AT,
+      categories: Object.freeze(CATEGORIES.map((c) => Object.freeze({ ...c, ...(zhCats[c.id] || {}) }))),
+      sources: Object.freeze(SOURCES.map((s) => Object.freeze({ ...s, ...(zhSrcs[s.id] || {}) }))),
+      prompts: Object.freeze(BUILTIN_PROMPTS.map((p) => {
+        const ov = zhPrompts[p.id];
+        if (!ov) {
+          return freezePromptEntry({
+            ...p,
+            variables: p.variables.map((v) => ({ ...v })),
+            anatomy: p.anatomy.map((a) => ({ ...a })),
+            bestModels: [...p.bestModels],
+            tags: [...p.tags],
+          });
+        }
+        const varOverrides = normalizeVarOverrideMap(ov.variables);
+        const mergedTags = Array.isArray(ov.tags)
+          ? [...new Set([...p.tags, ...ov.tags])].slice(0, 14)
+          : [...p.tags].slice(0, 14);
+        return freezePromptEntry({
+          ...p,
+          title: ov.title || p.title,
+          summary: ov.summary || p.summary,
+          whenToUse: ov.whenToUse || p.whenToUse,
+          avoidWhen: ov.avoidWhen || p.avoidWhen,
+          prompt: ov.prompt || p.prompt,
+          originNote: ov.originNote || p.originNote,
+          variables: p.variables.map((v) => ({
+            ...v,
+            ...(varOverrides[v.name] || {}),
+          })),
+          anatomy: Array.isArray(ov.anatomy) ? ov.anatomy.map((a) => ({ ...a })) : p.anatomy.map((a) => ({ ...a })),
+          bestModels: [...p.bestModels],
+          tags: mergedTags,
+        });
       })),
-    };
+    });
   }
 
-  const zhCats = ZH_CATALOG.categories || {};
-  const zhSrcs = ZH_CATALOG.sources || {};
-  const zhPrompts = ZH_CATALOG.prompts || {};
-
-  return {
-    version: CATALOG_VERSION,
-    updatedAt: CATALOG_UPDATED_AT,
-    categories: CATEGORIES.map((c) => ({ ...c, ...(zhCats[c.id] || {}) })),
-    sources: SOURCES.map((s) => ({ ...s, ...(zhSrcs[s.id] || {}) })),
-    prompts: BUILTIN_PROMPTS.map((p) => {
-      const ov = zhPrompts[p.id];
-      if (!ov) return { ...p };
-      const varOverrides = normalizeVarOverrideMap(ov.variables);
-      return {
-        ...p,
-        title: ov.title || p.title,
-        summary: ov.summary || p.summary,
-        whenToUse: ov.whenToUse || p.whenToUse,
-        avoidWhen: ov.avoidWhen || p.avoidWhen,
-        prompt: ov.prompt || p.prompt,
-        originNote: ov.originNote || p.originNote,
-        variables: p.variables.map((v) => ({
-          ...v,
-          ...(varOverrides[v.name] || {}),
-        })),
-        anatomy: Array.isArray(ov.anatomy) ? ov.anatomy.map((a) => ({ ...a })) : p.anatomy.map((a) => ({ ...a })),
-        bestModels: [...p.bestModels],
-        tags: Array.isArray(ov.tags) ? [...p.tags, ...ov.tags.filter((t) => !p.tags.includes(t))] : [...p.tags],
-      };
-    }),
-  };
+  LOCALIZED_CATALOG_CACHE.set(cacheKey, result);
+  return result;
 }

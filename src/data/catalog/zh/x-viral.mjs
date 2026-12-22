@@ -25,6 +25,8 @@ export const X_VIRAL_ZH = {
       { label: '反奉承指令', explanation: '显式打断 LLM 对用户的顺从偏好。' },
       { label: '80/20 极简对比', explanation: '在写代码前就暴露过早分布式复杂性。' },
     ],
+    originNote: '浓缩自 X 工程社区高频传播的第一性原理架构批评模板（非单一官方原文）。',
+    tags: ['红队审查', '第一性原理', '反讨好'],
   },
   'x-viral-codebase-cartographer': {
     title: '端到端执行链仓库测绘图',
@@ -46,6 +48,8 @@ export const X_VIRAL_ZH = {
       { label: '数据结构引力', explanation: '抓牢 3-5 个核心对象就能看懂 80% 代码。' },
       { label: '提前标雷', explanation: '动手前就摸清危险区域。' },
     ],
+    originNote: '综合 X 社区高效接手遗留仓库的提示词实践（参考 C4 Model）。',
+    tags: ['代码库测绘', '调用链'],
   },
   'x-viral-slop-stripper': {
     title: 'AI 冗余代码与过度工程清道夫',
@@ -70,6 +74,8 @@ export const X_VIRAL_ZH = {
       { label: '具象反模式清单', explanation: '比模糊的“帮我简化一下”精准十倍。' },
       { label: '净删行数指标', explanation: '将成功锚定在减法而非横向改写。' },
     ],
+    originNote: '源自 X 社区爆火的 AI 编码后 Diff 提纯提示词（参考 Refactoring.guru）。',
+    tags: ['代码减负', '反过度工程'],
   },
   'x-viral-5-whys-forensic': {
     title: '5-Whys 法医级根因排障',
@@ -95,6 +101,8 @@ export const X_VIRAL_ZH = {
       { label: '先红后绿回归测', explanation: '确保测试真正锁死了修复。' },
       { label: '结构化五问', explanation: '把临时救火变成长期防复发。' },
     ],
+    originNote: '综合 X 工程社区高频排障模板（参考 Five Whys）。',
+    tags: ['根因排障', '五问法'],
   },
   'x-viral-council-tradeoffs': {
     title: '四席位技术委员会权衡评审',
@@ -125,6 +133,8 @@ export const X_VIRAL_ZH = {
       { label: '重评触发阈值', explanation: '把模糊焦虑变成量化指标（如并发写入 > 100）。' },
       { label: '禁止和稀泥', explanation: '必须收口唯一推荐，终结“看情况”。' },
     ],
+    originNote: '提炼自 X 社区多角色委员会评估提示词（参考六顶思考帽）。',
+    tags: ['技术选型', '权衡矩阵'],
   },
   'x-viral-characterization-safety-net': {
     title: '特征测试安全网（重构前锁定现状）',
@@ -153,6 +163,8 @@ export const X_VIRAL_ZH = {
       { label: '零业务改动边界', explanation: '把织安全网与动手重构严格拆成两步。' },
       { label: '意图待核标记', explanation: '把潜伏 Bug 暴露给人类拍板，不误当成预期行为。' },
     ],
+    originNote: '社区改编模板，广泛用于 AI 辅助遗留代码重构（源于 Michael Feathers 特征测试方法，非单一官方原文）。',
+    tags: ['特征测试', '遗留重构', '安全网', '现状锁定'],
   },
   'x-viral-diff-first-bug-bisect': {
     title: 'Diff 优先回归排查与 Git Bisect',
@@ -182,6 +194,8 @@ export const X_VIRAL_ZH = {
       { label: '125 跳过纪律', explanation: '干净越过无法编译的中间节点，不污染二分结果。' },
       { label: '保护脏工作树', explanation: '借助独立临时工作树防止误清本地进行中改动。' },
     ],
+    originNote: '社区改编模板，提炼自 X 工程社区高频传播的 AI 回归二分定位实践（非单一官方原文）。',
+    tags: ['回归排查', '二分定位', '差异优先', '故障溯源'],
   },
   'x-viral-api-breaking-change-audit': {
     title: 'API 契约破坏性变更审计器',
@@ -217,6 +231,8 @@ export const X_VIRAL_ZH = {
       { label: '三档风险分层', explanation: '清晰区分必炸变更、风险偏移与安全增量。' },
       { label: '附弃用过渡路径', explanation: '把硬断代拆解为可执行的新旧共存迁移方案。' },
     ],
+    originNote: '社区改编模板，提炼自 X 工程社区分享的 API 契约审查清单（非单一官方原文）。',
+    tags: ['接口审计', '破坏性变更', '版本兼容', '契约检查'],
   },
   'x-viral-sql-query-index-forensic': {
     title: 'SQL 慢查询与索引法医级优化',
@@ -253,6 +269,8 @@ EXPLAIN (ANALYZE, BUFFERS) 输出：
       { label: '等值-范围-排序口诀', explanation: '把经典 B-Tree 复合索引设计准则直接嵌入诊断。' },
       { label: '写放大与锁表检查', explanation: '平衡查询提速与写入负担、线上 DDL 风险。' },
     ],
+    originNote: '社区改编模板，提炼自 X 后端工程师分享的数据库执行计划与索引排障提示词（参考 PostgreSQL EXPLAIN 文档，非单一官方原文）。',
+    tags: ['慢查询优化', '索引设计', '执行计划', '数据库调优'],
   },
   'x-viral-flamegraph-hypothesizer': {
     title: '火焰图性能瓶颈假设与实验器',
@@ -282,6 +300,8 @@ EXPLAIN (ANALYZE, BUFFERS) 输出：
       { label: '理论天花板估算', explanation: '避免花三天把占比仅 2% 的函数提速一倍。' },
       { label: '先实验后重写', explanation: '用低成本证伪替代拍脑袋大重构。' },
     ],
+    originNote: '社区改编模板，基于 Brendan Gregg 火焰图性能分析方法论并在 X 社区广泛传播（非单一官方原文）。',
+    tags: ['火焰图', '性能剖析', '瓶颈假设', '基准实验'],
   },
   'x-viral-stride-threat-model': {
     title: 'STRIDE 安全威胁建模审查',
@@ -315,6 +335,8 @@ EXPLAIN (ANALYZE, BUFFERS) 输出：
       { label: '具体攻击链', explanation: '筛掉泛泛教科书套话，只保留真实可落地的威胁。' },
       { label: '可证防线测试', explanation: '把纸面修复变成能进 CI 的安全回归断言。' },
     ],
+    originNote: '社区改编模板，提炼自 X 安全工程社区分享的 STRIDE 威胁建模审查提示词（参考 OWASP Threat Modeling，非单一官方原文）。',
+    tags: ['安全审计', '威胁建模', '信任边界', '漏洞防范'],
   },
   'x-viral-zero-downtime-migration': {
     title: '零停机 Expand-Contract 渐进迁移',
@@ -347,6 +369,8 @@ EXPLAIN (ANALYZE, BUFFERS) 输出：
       { label: '一致性校验闸门', explanation: '在切流读取前兜底捕获静默回填漏数据。' },
       { label: '阶段级回滚路径', explanation: '每步都留退路，彻底告别一锤子买卖的大停机变更。' },
     ],
+    originNote: '社区改编模板，源自 Expand-Contract（并行变更）零停机迁移工程实践（非单一官方原文）。',
+    tags: ['零停机迁移', '数据库变更', '双写回填', '灰度切流'],
   },
   'x-viral-dependency-blast-radius': {
     title: '依赖升级爆炸半径审计',
@@ -373,6 +397,8 @@ EXPLAIN (ANALYZE, BUFFERS) 输出：
       { label: 'ESM/CJS 与 Peer 扫描', explanation: '提前拦住单靠类型检查发现不了的生态兼容雷。' },
       { label: '独立隔离提交', explanation: '不与业务改动混绑，异常时秒级回滚。' },
     ],
+    originNote: '社区改编模板，提炼自 X 社区分享的依赖安全升级审查提示词（非单一官方原文）。',
+    tags: ['依赖升级', '爆炸半径', '兼容审计', '供应链风险'],
   },
   'x-viral-minimal-repro-harness': {
     title: '最小可复现示例构建器（MRE）',
@@ -402,6 +428,8 @@ EXPLAIN (ANALYZE, BUFFERS) 输出：
       { label: '确定性锁死', explanation: '把靠运气的手动复现变成稳定的红绿杠杆。' },
       { label: '排除清单', explanation: '帮上游维护者和队友免于重查无关模块。' },
     ],
+    originNote: '社区改编模板，结合最小可复现示例工程规范与 AI 调试工作流（参考 Stack Overflow MRE 指南，非单一官方原文）。',
+    tags: ['最小复现', '故障隔离', '确定性调试', '问题定位'],
   },
   'x-viral-flaky-test-quarantine': {
     title: '偶发测试（Flaky）隔离与确定性修复',
@@ -430,6 +458,8 @@ EXPLAIN (ANALYZE, BUFFERS) 输出：
       { label: '6 维根因清单', explanation: '系统覆盖工程里绝大多数非确定性物理来源。' },
       { label: 'N 次压测验收', explanation: '面对 10% 概率偶发 Bug，单次全绿毫无说服力。' },
     ],
+    originNote: '社区改编模板，灵感源自 Google Testing Blog 偶发测试治理实践并在 X 社区传播（非单一官方原文）。',
+    tags: ['偶发测试', '确定性修复', '持续集成', '并发竞态'],
   },
   'x-viral-rfc-premortem-simulator': {
     title: 'RFC 事前验尸（Pre-Mortem）模拟器',
@@ -460,5 +490,7 @@ RFC / 计划概要：
       { label: '跨域故障覆盖', explanation: '同时暴露纯技术评审容易忽略的采纳率与组织摩擦风险。' },
       { label: '2 天最小验证刺针', explanation: '把焦虑变成低成本本周实验，避免几个月沉没成本。' },
     ],
+    originNote: '社区改编模板，基于 Gary Klein 事前验尸方法并在 X 工程讨论中广为流传（非单一官方原文）。',
+    tags: ['事前验尸', '风险评估', '方案推演', '止损阈值'],
   },
 };

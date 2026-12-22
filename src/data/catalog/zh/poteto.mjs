@@ -28,6 +28,8 @@ export const POTETO_ZH = {
       { label: '8 行篇幅锁', explanation: '既防小作文，又能一秒暴露理解偏差。' },
       { label: '显式禁碰区', explanation: '提前拦下顺手乱改无关文件的冲动。' },
     ],
+    tags: ['土豆姐', '意图对齐', '前置闸门'],
+    originNote: '改编自 Lauren Tan (@poteto / 土豆姐) pstack 的 in-your-own-words 技能。',
   },
 
   'poteto-mode-minimal-evidence': {
@@ -52,6 +54,8 @@ export const POTETO_ZH = {
       { label: '严禁顺手重构', explanation: '把 diff 压到最小，Review 秒看完、回滚零痛苦。' },
       { label: '四项紧凑结案', explanation: '只留评审最关心的硬信息。' },
     ],
+    tags: ['土豆姐', '最小改动', '硬证据'],
+    originNote: '改编自 Lauren Tan (@poteto / 土豆姐) pstack 的 poteto-mode 技能。',
   },
 
   'poteto-no-prose-purge': {
@@ -77,6 +81,8 @@ export const POTETO_ZH = {
       { label: '规则进 CI', explanation: '确定性工具门禁 100% 可靠且零提示词 Token 开销。' },
       { label: '量化收益', explanation: '直观看到释放了多少宝贵上下文空间。' },
     ],
+    tags: ['土豆姐', '反小作文', '省Token', '自动化门禁'],
+    originNote: '改编自 Lauren Tan (@poteto / 土豆姐) pstack 的 no-prose 技能。',
   },
 
   'poteto-playwright-visual-loop': {
@@ -102,6 +108,8 @@ export const POTETO_ZH = {
       { label: '主题 × 视口矩阵', explanation: '第一时间揪出暗黑模式对比度问题与窄屏挤压。' },
       { label: '修复再复截', explanation: '防止光发现问题却不闭环修复。' },
     ],
+    tags: ['土豆姐', '视觉验收', 'Playwright'],
+    originNote: '社区改编，灵感源自 Lauren Tan (@poteto / 土豆姐) 自动化视觉验证闭环（非 backnotprop/pstack 仓库原文）。',
   },
 
   'poteto-architect': {
@@ -127,6 +135,8 @@ export const POTETO_ZH = {
       { label: '状态唯一主人', explanation: '在编码前消灭双写与状态分叉隐患。' },
       { label: '最小调用方认知', explanation: '把复杂度牢牢关在紧凑接缝后面。' },
     ],
+    tags: ['土豆姐', '双方案设计', '状态归属', '边界草图'],
+    originNote: '改编自 backnotprop/pstack/skills/architect/SKILL.md。',
   },
 
   'poteto-arena': {
@@ -152,6 +162,8 @@ export const POTETO_ZH = {
       { label: '异构模型盲评', explanation: '对冲单一模型家族的审美与逻辑盲区。' },
       { label: '手工嫁接保连贯', explanation: '融汇精华而不拼出缝合怪代码。' },
     ],
+    tags: ['土豆姐', '并发擂台', '跨模型盲评', '择优嫁接'],
+    originNote: '改编自 backnotprop/pstack/skills/arena/SKILL.md。',
   },
 
   'poteto-blast-radius': {
@@ -179,6 +191,8 @@ export const POTETO_ZH = {
       { label: '反空话小作文', explanation: '戳破模型用流畅文字掩盖未测假设的通病。' },
       { label: '实跑关键前提', explanation: '用硬输出给最脆弱的 1-2 条安全假设背书。' },
     ],
+    tags: ['土豆姐', '爆炸半径', '隐式风险', '实跑举证'],
+    originNote: '改编自 backnotprop/pstack/skills/blast-radius/SKILL.md。',
   },
 
   'poteto-interrogate': {
@@ -201,6 +215,8 @@ export const POTETO_ZH = {
       { label: '主控独立复跑', explanation: '拦下模型看错输出或虚构报错的假阳性。' },
       { label: '允许零发现', explanation: '杜绝审查者为了证明存在感硬凑鸡毛蒜皮。' },
     ],
+    tags: ['土豆姐', '对抗质询', '实证复现', '去噪音'],
+    originNote: '改编自 backnotprop/pstack/skills/interrogate/SKILL.md。',
   },
 
   'poteto-figure-it-out': {
@@ -226,6 +242,8 @@ export const POTETO_ZH = {
       { label: '严谨度按风险缩放', explanation: '拒绝一刀切流程教条，刀刃用在关键风险点。' },
       { label: '离线可审计轨迹', explanation: '专为无人值守后人类快速复核设计。' },
     ],
+    tags: ['土豆姐', '定制手册', '假设实验', '审计轨迹'],
+    originNote: '改编自 backnotprop/pstack/skills/figure-it-out/SKILL.md。',
   },
 
   'poteto-how': {
@@ -249,6 +267,8 @@ export const POTETO_ZH = {
       { label: '聚焦归属与分层', explanation: '直接回答“新代码写在哪”，而非堆目录摘要。' },
       { label: 'How 与 Why 解耦', explanation: '区分当前运行事实与历史提交意图。' },
     ],
+    tags: ['土豆姐', '架构导览', '只读探索', '运行链路'],
+    originNote: '改编自 backnotprop/pstack/skills/how/SKILL.md。',
   },
 
   'poteto-why': {
@@ -272,6 +292,8 @@ export const POTETO_ZH = {
       { label: '显式推断标签', explanation: '阻止模型把猜测包装成历史定论。' },
       { label: '坦承记录空白', explanation: '避免误删前人留下的关键防崩补丁。' },
     ],
+    tags: ['土豆姐', '历史溯源', '提交记录', '设计动机'],
+    originNote: '改编自 backnotprop/pstack/skills/why/SKILL.md。',
   },
 
   'poteto-sharpen': {
@@ -299,6 +321,8 @@ export const POTETO_ZH = {
       { label: '直取最原始素材', explanation: '绕开二手汇总带来的信息损耗与偏见。' },
       { label: '外部独立判据', explanation: '跳出“你觉得好我也觉得好”的自循环。' },
     ],
+    tags: ['土豆姐', '提示词深化', '一手材料', '外部判据'],
+    originNote: '改编自 backnotprop/pstack/skills/sharpen/SKILL.md。',
   },
 
   'poteto-show-me-your-work': {
@@ -329,6 +353,8 @@ export const POTETO_ZH = {
       { label: '证据只给指针', explanation: '直指 Diff 与运行输出而非二次转述。' },
       { label: '大白话动机栏', explanation: '离开几小时回来也能十秒抓重点。' },
     ],
+    tags: ['土豆姐', '决策账本', '审计留痕', '异步复核'],
+    originNote: '改编自 backnotprop/pstack/skills/show-me-your-work/SKILL.md。',
   },
 
   'poteto-statechart': {
@@ -354,6 +380,8 @@ export const POTETO_ZH = {
       { label: '禁削弱不变量', explanation: '封死为了绿灯而篡改安全契约的偷懒行为。' },
       { label: '最短反例路径', explanation: '精准还原线上百年一遇的并发交错。' },
     ],
+    tags: ['土豆姐', '状态图', '形式化验证', '并发模型'],
+    originNote: '改编自 backnotprop/pstack/skills/statechart/SKILL.md。',
   },
 
   'poteto-swarm': {
@@ -378,6 +406,8 @@ export const POTETO_ZH = {
       { label: '如实披露掉线', explanation: '防止部分失败伪装成 100% 审查完毕。' },
       { label: '唯一总表收口', explanation: '免去人工翻看 N 份冗长原始日志。' },
     ],
+    tags: ['土豆姐', '并发蜂群', '切片调度', '缺口披露'],
+    originNote: '改编自 backnotprop/pstack/skills/swarm/SKILL.md。',
   },
 
   'poteto-reframe': {
@@ -405,6 +435,8 @@ export const POTETO_ZH = {
       { label: '跨领域借石攻玉', explanation: '借用成熟邻近经验并标出类比失效边界。' },
       { label: '零幻觉引用锁', explanation: '无法确认的论文和链接一律剔除。' },
     ],
+    tags: ['土豆姐', '术语翻译', '跨领域类比', '心智模型'],
+    originNote: '改编自 backnotprop/pstack/skills/reframe/SKILL.md。',
   },
 
   'poteto-reflect': {
@@ -426,6 +458,8 @@ export const POTETO_ZH = {
       { label: '结构压过文字', explanation: '能进工具的规则绝不靠堆提示词维持。' },
       { label: '修订而非追加', explanation: '保持文档单一干净，防止前后打架。' },
     ],
+    tags: ['土豆姐', '经验提纯', '结构化门禁', '会话复盘'],
+    originNote: '改编自 backnotprop/pstack/skills/reflect/SKILL.md。',
   },
 
   'poteto-recall': {
@@ -450,6 +484,8 @@ export const POTETO_ZH = {
       { label: '强验实时真值', explanation: '杜绝基于过期分支或已合入工单开干。' },
       { label: '隔离原始 JSONL', explanation: '主会话只接收高信噪比浓缩胶囊。' },
     ],
+    tags: ['土豆姐', '上下文重建', '历史检索', '状态核验'],
+    originNote: '改编自 backnotprop/pstack/skills/recall/SKILL.md。',
   },
 
   'poteto-ketchup': {
@@ -472,6 +508,8 @@ export const POTETO_ZH = {
       { label: '噪音清零', explanation: '剔除拖慢人类重新载入语境的路径与哈希。' },
       { label: '回复即拍板', explanation: '无需往上翻屏就能直接给出决策。' },
     ],
+    tags: ['土豆姐', '白话追更', '进度摘要', '待决拍板'],
+    originNote: '改编自 backnotprop/pstack/skills/ketchup/SKILL.md。',
   },
 
   'poteto-no-comments': {
@@ -495,6 +533,8 @@ export const POTETO_ZH = {
       { label: '连压制指令一并审', explanation: '揪出被 eslint-disable 或 ts-ignore 捂盖子的真实隐患。' },
       { label: '重塑胜过写说明', explanation: '把“绕怪逻辑的道歉注释”逼回更干净的代码结构。' },
     ],
+    tags: ['土豆姐', '注释清理', '反压制', '代码卫生'],
+    originNote: '改编自 backnotprop/pstack/skills/no-comments/SKILL.md。',
   },
 
   'poteto-unslop': {
@@ -521,6 +561,8 @@ export const POTETO_ZH = {
       { label: '可移植废话删除法', explanation: '凡是能原封不动贴进别的仓库的句子一律砍。' },
       { label: '机械级标点约束', explanation: '精准消除最暴露 AI 身份的破折号与复述小标题。' },
     ],
+    tags: ['土豆姐', '去AI味', '文风精修', '技术写作'],
+    originNote: '改编自 backnotprop/pstack/skills/unslop/SKILL.md。',
   },
 
   'poteto-principle-attack-the-premise': {
@@ -549,6 +591,8 @@ export const POTETO_ZH = {
       { label: '单句显性化前提', explanation: '把藏在水底的共同盲区拽到桌面上检验。' },
       { label: '看分布找元凶', explanation: '谁总是落败往往直接暴露结构性偏移来源。' },
     ],
+    tags: ['土豆姐', '直击前提', '证伪测试', '排障原则'],
+    originNote: '改编自 backnotprop/pstack/skills/principle-attack-the-premise/SKILL.md。',
   },
 
   'poteto-principle-subtract-before-you-add': {
@@ -577,6 +621,8 @@ export const POTETO_ZH = {
       { label: '面向真实用法', explanation: '遏制臆测边缘分支带来的长期维护债。' },
       { label: '表面不增反降', explanation: '把每次加需求都变成给系统减负的契机。' },
     ],
+    tags: ['土豆姐', '先减后加', '删繁就简', '重构原则'],
+    originNote: '改编自 backnotprop/pstack/skills/principle-subtract-before-you-add/SKILL.md。',
   },
 
   'poteto-adversarial-review': {
@@ -602,6 +648,8 @@ export const POTETO_ZH = {
       { label: '按体量配棱镜', explanation: '用怀疑、架构、极简三重视角精准匹配风险。' },
       { label: '锚定意图审查', explanation: '避免审查者跑偏去辩论已敲定的目标。' },
     ],
+    tags: ['土豆姐', '跨模型审查', '对抗视角', '多棱镜'],
+    originNote: '改编自 poteto/noodle/.agents/skills/adversarial-review/SKILL.md。',
   },
 
   'poteto-brain': {
@@ -628,6 +676,8 @@ export const POTETO_ZH = {
       { label: '原子文档 + 纯链接索引', explanation: '检索快、按需加载省 Token。' },
       { label: '先更新再新建', explanation: '防止同一事实散落多处互相矛盾。' },
     ],
+    tags: ['土豆姐', '知识库', '一事一档', '索引维护'],
+    originNote: '改编自 poteto/noodle/.agents/skills/brain/SKILL.md。',
   },
 
   'poteto-meditate': {
@@ -653,6 +703,8 @@ export const POTETO_ZH = {
       { label: '早停阈值', explanation: '健康库（<3 项）直接跳过，避免无效折腾。' },
       { label: '原则合并升维', explanation: '把碎小规则收敛成少数高杠杆通用原则。' },
     ],
+    tags: ['土豆姐', '知识修剪', '双轮审计', '技能瘦身'],
+    originNote: '改编自 poteto/noodle/.agents/skills/meditate/SKILL.md。',
   },
 
   'poteto-oops': {
@@ -681,6 +733,8 @@ export const POTETO_ZH = {
       { label: '修后全仓搜同类', explanation: '一举清剿同模式隐患。' },
       { label: '原命令复跑结案', explanation: '确证用户原本遇到的报错真正消失。' },
     ],
+    tags: ['土豆姐', '先查状态', '环境排障', '复现闭环'],
+    originNote: '改编自 poteto/noodle/.agents/skills/oops/SKILL.md。',
   },
 
   'poteto-ruminate': {
@@ -707,6 +761,8 @@ export const POTETO_ZH = {
       { label: '宁缺毋滥过滤', explanation: '3 条高频铁律远胜 9 条偶发噪音。' },
       { label: '已收录去重', explanation: '绝不重复“发现”知识库里早就写好的规则。' },
     ],
+    tags: ['土豆姐', '历史挖掘', '模式提炼', '纠偏分析'],
+    originNote: '改编自 poteto/noodle/.agents/skills/ruminate/SKILL.md。',
   },
 
   'poteto-make-interfaces-feel-better': {
@@ -732,6 +788,8 @@ export const POTETO_ZH = {
       { label: '量化物理参数', explanation: '用 0.96 按压、40px 热区和模糊缩放替代空洞的“更丝滑”。' },
       { label: '严禁 transition: all', explanation: '根治无关属性连带触发的掉帧抖动。' },
     ],
+    tags: ['土豆姐', '界面打磨', '细节工艺', '交互质感'],
+    originNote: '改编自 poteto/noodle/.agents/skills/make-interfaces-feel-better/SKILL.md。',
   },
 
   'poteto-interaction-design': {
@@ -760,5 +818,7 @@ export const POTETO_ZH = {
       { label: '可中断防卡死', explanation: '连点或狂按键盘时零错位不排队。' },
       { label: '硬性减弱动画支持', explanation: '把眩晕无障碍视为底线而非可选项。' },
     ],
+    tags: ['土豆姐', '交互动效', '弹簧过渡', '减弱动画'],
+    originNote: '改编自 poteto/noodle/.agents/skills/interaction-design/SKILL.md。',
   },
 };

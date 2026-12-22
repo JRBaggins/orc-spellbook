@@ -45,6 +45,8 @@ export const ADDY_OSMANI_ZH = {
       { label: '反合理化护栏', explanation: '堵死“事后补文档”“静默瞎猜假设”“开发中偷扩 V1 范围”等常见偷懒借口。' },
       { label: '强制回合停顿门禁', explanation: '确保人工审核通过后，才允许启动下一阶段的规划与编码。' },
     ],
+    tags: ['Addy', '规格驱动', '门禁工作流', '能力映射'],
+    originNote: '改编自 addyosmani/agent-skills/skills/spec-driven-development/SKILL.md。',
   },
   'addy-planning-and-task-breakdown': {
     title: '只读规划与垂直任务拆解',
@@ -85,6 +87,8 @@ export const ADDY_OSMANI_ZH = {
       { label: '垂直切片 + 粒度上限', explanation: '控制在 1-5 文件的端到端切片内，最适合单次专注会话可靠交付。' },
       { label: '每 2-3 任务检查点', explanation: '在错误叠加扩散前设置快速失败与人工审查锚点。' },
     ],
+    tags: ['Addy', '只读规划', '垂直切片', '任务拆解'],
+    originNote: '改编自 addyosmani/agent-skills/skills/planning-and-task-breakdown/SKILL.md。',
   },
   'addy-incremental-implementation': {
     title: '增量实现（薄垂直切片）',
@@ -119,6 +123,8 @@ export const ADDY_OSMANI_ZH = {
       { label: '顺手观察记录区', explanation: '为发现的邻近隐患提供记录出口，而不污染当前切片 Diff。' },
       { label: '每片必验', explanation: '防止 500 行未验证代码堆积到最后找不到哪一步引入回归。' },
     ],
+    tags: ['Addy', '增量实现', '薄切片', '范围纪律'],
+    originNote: '改编自 addyosmani/agent-skills/skills/incremental-implementation/SKILL.md。',
   },
   'addy-test-driven-development': {
     title: '测试驱动开发（Prove-It 与红绿重构）',
@@ -154,6 +160,8 @@ export const ADDY_OSMANI_ZH = {
       { label: 'Prove-It 复现门禁', explanation: '先亲眼看到失败才能相信修复真正击中根因。' },
       { label: '真实边界优先', explanation: '杜绝 Mock 满天飞导致测试全绿但线上回滚或 I/O 崩溃。' },
     ],
+    tags: ['Addy', '测试驱动', '红绿重构', '复现门禁'],
+    originNote: '改编自 addyosmani/agent-skills/skills/test-driven-development/SKILL.md。',
   },
   'addy-code-review-and-quality': {
     title: '五维代码审查与条件变异检查',
@@ -186,6 +194,8 @@ export const ADDY_OSMANI_ZH = {
       { label: '条件反转变异探测', explanation: '实证测试能否真正抓出逻辑被改坏的回归。' },
       { label: '具名重构建议', explanation: '每条结构批评都附带减少活动件的具体改法。' },
     ],
+    tags: ['Addy', '代码审查', '五维评估', '变异检查'],
+    originNote: '改编自 addyosmani/agent-skills/skills/code-review-and-quality/SKILL.md。',
   },
   'addy-debugging-and-error-recovery': {
     title: '停线排障与六步分诊法',
@@ -219,6 +229,8 @@ export const ADDY_OSMANI_ZH = {
       { label: '不可信报错边界', explanation: '防范外部日志、CI 输出或堆栈里夹带的提示词注入指令。' },
       { label: '最小复现 + 回归锁', explanation: '把一次救火转化为永久防复发的自动化护栏。' },
     ],
+    tags: ['Addy', '停线排障', '根因分析', '回归防护'],
+    originNote: '改编自 addyosmani/agent-skills/skills/debugging-and-error-recovery/SKILL.md。',
   },
   'addy-code-simplification': {
     title: '代码简化（切斯特顿栅栏原则）',
@@ -256,6 +268,8 @@ export const ADDY_OSMANI_ZH = {
       { label: '理解速度优先', explanation: '区分清爽可读的线性逻辑与炫技式单行天书。' },
       { label: '免改测试保行为', explanation: '用未修改的原有测试套件锁死零行为漂移。' },
     ],
+    tags: ['Addy', '代码简化', '切斯特顿栅栏', '重构保行为'],
+    originNote: '改编自 addyosmani/agent-skills/skills/code-simplification/SKILL.md。',
   },
   'addy-constraint-driven-development': {
     title: '约束驱动开发（CONSTRAINTS.md 门禁）',
@@ -294,6 +308,8 @@ Q4: 任务结束最多能忍受多慢的检查（默认 90s，CI 不限）？
       { label: '外部独立约束', explanation: '引入 axe/osv-scanner/Lighthouse 等外部标准，打破自写自测循环论证。' },
       { label: '双向对照组验门禁', explanation: '证明检查工具真会拦住违规而非安静退出码 0。' },
     ],
+    tags: ['Addy', '约束驱动', '质量门禁', '防倒退棘轮'],
+    originNote: '改编自 addyosmani/agent-skills/skills/constraint-driven-development/SKILL.md。',
   },
   'addy-context-engineering': {
     title: '上下文工程与预算卫生管理',
@@ -334,6 +350,8 @@ Q4: 任务结束最多能忍受多慢的检查（默认 90s，CI 不限）？
       { label: '裁/护/压预算策略', explanation: '在撞上窗口悬崖前优雅减负，而非中途被迫硬截断。' },
       { label: '任务边界可重启交接', explanation: '把状态与审批固化在工作区工件，杜绝跨会话瞎猜。' },
     ],
+    tags: ['Addy', '上下文工程', '预算卫生', '信任分级'],
+    originNote: '改编自 addyosmani/agent-skills/skills/context-engineering/SKILL.md。',
   },
   'addy-doubt-driven-development': {
     title: '怀疑驱动开发（独立对抗审查环）',
@@ -375,6 +393,8 @@ Q4: 任务结束最多能忍受多慢的检查（默认 90s，CI 不限）？
       { label: '四类归因优先级', explanation: '强迫对照原文核实反馈，不盲从审查者也不草率驳回。' },
       { label: '3 轮上限 + 演戏检测', explanation: '持续暴露真问题时升级给人类，杜绝死循环或走过场。' },
     ],
+    tags: ['Addy', '怀疑驱动', '对抗审查', '证伪验证'],
+    originNote: '改编自 addyosmani/agent-skills/skills/doubt-driven-development/SKILL.md。',
   },
   'addy-frontend-ui-engineering': {
     title: '前端 UI 工程（反 AI 套路与无障碍内置）',
@@ -406,6 +426,8 @@ Q4: 任务结束最多能忍受多慢的检查（默认 90s，CI 不限）？
       { label: '封杀 8 类 AI 味', explanation: '杜绝紫蓝渐变、等大卡片墙和假占位文案掩盖的溢出问题。' },
       { label: '五态与 APG 无障碍内置', explanation: '把键盘可用性和边界状态做成一等公民而非事后补丁。' },
     ],
+    tags: ['Addy', '前端工程', '反AI套路', '设计契约'],
+    originNote: '改编自 addyosmani/agent-skills/skills/frontend-ui-engineering/SKILL.md。',
   },
   'addy-accessibility-engineering': {
     title: '无障碍专项审计与 WCAG 2.2 AA 修复',
@@ -442,6 +464,8 @@ Q4: 任务结束最多能忍受多慢的检查（默认 90s，CI 不限）？
       { label: '语义 HTML 先于 ARIA', explanation: '从根因修掉可点击 div，避免堆出越修越脆的 ARIA 补丁。' },
       { label: '诚实标注未测项', explanation: '严禁未真实打开读屏器却宣称读屏已验证通过。' },
     ],
+    tags: ['Addy', '无障碍审计', '键盘读屏', '合规修复'],
+    originNote: '改编自 addyosmani/agent-skills/skills/accessibility-engineering/SKILL.md。',
   },
   'addy-performance-optimization': {
     title: '测量优先的性能优化闭环',
@@ -475,6 +499,8 @@ Q4: 任务结束最多能忍受多慢的检查（默认 90s，CI 不限）？
       { label: '跑赢方差而非均值', explanation: '剔除落在 ±5% 波动区间内的虚假 3% 提升。' },
       { label: '失败实验账本', explanation: '让已回滚的死路留下记录，防止未来的人和 Agent 重复踩坑。' },
     ],
+    tags: ['Addy', '性能优化', '基线测量', '实验账本'],
+    originNote: '改编自 addyosmani/agent-skills/skills/performance-optimization/SKILL.md。',
   },
   'addy-security-and-hardening': {
     title: '安全加固（STRIDE + 供应链 + OWASP LLM）',
@@ -506,6 +532,8 @@ Q4: 任务结束最多能忍受多慢的检查（默认 90s，CI 不限）？
       { label: 'SSRF 与派生路径三重闸', explanation: '堵住符号链接逃逸、误删根目录和 DNS/重定向 SSRF。' },
       { label: 'OWASP LLM 扩展', explanation: '覆盖提示注入、不可信模型输出、工具越权与跨租户泄露。' },
     ],
+    tags: ['Addy', '安全加固', '威胁建模', '供应链安全'],
+    originNote: '改编自 addyosmani/agent-skills/skills/security-and-hardening/SKILL.md。',
   },
   'addy-api-and-interface-design': {
     title: 'API 与接口契约设计（含原子幂等键）',
@@ -541,6 +569,8 @@ Q4: 任务结束最多能忍受多慢的检查（默认 90s，CI 不限）？
       { label: '原子幂等键全链路', explanation: '堵死 TOCTOU 重复扣款、错用时间戳当键与 TTL 过短等经典事故。' },
       { label: '显式“未知”第三态', explanation: '外部超时前先记意图，避免崩溃后盲目重试造成重复副作用。' },
     ],
+    tags: ['Addy', '接口设计', '契约先行', '原子幂等'],
+    originNote: '改编自 addyosmani/agent-skills/skills/api-and-interface-design/SKILL.md。',
   },
   'addy-browser-testing-with-devtools': {
     title: 'DevTools MCP 真机浏览器验证',
@@ -576,6 +606,8 @@ Q4: 任务结束最多能忍受多慢的检查（默认 90s，CI 不限）？
       { label: '零警告干净控制台', explanation: '在发布前拦下废弃警告、CSP 拦截与静默水合问题。' },
       { label: '改前/改后实测对照', explanation: '用稳定态截图、网络与 DOM 事实替代凭空脑补。' },
     ],
+    tags: ['Addy', '浏览器实测', '视觉验收', '隔离配置'],
+    originNote: '改编自 addyosmani/agent-skills/skills/browser-testing-with-devtools/SKILL.md。',
   },
   'addy-ci-cd-and-automation': {
     title: 'CI/CD 质量门禁流水线与安全回滚',
@@ -611,6 +643,8 @@ Q4: 任务结束最多能忍受多慢的检查（默认 90s，CI 不限）？
       { label: '防命令注入回滚', explanation: '通过 env 传递用户输入参数，避免在 workflow script 中拼接插值。' },
       { label: '零跳过纪律', explanation: '防止静音规则和常年 skip 的测试架空整条 CI 防线。' },
     ],
+    tags: ['Addy', '持续集成', '质量门禁', '安全回滚'],
+    originNote: '改编自 addyosmani/agent-skills/skills/ci-cd-and-automation/SKILL.md。',
   },
   'addy-deprecation-and-migration': {
     title: '安全弃用与 Expand/Contract 无停机迁移',
@@ -650,6 +684,8 @@ Q4: 任务结束最多能忍受多慢的检查（默认 90s，CI 不限）？
       { label: 'Churn Rule 迁移责任制', explanation: '基础设施变更方主动迁移调用方，而非甩一篇公告了事。' },
       { label: '合入前实测 down 路径', explanation: '防止出事时发现迁移根本不可逆。' },
     ],
+    tags: ['Addy', '安全弃用', '平滑迁移', '零停机'],
+    originNote: '改编自 addyosmani/agent-skills/skills/deprecation-and-migration/SKILL.md。',
   },
   'addy-documentation-and-adrs': {
     title: 'ADR 决策记录、忠实润色与文档漂移检测',
@@ -684,6 +720,8 @@ Q4: 任务结束最多能忍受多慢的检查（默认 90s，CI 不限）？
       { label: '忠实保真润色', explanation: '砍废话的同时牢牢守住前提条件、命令与不确定性声明。' },
       { label: '防浅克隆误判漂移', explanation: '识别 CI 浅克隆边界，拿不准时宁可报 can’t tell 也不假报 current。' },
     ],
+    tags: ['Addy', '架构决策', '文档漂移', '忠实润色'],
+    originNote: '改编自 addyosmani/agent-skills/skills/documentation-and-adrs/SKILL.md。',
   },
   'addy-git-workflow-and-versioning': {
     title: '原子 Git 提交、工作树与语义发版',
@@ -716,6 +754,8 @@ Q4: 任务结束最多能忍受多慢的检查（默认 90s，CI 不限）？
       { label: '密钥文件名扫描门禁', explanation: '在密钥抵达远端（必须立刻轮换）之前就地拦住。' },
       { label: '明确列出没碰的文件', explanation: '让评审者几秒内确认你的范围纪律。' },
     ],
+    tags: ['Addy', '原子提交', '工作树', '语义发版'],
+    originNote: '改编自 addyosmani/agent-skills/skills/git-workflow-and-versioning/SKILL.md。',
   },
   'addy-idea-refine': {
     title: '想法精炼（发散 → 收敛一页纸）',
@@ -750,6 +790,8 @@ Q4: 任务结束最多能忍受多慢的检查（默认 90s，CI 不限）？
       { label: '止痛药级诚实挑刺', explanation: '用致命假设与淘汰风险替代毫无营养的“好主意！”。' },
       { label: '必填“不做清单”', explanation: '明确写出主动放弃的好点子，MVP 才不会失焦膨胀。' },
     ],
+    tags: ['Addy', '想法精炼', '发散收敛', '不做清单'],
+    originNote: '改编自 addyosmani/agent-skills/skills/idea-refine/SKILL.md。',
   },
   'addy-interview-me': {
     title: '反向访谈（单问意图提取器）',
@@ -781,6 +823,8 @@ Q4: 任务结束最多能忍受多慢的检查（默认 90s，CI 不限）？
       { label: '去套话灵魂追问', explanation: '戳破装腔最佳实践词汇，逼出真正要解决的痛点。' },
       { label: '明确 YES 终止门禁', explanation: '拦住敷衍“行吧”，也阻止在意图确认当轮直接偷跑开工。' },
     ],
+    tags: ['Addy', '反向访谈', '意图提取', '单问确认'],
+    originNote: '改编自 addyosmani/agent-skills/skills/interview-me/SKILL.md。',
   },
   'addy-observability-and-instrumentation': {
     title: '可观测性埋点与值班 Runbook 规范',
@@ -815,6 +859,8 @@ Q4: 任务结束最多能忍受多慢的检查（默认 90s，CI 不限）？
       { label: 'entryPoint 与 requestId 归因', explanation: '彻底区分调度、Webhook 与 CLI 写入同一日志流时的真实来源。' },
       { label: '防基数爆炸与症状告警', explanation: '守住监控后端稳定性，杜绝狼来了式无意义报警。' },
     ],
+    tags: ['Addy', '可观测性', '结构化日志', '症状告警'],
+    originNote: '改编自 addyosmani/agent-skills/skills/observability-and-instrumentation/SKILL.md。',
   },
   'addy-shipping-and-launch': {
     title: '上线发版就绪门禁与错误预算检查',
@@ -856,5 +902,7 @@ Feature Flag 与灰度计划：{{rollout_scope}}
       { label: '推进/冻结/回滚三档表', explanation: '提前定死金丝雀量化线，线上抖动时零争吵秒决策。' },
       { label: '开关清理与回滚演练', explanation: '杜绝永久死开关与事故时才发现回滚命令跑不通。' },
     ],
+    tags: ['Addy', '上线门禁', '错误预算', '灰度回滚'],
+    originNote: '改编自 addyosmani/agent-skills/skills/shipping-and-launch/SKILL.md。',
   },
 };

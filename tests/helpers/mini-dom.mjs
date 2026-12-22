@@ -838,7 +838,9 @@ export async function mountController({
   mode = 'panel',
   handler,
   saveAsImpl = null,
+  openExternalImpl = null,
   withFiles = true,
+  withShell = true,
   locale = 'en',
 } = {}) {
   const htmlPath = join(REPO_ROOT, mode === 'tab' ? 'view/editor.html' : 'view/index.html');
@@ -858,6 +860,7 @@ export async function mountController({
   const requests = [];
   const saves = [];
   const downloads = [];
+  const openedUrls = [];
   const realCreateElement = doc.createElement.bind(doc);
   doc.createElement = (tag) => {
     const el = realCreateElement(tag);
@@ -883,6 +886,16 @@ export async function mountController({
             async saveAs(args) {
               saves.push(args);
               return saveAsImpl ? saveAsImpl(args) : { status: 'saved' };
+            },
+          },
+        }
+      : {}),
+    ...(withShell
+      ? {
+          shell: {
+            async openExternal(url) {
+              openedUrls.push(url);
+              return openExternalImpl ? openExternalImpl(url) : { opened: true };
             },
           },
         }
@@ -978,7 +991,7 @@ export async function mountController({
     }
   };
 
-  return { window: win, document: doc, requests, saves, downloads, click, input, keydown, submit, flush: flushMicrotasks, cleanup };
+  return { window: win, document: doc, requests, saves, downloads, openedUrls, click, input, keydown, submit, flush: flushMicrotasks, cleanup };
 }
 
 export function makeBootstrap({

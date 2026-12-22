@@ -604,3 +604,48 @@ test('worker stop aborts signal and settles pending aiPolish operations even if 
   assert.equal(afterStop.ok, false);
   assert.equal(afterStop.error, 'worker_stopped');
 });
+
+test('worker migrates colliding pre-upgrade custom prompt IDs and remaps favorites and recents', async () => {
+  const mock = createMockOrca();
+  const collidingId = 'addy-spec-driven-development';
+  const legacyPrompt = {
+    id: collidingId,
+    title: 'Legacy Custom Spec',
+    summary: 'My saved custom workflow before upgrade',
+    prompt: 'My important notes about {{feature}}',
+    category: 'plan-spec',
+    sourceId: 'custom',
+    origin: 'custom',
+  };
+  mock.storage.set('atlas.customIndex', [collidingId]);
+  mock.storage.set(`atlas.custom.${collidingId}`, legacyPrompt);
+  mock.storage.set('atlas.favorites', [collidingId, 'cc-docs-outcome-verify']);
+  mock.storage.set('atlas.recents', [{ id: collidingId, title: 'Legacy Custom Spec', action: 'copy', at: 123 }]);
+
+  const worker = await startWorker(mock.orca);
+  try {
+    const boot = await mock.handlers.get('atlas.bootstrap')();
+    assert.equal(boot.customTotal, 1);
+    assert.equal(boot.customPrompts.length, 1);
+    const migrated = boot.customPrompts[0];
+    assert.equal(migrated.id, `custom-${collidingId}`);
+    assert.equal(migrated.prompt, 'My important notes about {{feature}}');
+    assert.ok(boot.favorites.includes(migrated.id));
+    assert.equal(boot.favorites.includes(collidingId), false);
+    assert.ok(boot.recents.some((r) => r.id === migrated.id && r.action === 'copy'));
+    assert.ok(boot.packWarnings.some((w) => w.includes('Migrated 1 custom prompt ID') && w.includes(collidingId)));
+
+    // Built-in lookup still resolves cleanly to the built-in prompt, while old custom key was removed.
+    const builtinLookup = await mock.handlers.get('atlas.getPrompt')({ id: collidingId });
+    assert.equal(builtinLookup.ok, true);
+    assert.equal(builtinLookup.prompt.sourceId, 'addy-osmani');
+    assert.equal(mock.storage.has(`atlas.custom.${collidingId}`), false);
+
+    // Export page includes the migrated custom prompt.
+    const page = await mock.handlers.get('atlas.listPromptsPage')({ source: 'custom', offset: 0, limit: 20 });
+    assert.equal(page.total, 1);
+    assert.equal(page.items[0].id, migrated.id);
+  } finally {
+    await worker.stop();
+  }
+});

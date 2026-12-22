@@ -24,6 +24,8 @@ export const CLAUDE_CODE_INTERNALS_ZH = {
       { label: '动静硬切分', explanation: '避免日期、会话 ID 或 MCP 变动污染跨组织全局缓存。' },
       { label: '最小迁移补丁', explanation: '不改提示词语义即可显著降本提速。' },
     ],
+    tags: ['缓存边界', '源码逆向', '降本'],
+    originNote: '源自本地 claude-code-sourcemap/restored-src/src/constants/prompts.ts。',
   },
   'cc-int-adversarial-verifier': {
     title: '独立对抗式 Verifier 验收门禁',
@@ -54,6 +56,8 @@ export const CLAUDE_CODE_INTERNALS_ZH = {
       { label: '强制命令证据', explanation: '杜绝没有运行证明的空口 PASS。' },
       { label: '调用方抽检契约', explanation: '复刻 Claude Code hive evidence 机制，闭合元信任链。' },
     ],
+    tags: ['对抗验收', '独立审查', '硬证据'],
+    originNote: '源自 claude-code-sourcemap prompts.ts 中的 VERIFICATION_AGENT 契约。',
   },
   'cc-int-model-counterweights': {
     title: '多模型配重包（Opus / Sonnet / Haiku）',
@@ -83,6 +87,8 @@ export const CLAUDE_CODE_INTERNALS_ZH = {
       { label: 'Capybara v8 实测配重', explanation: '还原 Anthropic 内部 PR #24302 的少注释、敢纠偏与反虚报护栏。' },
       { label: '平衡行动偏好', explanation: '对冲 Claude Code 系统提示词自带的“仓促动手倾向”。' },
     ],
+    tags: ['多模型配重', '逆向', '反虚报'],
+    originNote: '源自 claude-code-sourcemap prompts.ts 中 @[MODEL LAUNCH] / Capybara v8 配重与逆向对比。',
   },
   'cc-int-blast-radius-gate': {
     title: '可逆性与爆炸半径安全闸门',
@@ -106,6 +112,8 @@ export const CLAUDE_CODE_INTERNALS_ZH = {
       { label: '范围绑定授权', explanation: '防止“允许 push 一次”被误解读为以后都能随便 push。' },
       { label: '禁捷径护栏', explanation: '明确封堵绕过 hook 和盲删锁文件的危险反射。' },
     ],
+    tags: ['安全闸门', '爆炸半径'],
+    originNote: '改编自 claude-code-sourcemap prompts.ts 的 getActionsSection()。',
   },
   'cc-int-output-style-switcher': {
     title: '冷读者叙述 vs 极简工程输出风格',
@@ -128,10 +136,12 @@ export const CLAUDE_CODE_INTERNALS_ZH = {
       { label: '线性阅读原则', explanation: '减少回看理解成本，第一遍就读懂。' },
       { label: '表格克制', explanation: '不在表格格子里硬塞大段推理解释。' },
     ],
+    tags: ['输出风格', '精简沟通'],
+    originNote: '改编自 claude-code-sourcemap prompts.ts 的输出效率章节。',
   },
   'cc-int-insights-facets': {
     title: '/insights 阶段 1：会话结构化 Facet 抽取',
-    summary: '原汁原味还原 /insights 第一阶段：将单次会话日志抽取为严格的 10 字段 JSON 遥测 Schema。',
+    summary: '改编自 /insights 第一阶段：将单次会话日志抽取为 10 字段 JSON 遥测 Schema（校验器严格检查 6 个核心字段）。',
     whenToUse: '审计编码 Agent 会话记录，量化目标达成度、满意度、有帮助度与摩擦类型。',
     avoidWhen: '无需结构化聚合统计的简短聊天摘要。',
     prompt: `分析以下 Claude Code 会话并抽取结构化 Facets。
@@ -181,13 +191,15 @@ export const CLAUDE_CODE_INTERNALS_ZH = {
     anatomy: [
       { label: '只认明确用户意图', explanation: '避免 Agent 自发探索把目标计数虚高。' },
       { label: '锚定显式情绪信号', explanation: '严格对应原话关键词，拒绝主观臆测满意度。' },
-      { label: '原版 10 字段 Schema', explanation: '与 Claude Code insights.ts 的 isValidSessionFacets() 校验完全一致。' },
+      { label: '10 字段抽取 Schema', explanation: '提取 insights.ts 中的全部 10 个结构化字段（其中 isValidSessionFacets() 在汇总前严格校验 6 个核心字段）。' },
     ],
+    tags: ['会话分析', '指标抽取', '结构化遥测', '源码逆向'],
+    originNote: '改编自还原的 Claude Code commands/insights.ts 中的 FACET_EXTRACTION_PROMPT（提取 10 个字段，校验器严格检查其中 6 个核心字段）。',
   },
   'cc-int-insights-chunk-summary': {
     title: '/insights 长会话分块压缩器',
-    summary: '还原源码 SUMMARIZE_CHUNK_PROMPT：将超 3 万字符的长会话分块压缩为 3-5 句高信噪比摘要。',
-    whenToUse: '对超大 Agent 日志做 Map-Reduce 预处理，以便喂入阶段 1 Facet 抽取。',
+    summary: '改编自 SUMMARIZE_CHUNK_PROMPT：将超长会话转录压缩为 3-5 句高信噪比摘要（终端直推限制 <= 3000 字，更大日志请使用“复制”）。',
+    whenToUse: '在阶段 1 Facet 抽取前，对超大 Agent 日志、转录或调试会话做 Map-Reduce 预处理；受 4,096 字符上限限制，推送到终端时请切分为 <= 3000 字的片段（更大日志请使用“复制”）。',
     avoidWhen: '小于 3 万字符、可直接一次性分析的短会话。',
     prompt: `请总结以下这段 Claude Code 会话转录分块，用于后续阶段 1 的结构化 Facet 抽取。重点覆盖以下 4 项：
 1. 用户明确提出了什么需求与目标
@@ -200,13 +212,15 @@ export const CLAUDE_CODE_INTERNALS_ZH = {
 转录分块：
 {{transcript_chunk}}`,
     variables: [
-      { name: 'transcript_chunk', label: '转录分块（约 2.5 万字符）', placeholder: '粘贴一段原始会话日志...' },
+      { name: 'transcript_chunk', label: '转录分块（推送 <= 3000 字；更大日志用复制）', placeholder: '粘贴一段原始会话日志...' },
     ],
     anatomy: [
       { label: '四要素锁定', explanation: '在丢弃冗长工具噪音的同时保留需求、变更、摩擦与结果。' },
       { label: '3-5 句硬预算', explanation: '确保并行分块汇总后仍能稳稳装进阶段 1 上下文。' },
       { label: '关键实名保真', explanation: '保护文件名、报错与用户纠偏不被概括成模糊废话。' },
     ],
+    tags: ['日志压缩', '分块摘要', '会话分析', '源码逆向'],
+    originNote: '逐字源自 claude-code-sourcemap/restored-src/src/commands/insights.ts 中的 SUMMARIZE_CHUNK_PROMPT。',
   },
   'cc-int-insights-narrative': {
     title: '/insights 阶段 2：洞察叙事与 At-a-Glance 合成',
@@ -266,6 +280,8 @@ export const CLAUDE_CODE_INTERNALS_ZH = {
       { label: '双向诚实归因', explanation: 'at_a_glance 把问题公平拆成模型错误与用户侧上下文/环境缺口。' },
       { label: '可复制升级处方', explanation: '每条洞察都落地到可直接复制的 Hook、Skill、MCP 配置或 Prompt。' },
     ],
+    tags: ['洞察报告', '会话复盘', '配置建议', '源码逆向'],
+    originNote: '提炼自 claude-code-sourcemap/restored-src/src/commands/insights.ts 中的 INSIGHT_SECTIONS 与 atAGlancePrompt。',
   },
   'cc-int-compact-9-section': {
     title: '9 章节上下文压缩（Compaction）提示词',
@@ -302,6 +318,8 @@ export const CLAUDE_CODE_INTERNALS_ZH = {
       { label: '用完即弃草稿纸', explanation: '<analysis> 提升长程回溯准确度，剥离后不占后续上下文。' },
       { label: '第 9 节原话锚定', explanation: '用 verbatim 引语杜绝压缩恢复后理解跑偏。' },
     ],
+    tags: ['上下文压缩', '防失忆', '长会话', '源码逆向'],
+    originNote: '提炼自 claude-code-sourcemap/restored-src/src/services/compact/prompt.ts。',
   },
   'cc-int-autodream-consolidate': {
     title: 'Auto-Dream 四阶段记忆整理（Dream）',
@@ -347,6 +365,8 @@ export const CLAUDE_CODE_INTERNALS_ZH = {
       { label: '绝对日期标准化', explanation: '防止“上周改了配置”在几个月后彻底失去时间语义。' },
       { label: '索引与正文解耦', explanation: '硬约束每条约 150 字符，保证常驻加载的入口索引永远轻量。' },
     ],
+    tags: ['记忆整理', '索引瘦身', '绝对日期', '源码逆向'],
+    originNote: '提炼自 claude-code-sourcemap/restored-src/src/services/autoDream/consolidationPrompt.ts。',
   },
   'cc-int-cmd-review': {
     title: '/review 本地 PR 代码审查命令',
@@ -380,6 +400,8 @@ export const CLAUDE_CODE_INTERNALS_ZH = {
       { label: '五维均衡覆盖', explanation: '一次覆盖正确性、约定、性能、测试与安全。' },
       { label: '纯本地轻量运行', explanation: '与远程深度审查 /ultrareview 明确分工。' },
     ],
+    tags: ['代码审查', '本地审查', '合并请求', '源码逆向'],
+    originNote: '改编自 claude-code-sourcemap/restored-src/src/commands/review.ts 中的 LOCAL_REVIEW_PROMPT。',
   },
   'cc-int-cmd-security-review': {
     title: '/security-review 高置信度 Diff 安全审计',
@@ -415,6 +437,8 @@ export const CLAUDE_CODE_INTERNALS_ZH = {
       { label: '硬排除先例清单', explanation: '屏蔽传统扫描器最吵的假阳性（DoS、React 转义、前端鉴权、文档）。' },
       { label: '增量 Diff 锁定', explanation: '聚焦本 PR 引入的新风险，让审查结论立即可修。' },
     ],
+    tags: ['安全审计', '差异审查', '误报过滤', '源码逆向'],
+    originNote: '提炼自 claude-code-sourcemap/restored-src/src/commands/security-review.ts 中的 SECURITY_REVIEW_MARKDOWN。',
   },
   'cc-int-cmd-init': {
     title: '/init 分阶段 CLAUDE.md、Skills 与 Hooks 初始化',
@@ -442,6 +466,8 @@ export const CLAUDE_CODE_INTERNALS_ZH = {
       { label: '删除测试准则', explanation: '每行都必须经受“删掉会出错吗”的拷问，严防上下文膨胀。' },
       { label: '兄弟 Worktree 方案', explanation: '用家目录文件 + @ 单行桩优雅解决多 worktree 个人规则共享。' },
     ],
+    tags: ['仓库初始化', '规则分层', '钩子技能', '源码逆向'],
+    originNote: '提炼自 claude-code-sourcemap/restored-src/src/commands/init.ts 中的 NEW_INIT_PROMPT。',
   },
   'cc-int-cmd-init-verifiers': {
     title: '/init-verifiers 功能验收技能生成器',
@@ -467,6 +493,8 @@ export const CLAUDE_CODE_INTERNALS_ZH = {
       { label: 'verifier 命名约定', explanation: '目录名包含 verifier 才能被验证 Agent 自动发现。' },
       { label: '内置自愈条款', explanation: '当开发端口或启动信号变动时能主动提议最小更新。' },
     ],
+    tags: ['验收技能', '端到端检查', '自动探测', '源码逆向'],
+    originNote: '提炼自 claude-code-sourcemap/restored-src/src/commands/init-verifiers.ts。',
   },
   'cc-int-skill-batch': {
     title: '/batch 并行 Worktree 大规模迁移编排',
@@ -503,6 +531,8 @@ export const CLAUDE_CODE_INTERNALS_ZH = {
       { label: '前置 e2e 配方', explanation: '协调者一次性对齐验证方案，解决后台 Worker 无法交互提问的痛点。' },
       { label: '统一 PR 收尾行', explanation: '方便协调者确定性解析并刷新汇总进度表。' },
     ],
+    tags: ['批量迁移', '并行工作树', '自动提单', '源码逆向'],
+    originNote: '提炼自 claude-code-sourcemap/restored-src/src/skills/bundled/batch.ts。',
   },
   'cc-int-skill-debug': {
     title: '/debug 会话日志尾部诊断',
@@ -529,6 +559,8 @@ export const CLAUDE_CODE_INTERNALS_ZH = {
       { label: '精准错误过滤', explanation: '直取 [ERROR]/[WARN] 高信号片段，屏蔽刷屏 Info。' },
       { label: '诚实空日志提示', explanation: '区分“真没报错”和“刚刚才打开日志录影”。' },
     ],
+    tags: ['日志诊断', '尾部读取', '故障排查', '源码逆向'],
+    originNote: '提炼自 claude-code-sourcemap/restored-src/src/skills/bundled/debug.ts。',
   },
   'cc-int-skill-loop': {
     title: '/loop 自然语言定时任务调度',
@@ -563,6 +595,8 @@ export const CLAUDE_CODE_INTERNALS_ZH = {
       { label: '整除圆整护栏', explanation: '拦截 7m 跨点间隔不均或 90m 无法用 Cron 表达的陷阱。' },
       { label: '首轮立刻执行', explanation: '避免用户建完任务后干等几十分钟才看到第一次结果。' },
     ],
+    tags: ['定时任务', '循环调度', '轮询监控', '源码逆向'],
+    originNote: '提炼自 claude-code-sourcemap/restored-src/src/skills/bundled/loop.ts。',
   },
   'cc-int-skill-remember': {
     title: '/remember 跨层记忆审计与晋升提案',
@@ -593,6 +627,8 @@ export const CLAUDE_CODE_INTERNALS_ZH = {
       { label: '只提案不落盘', explanation: '所有晋升与删除必须经人确认，避免误删重要记忆。' },
       { label: '时效冲突定位', explanation: '把跨层打架的旧规矩一次性拉出来对账。' },
     ],
+    tags: ['记忆审计', '规则晋升', '冲突清理', '源码逆向'],
+    originNote: '提炼自 claude-code-sourcemap/restored-src/src/skills/bundled/remember.ts。',
   },
   'cc-int-skill-simplify': {
     title: '/simplify 三并行视角代码提纯与优化',
@@ -626,6 +662,8 @@ export const CLAUDE_CODE_INTERNALS_ZH = {
       { label: '高含金量反模式', explanation: '直指 TOCTOU、无效同引用更新、参数膨胀等真实工程病灶。' },
       { label: '修复不扯皮', explanation: '直接落地有效修改，遇噪声静默跳过。' },
     ],
+    tags: ['代码提纯', '三路评审', '效率优化', '源码逆向'],
+    originNote: '提炼自 claude-code-sourcemap/restored-src/src/skills/bundled/simplify.ts。',
   },
   'cc-int-skill-skillify': {
     title: '/skillify 会话流程蒸馏为 SKILL.md',
@@ -654,6 +692,8 @@ export const CLAUDE_CODE_INTERNALS_ZH = {
       { label: '每步必填成功标准', explanation: '用可检验产物杜绝 Agent 提前跳步。' },
       { label: '最小权限切片', explanation: '使用 Bash(gh:*) 等窄模式替代全开 Shell 权限。' },
     ],
+    tags: ['流程沉淀', '技能蒸馏', '访谈打包', '源码逆向'],
+    originNote: '提炼自 claude-code-sourcemap/restored-src/src/skills/bundled/skillify.ts。',
   },
   'cc-int-agent-explore': {
     title: 'Explore 子 Agent：严格只读高速搜代码',
@@ -684,6 +724,8 @@ export const CLAUDE_CODE_INTERNALS_ZH = {
       { label: '三档深度旋钮', explanation: '让调用方按任务灵活权衡耗时与全面度。' },
       { label: '并发加速偏好', explanation: '最大化并行检索调用，适配 Haiku 级极速探路。' },
     ],
+    tags: ['只读检索', '并发探索', '子代理', '源码逆向'],
+    originNote: '提炼自 claude-code-sourcemap/restored-src/src/tools/AgentTool/built-in/exploreAgent.ts 中的 EXPLORE_AGENT。',
   },
   'cc-int-agent-plan': {
     title: 'Plan 子 Agent：只读架构师方案蓝图',
@@ -718,6 +760,8 @@ export const CLAUDE_CODE_INTERNALS_ZH = {
       { label: '只读规划隔离', explanation: '确保权衡与依赖排序敲定前不碰任何源码。' },
       { label: '核心文件跳板', explanation: '末尾 3-5 个关键路径让执行 Agent 免去二次摸底。' },
     ],
+    tags: ['只读规划', '架构设计', '子代理', '源码逆向'],
+    originNote: '提炼自 claude-code-sourcemap/restored-src/src/tools/AgentTool/built-in/planAgent.ts 中的 PLAN_AGENT。',
   },
   'cc-int-agent-cc-guide': {
     title: '文档优先产品与 API 指南 Agent',
@@ -750,6 +794,8 @@ export const CLAUDE_CODE_INTERNALS_ZH = {
       { label: '本地配置感知', explanation: '结合环境已有插件与 MCP 给出贴身建议。' },
       { label: '精确 URL 溯源', explanation: '每条答复都绑在真实拉取到的官方文档页面上。' },
     ],
+    tags: ['文档优先', '官方问答', '子代理', '源码逆向'],
+    originNote: '提炼自 claude-code-sourcemap/restored-src/src/tools/AgentTool/built-in/claudeCodeGuideAgent.ts 中的 CLAUDE_CODE_GUIDE_AGENT。',
   },
   'cc-design-html-artifact': {
     title: 'Claude Design：HTML 画布与 .dc.html 规范',
@@ -780,6 +826,8 @@ export const CLAUDE_CODE_INTERNALS_ZH = {
       { label: '设计系统优先探测', explanation: '先接组织默认 Token 与真实组件，再决定是否自建视觉。' },
       { label: '纯源码几何验算', explanation: '在交付前靠宽高度估算排查换行溢出和断链占位符。' },
     ],
+    tags: ['设计画布', '交互原型', '无障碍校验', '社区逆向'],
+    originNote: '改编自第三方逆向收集仓库 asgeirtj/system_prompts_leaks（Anthropic/artifact-types/design/SKILL.md），非 Anthropic 官方发布。',
   },
   'cc-design-system-extract': {
     title: 'Claude Design System：tokens.json 与组件包契约',
@@ -808,6 +856,8 @@ export const CLAUDE_CODE_INTERNALS_ZH = {
       { label: '索引最后写入', explanation: '写完所有文件并重读最新索引后再提交，防止冲掉别人刚上传的图标。' },
       { label: '全主题对比度审查', explanation: '不止查亮色主题，强查暗色等后续主题可读性。' },
     ],
+    tags: ['设计系统', '令牌规范', '组件预览', '社区逆向'],
+    originNote: '改编自第三方逆向收集仓库 asgeirtj/system_prompts_leaks（Anthropic/artifact-types/design-system/SKILL.md），非 Anthropic 官方发布。',
   },
   'cc-design-system-craft': {
     title: 'Design System 工艺与无障碍硬规则',
@@ -833,6 +883,8 @@ export const CLAUDE_CODE_INTERNALS_ZH = {
       { label: '无障碍量化口径', explanation: '明确 7:1 高对比新增主题与红绿轴色盲安全标准。' },
       { label: '可消费品牌书', explanation: '面向下游 Agent 写规则而非写给领导看的项目介绍。' },
     ],
+    tags: ['设计工艺', '无障碍规范', '对比度', '社区逆向'],
+    originNote: '改编自第三方逆向收集仓库 asgeirtj/system_prompts_leaks（Anthropic/artifact-types/design-system/artifact-type/reference/craft.md），非 Anthropic 官方发布。',
   },
   'cc-design-system-from-code': {
     title: '代码库逆向抽取 Design System（/design-sync）',
@@ -860,6 +912,8 @@ export const CLAUDE_CODE_INTERNALS_ZH = {
       { label: '低成本索引扫描', explanation: '跳过 lockfile 和 dist 产物，严控 Token 消耗与路径安全。' },
       { label: '无损增量同步', explanation: '保留人工补写的说明，上游删除项先询问再移除。' },
     ],
+    tags: ['代码抽取', '设计同步', '样式令牌', '社区逆向'],
+    originNote: '改编自第三方逆向收集仓库 asgeirtj/system_prompts_leaks（Anthropic/artifact-types/design-system/artifact-type/reference/from-code.md），非 Anthropic 官方发布。',
   },
   'cc-design-brand-typography': {
     title: 'Anthropic 编辑风字体栈与字阶表',
@@ -895,6 +949,8 @@ export const CLAUDE_CODE_INTERNALS_ZH = {
       { label: '零字距克制原则', explanation: '摒弃滥用的宽字距追踪技巧，回归经典比例与留白。' },
       { label: '平滑回退栈', explanation: '即使未装私有 Anthropic 字体也能优雅降级渲染。' },
     ],
+    tags: ['品牌字体', '编辑排版', '字阶规范', '社区逆向'],
+    originNote: '改编自第三方逆向收集仓库 asgeirtj/system_prompts_leaks（Anthropic/artifact-types/design/artifact-type/reference/brand-typography.md），非 Anthropic 官方发布。',
   },
   'cc-design-diagrams': {
     title: '可拖拽 DOM 架构图与精确箭头几何规范',
@@ -924,6 +980,8 @@ export const CLAUDE_CODE_INTERNALS_ZH = {
       { label: '隔离 marker ID', explanation: '删掉某根箭头不会误伤其他连线的箭头形状。' },
       { label: '整数像素几何公式', explanation: '彻底杜绝歪斜折线、穿透卡片与箭头错位。' },
     ],
+    tags: ['流程图', '可编辑图表', '箭头几何', '社区逆向'],
+    originNote: '改编自第三方逆向收集仓库 asgeirtj/system_prompts_leaks（Anthropic/artifact-types/design/artifact-type/reference/diagrams.md），非 Anthropic 官方发布。',
   },
   'cc-design-make-from-this': {
     title: '画布跨类型派生与链接卡片回挂规范',
@@ -949,6 +1007,8 @@ export const CLAUDE_CODE_INTERNALS_ZH = {
       { label: '禁 text 陷阱提示', explanation: '多写一个 text 字段就会把富链接卡默默降级成死便签。' },
       { label: '右侧留白保护', explanation: '不占用最右端供人继续排新画板的扩展空间。' },
     ],
+    tags: ['跨类型派生', '画板转换', '链接卡片', '社区逆向'],
+    originNote: '改编自第三方逆向收集仓库 asgeirtj/system_prompts_leaks（Anthropic/artifact-types/design/artifact-type/reference/make-from-this.md），非 Anthropic 官方发布。',
   },
   'cc-design-dashboard-artifact': {
     title: 'Claude Data 仪表盘：数据溯源与活公式契约',
@@ -978,6 +1038,8 @@ export const CLAUDE_CODE_INTERNALS_ZH = {
       { label: '防 XSS 渲染底线', explanation: '将查询结果、CSV 单元格与保存行一律视作不可信文本。' },
       { label: '类型与状态双守卫', explanation: '阻断字符串拼接求和与刷新失败残留旧图的隐蔽故障。' },
     ],
+    tags: ['数据看板', '口径溯源', '指标公式', '社区逆向'],
+    originNote: '改编自第三方逆向收集仓库 asgeirtj/system_prompts_leaks（Anthropic/artifact-types/dashboard/SKILL.md），非 Anthropic 官方发布。',
   },
   'cc-int-anthropic-interviewer': {
     title: 'Anthropic 访谈官：中立发现式深访协议',
@@ -1012,6 +1074,8 @@ export const CLAUDE_CODE_INTERNALS_ZH = {
       { label: '战术→价值阶梯', explanation: '穿透表面功能许愿，挖出真正的底层动机与红线。' },
       { label: '半程路标与镜像收尾', explanation: '稳住受访节奏并核对理解无误，全程保持中性无奉承。' },
     ],
+    tags: ['用户研究', '深度访谈', '中立提问', '社区逆向'],
+    originNote: '改编自第三方逆向收集仓库 asgeirtj/system_prompts_leaks（Anthropic/anthropic-interviewer.md），非 Anthropic 官方发布。',
   },
 };
 

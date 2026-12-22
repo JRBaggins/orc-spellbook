@@ -13,19 +13,20 @@ export const MATT_ZH = {
 {{plan}}
 
 执行规则：
-- 沿着设计决策树逐枝向下推进，按依赖顺序逐一敲定前置与下游决策，不要跳过上游分叉。
-- 每轮最多提出 2-3 个直击要害的尖锐问题，并为每个问题标出你推荐的默认选项及简短理由，方便我快速确认或推翻。
+- 沿着设计决策树分轮推进：每轮以编号清单一次问完当前所有前置已定、可立即拍板的决策前沿（frontier），并为每项清楚标出推荐默认值，让我回复 "yes" 即可批量接受。
 - 凡是能通过查阅当前仓库代码、配置或测试得到答案的问题，自己先去读代码，严禁反问我。
 - 在所有分支全部敲定之前，禁止编写任何实现代码或改动文件。
-- 当所有关键决策收敛后，输出一份紧凑、无废话的已确认规格清单（目标、非目标、接口契约、验证方式）。`,
+- 当决策前沿清空、所有分支全部敲定后，输出一份紧凑、无废话的已确认规格清单（目标、非目标、接口契约、验证方式）。`,
     variables: [
       { name: 'plan', label: '初步想法或计划', placeholder: '为插件增加支持版本固定与离线缓存的团队共享提示词包。' },
     ],
     anatomy: [
-      { label: '决策树逐层推进', explanation: '先锁上游架构分叉，不在下游枝节浪费问题。' },
+      { label: '设计树前沿轮次', explanation: '在推进下游分支前，一轮内一次收敛当前所有已解锁的决策。' },
       { label: '代码库优先', explanation: '阻止模型懒惰地反问仓库里本来就有的事实。' },
       { label: '附推荐默认值', explanation: '大幅降低人脑决策负担，可秒确认或秒推翻。' },
     ],
+    tags: ['决策拷问', '对齐', 'grill-me'],
+    originNote: '改编自 mattpocock/skills/skills/productivity/grilling/SKILL.md（由 grill-me 调用）。',
   },
 
   'matt-pocock-spec-tracer-tickets': {
@@ -59,6 +60,8 @@ export const MATT_ZH = {
       { label: '明确非目标', explanation: '死死锁住范围防需求蔓延。' },
       { label: '文件低重叠', explanation: '天然适配多 git worktree 并行推进。' },
     ],
+    tags: ['规格拆分', '曳光弹', '并行'],
+    originNote: '改编自 mattpocock/skills/skills/engineering/to-spec/SKILL.md。',
   },
 
   'matt-pocock-strict-tdd': {
@@ -84,6 +87,8 @@ export const MATT_ZH = {
       { label: '测公开契约', explanation: '允许内部安心重构而不炸测试。' },
       { label: '必贴红灯输出', explanation: '证明测试真能捕获缺失行为，不是假通过。' },
     ],
+    tags: ['测试驱动', '红绿重构'],
+    originNote: '改编自 mattpocock/skills/skills/engineering/tdd/SKILL.md。',
   },
 
   'matt-shumer-gauntlet-loop': {
@@ -109,6 +114,8 @@ export const MATT_ZH = {
       { label: '子模块并发分拆', explanation: '让每个子代理死磕单一维度，避免大包大揽稀释品质。' },
       { label: '上限轮次保护', explanation: '兼顾极致打磨与防死循环止损。' },
     ],
+    tags: ['盲审循环', '高标准', '多代理'],
+    originNote: '改编自 Matt Shumer 的 Claude-of-Duty Gauntlet Loop（mshumer/Claude-of-Duty）。',
   },
 
   'matt-shumer-meta-prompt-architect': {
@@ -134,6 +141,8 @@ export const MATT_ZH = {
       { label: '适配目标模型', explanation: '针对执行模型调整分隔符与推理结构。' },
       { label: '自带 3 例评测', explanation: '把写 Prompt 变成可验证工程。' },
     ],
+    tags: ['元提示词', '提示词优化', '评测'],
+    originNote: '灵感源自 Matt Shumer 的元提示词与反思升级工作流（非仓库原文）。',
   },
 
   'matt-pocock-implement-spec': {
@@ -163,6 +172,8 @@ export const MATT_ZH = {
       { label: '稀疏上下文指针', explanation: '靠文件路径与引用沟通，避免主控与子代理上下文膨胀。' },
       { label: 'Worktree 硬隔离', explanation: '杜绝多个并行代理在共享工作树里互相踩改动。' },
     ],
+    tags: ['任务图', '规格实现', '工作树', '并发编排'],
+    originNote: '改编自 mattpocock/skills/skills/engineering/implement-spec/SKILL.md。',
   },
 
   'matt-pocock-code-review': {
@@ -194,6 +205,8 @@ export const MATT_ZH = {
       { label: '独立全新上下文', explanation: '避免风格细节挤占对规格一致性的注意力。' },
       { label: '项目规则压过基线', explanation: '把经典坏味道当作软提示，尊重仓库既有约定。' },
     ],
+    tags: ['代码审查', '规范核查', '规格核对', '子代理'],
+    originNote: '改编自 mattpocock/skills/skills/engineering/code-review/SKILL.md。',
   },
 
   'matt-pocock-codebase-design': {
@@ -221,6 +234,8 @@ export const MATT_ZH = {
       { label: '删除测试法', explanation: '一眼识别只会搬运复杂度的无用包装层。' },
       { label: '双适配器原则', explanation: '在出现第二个真实实现前拒绝过度抽象。' },
     ],
+    tags: ['深模块', '接口边界', '接缝设计', '架构'],
+    originNote: '改编自 mattpocock/skills/skills/engineering/codebase-design/SKILL.md。',
   },
 
   'matt-pocock-diagnosing-bugs': {
@@ -246,6 +261,8 @@ export const MATT_ZH = {
       { label: '确定性三板斧', explanation: '锁定时间、种子和 I/O，提前消灭偶发干扰。' },
       { label: '极小化触发输入', explanation: '剥离无关噪音后错误不变量往往一目了然。' },
     ],
+    tags: ['排障循环', '复现最小化', '根因定位', '回归测试'],
+    originNote: '改编自 mattpocock/skills/skills/engineering/diagnosing-bugs/SKILL.md。',
   },
 
   'matt-pocock-domain-modeling': {
@@ -272,6 +289,8 @@ export const MATT_ZH = {
       { label: '场景压力测试', explanation: '靠具体边缘案例提前暴露概念拆分。' },
       { label: '懒创建文档', explanation: '只在真实决策固化时落盘，避免空模板垃圾。' },
     ],
+    tags: ['领域建模', '术语表', '架构决策', '边界场景'],
+    originNote: '改编自 mattpocock/skills/skills/engineering/domain-modeling/SKILL.md。',
   },
 
   'matt-pocock-improve-codebase-architecture': {
@@ -300,6 +319,8 @@ export const MATT_ZH = {
       { label: '暂缓敲定接口', explanation: '先达成“该不该深化”的共识，再讨论函数签名。' },
       { label: '置信度分级', explanation: '明确区分稳赚改动与探索性重构。' },
     ],
+    tags: ['架构审计', '模块深化', '热点重构'],
+    originNote: '改编自 mattpocock/skills/skills/engineering/improve-codebase-architecture/SKILL.md。',
   },
 
   'matt-pocock-pr-template': {
@@ -332,6 +353,8 @@ export const MATT_ZH = {
       { label: '成对前后举证', explanation: '一眼看清从失败到验证通过的真实变化。' },
       { label: '门型与爆炸半径', explanation: '按真实回滚难度合理分配审查力度。' },
     ],
+    tags: ['PR模板', '前后举证', '合并风险', '评审效率'],
+    originNote: '改编自 mattpocock/skills/skills/engineering/pr/SKILL.md（致谢 HumanLayer show-me）。',
   },
 
   'matt-pocock-prototype': {
@@ -357,6 +380,8 @@ export const MATT_ZH = {
       { label: '生来可丢弃', explanation: '卸下生产包袱，也防止草率代码悄悄混入主干。' },
       { label: '结论收口', explanation: '确保产出的是设计答案而非孤立 Demo。' },
     ],
+    tags: ['一次性原型', '交互探索', '状态验证'],
+    originNote: '改编自 mattpocock/skills/skills/engineering/prototype/SKILL.md。',
   },
 
   'matt-pocock-research': {
@@ -381,6 +406,8 @@ export const MATT_ZH = {
       { label: '单文件持久化', explanation: '把查证过的知识变成跨会话资产。' },
       { label: '精简回传', explanation: '让主上下文继续专注写代码。' },
     ],
+    tags: ['一手信源', '调研简报', '引用溯源', '子代理'],
+    originNote: '改编自 mattpocock/skills/skills/engineering/research/SKILL.md。',
   },
 
   'matt-pocock-retro': {
@@ -406,6 +433,8 @@ export const MATT_ZH = {
       { label: '实现与审查分离减负', explanation: '把规范把关挪到上下文压力更低的审查阶段。' },
       { label: '清理无效口号', explanation: '削掉每轮白占空间的零收益指导语。' },
     ],
+    tags: ['环境复盘', '规则分层', '工具经济性', '护栏'],
+    originNote: '改编自 mattpocock/skills/skills/engineering/retro/SKILL.md。',
   },
 
   'matt-pocock-triage': {
@@ -435,6 +464,8 @@ export const MATT_ZH = {
       { label: 'PR 与 Issue 同构', explanation: '用同一套状态机高效统筹外部贡献。' },
       { label: '自包含执行简报', explanation: '让模糊反馈直接变成可无人值守跑通的任务。' },
     ],
+    tags: ['工单分拣', '状态机', '积压清理', '执行简报'],
+    originNote: '改编自 mattpocock/skills/skills/engineering/triage/SKILL.md。',
   },
 
   'matt-pocock-wayfinder': {
@@ -466,6 +497,8 @@ export const MATT_ZH = {
       { label: '显式保留迷雾区', explanation: '避免在信息不足时强行拍脑袋猜下游细节。' },
       { label: '跨会话可续接', explanation: '让多个全新 Agent 一次敲定一单稳步清雾。' },
     ],
+    tags: ['迷雾地图', '决策工单', '路线规划'],
+    originNote: '改编自 mattpocock/skills/skills/engineering/wayfinder/SKILL.md。',
   },
 
   'matt-pocock-wizard': {
@@ -490,6 +523,8 @@ export const MATT_ZH = {
       { label: '幂等密钥写入', explanation: '支持随时中断重跑或单密钥轮换。' },
       { label: '跨平台自动开链接', explanation: '省去在终端与浏览器间反复复制地址。' },
     ],
+    tags: ['交互向导', '密钥配置', '引导脚本'],
+    originNote: '改编自 mattpocock/skills/skills/engineering/wizard/SKILL.md。',
   },
 
   'matt-pocock-handoff': {
@@ -515,6 +550,8 @@ export const MATT_ZH = {
       { label: '临时目录隔离', explanation: '防止交接草稿污染仓库状态与提交历史。' },
       { label: '指针化压缩', explanation: '最大化保住新会话的干净上下文预算。' },
     ],
+    tags: ['会话交接', '上下文压缩', '指针化'],
+    originNote: '改编自 mattpocock/skills/skills/productivity/handoff/SKILL.md。',
   },
 
   'matt-pocock-teach': {
@@ -544,6 +581,8 @@ export const MATT_ZH = {
       { label: '学习记录如 ADR', explanation: '持续校准难度边界，杜绝重复讲已懂内容。' },
       { label: '反流畅感幻觉', explanation: '用主动回忆和实操代替“看顺眼了”。' },
     ],
+    tags: ['深度学习', '互动课程', '主动回忆', '知识巩固'],
+    originNote: '改编自 mattpocock/skills/skills/productivity/teach/SKILL.md。',
   },
 
   'matt-pocock-to-questionnaire': {
@@ -571,6 +610,8 @@ export const MATT_ZH = {
       { label: '最重要题置顶', explanation: '就算对方只答前三条也能解开最核心阻塞。' },
       { label: '一段话冷启动背景', explanation: '兼顾清晰度与阅读尊重。' },
     ],
+    tags: ['异步问卷', '需求发现', '信息补齐'],
+    originNote: '改编自 mattpocock/skills/skills/productivity/to-questionnaire/SKILL.md。',
   },
 
   'matt-pocock-writing-for-agents': {
@@ -595,6 +636,8 @@ export const MATT_ZH = {
       { label: '穷尽完成判据', explanation: '抵抗后续步骤带来的仓促收工冲动。' },
       { label: '领路词锚定', explanation: '借用预训练概念压缩指令 Token 同时稳住行为。' },
     ],
+    tags: ['技能编写', '渐进披露', '完成判据', '低方差'],
+    originNote: '改编自 mattpocock/skills/skills/productivity/writing-for-agents/SKILL.md。',
   },
 
   'matt-pocock-git-guardrails': {
@@ -624,6 +667,8 @@ export const MATT_ZH = {
       { label: '退出码 2 协议', explanation: '将明确拦截理由回传给 Agent 引导其改走安全路径。' },
       { label: '正反双向自测', explanation: '同时验证“挡住危险”和“放行正常命令”。' },
     ],
+    tags: ['安全护栏', '硬拦截', '前置钩子'],
+    originNote: '改编自 mattpocock/skills/skills/misc/git-guardrails-claude-code/SKILL.md。',
   },
 
   'matt-pocock-perfect-docs': {
@@ -650,6 +695,8 @@ export const MATT_ZH = {
       { label: '无环学习曲线', explanation: '消灭令初学者发懵的提前剧透术语。' },
       { label: '三大板块解耦', explanation: '避免概念长文、操作指南与 API 参考混成大杂烩。' },
     ],
+    tags: ['文档架构', '唯一归属', '学习图', '覆盖审计'],
+    originNote: '改编自 mattpocock/skills/skills/in-progress/perfect-docs/SKILL.md。',
   },
 
   'matt-pocock-software-factory': {
@@ -677,6 +724,8 @@ export const MATT_ZH = {
       { label: '买服务、写任务', explanation: '把精力放在独有工作流逻辑上，不重复造看板轮子。' },
       { label: '节流渐进放量', explanation: '刹车建立信任前绝不全量放开并发轰炸评审者。' },
     ],
+    tags: ['软件工厂', '自动化', '三道刹车', '限流发布'],
+    originNote: '改编自 mattpocock/skills/skills/in-progress/software-factory/SKILL.md。',
   },
 
   'matt-shumer-unslop-writing': {
@@ -707,6 +756,8 @@ export const MATT_ZH = {
       { label: '打破模板骨架', explanation: '拆掉“大背景 → 三段论 → 总结升华”的僵化结构。' },
       { label: '具体人类语感', explanation: '鼓励多变开篇和笃定表达，远离全网平均腔。' },
     ],
+    tags: ['反AI腔', '写作润色', '去套话'],
+    originNote: '改编自 mshumer/unslop/profiles/writing.md（基于 100 份样本生成）。',
   },
 
   'matt-shumer-unslop-react-design': {
@@ -740,6 +791,8 @@ export const MATT_ZH = {
       { label: '视觉与文案联动去油', explanation: '同步清掉发光球 CSS 与编造的虚假背书数字。' },
       { label: '领域刻板印象预警', explanation: '点破开发工具/医疗/企业软件的惯性配色反射。' },
     ],
+    tags: ['反套路', '前端审美', '落地页设计'],
+    originNote: '改编自 mshumer/unslop/profiles/react-design.md（基于 20 份 HTML/截图样本生成）。',
   },
 
   'matt-shumer-autonomous-researcher': {
@@ -769,5 +822,7 @@ export const MATT_ZH = {
       { label: '可证伪实证闭环', explanation: '强制设立基线并真实跑出日志才采信结论。' },
       { label: '基于日志写报告', explanation: '严禁编造漂亮指标，每项数字溯源到运行记录。' },
     ],
+    tags: ['自主科研', '多代理实验', '假设验证', '基准测试'],
+    originNote: '改编自 mshumer/autonomous-researcher/orchestrator.py 与 agent.py。',
   },
 };

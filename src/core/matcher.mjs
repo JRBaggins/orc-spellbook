@@ -166,7 +166,7 @@ function inferPreferredCategories(concepts) {
 const PROMPT_DOC_CACHE = new WeakMap();
 
 function getCachedPromptDoc(p) {
-  const sig = `${p.title || ''}\0${p.summary || ''}\0${p.prompt?.length || 0}\0${p.whenToUse || ''}\0${Array.isArray(p.tags) ? p.tags.join(',') : ''}`;
+  const sig = `${p.title || ''}\0${p.author || ''}\0${p.authorHandle || ''}\0${p.summary || ''}\0${p.whenToUse || ''}\0${p.category || ''}\0${p.sourceId || ''}\0${p.prompt?.length || 0}\0${Array.isArray(p.tags) ? p.tags.join(',') : ''}`;
   const cached = p && typeof p === 'object' ? PROMPT_DOC_CACHE.get(p) : null;
   if (cached && cached.sig === sig) return cached.doc;
   const raw = buildDocText(p);

@@ -27,6 +27,8 @@ export const ANTHROPIC_DOCS_ZH = {
       { label: '补充隐藏上下文', explanation: '注入部署架构、安全红线等代码文件里读不到的关键背景。' },
       { label: '可执行验证门禁', explanation: '用确定性 pass/fail 阻止模型“看起来完成了”就提前停下。' },
     ],
+    tags: ['结果导向', '验证闭环', '官方'],
+    originNote: '提炼自 Anthropic Claude Code 官方提示词最佳实践。',
   },
   'cc-docs-explore-plan-implement': {
     title: '探索 → 规划 → 实现 → 验证四步法',
@@ -57,6 +59,8 @@ export const ANTHROPIC_DOCS_ZH = {
       { label: '人工审批检查点', explanation: '把架构决策权留在人手里，把阅读负担交给 Agent。' },
       { label: '精确文件引用', explanation: '逼迫方案建立在真实阅读过的代码之上。' },
     ],
+    tags: ['规划模式', '四步法', '官方'],
+    originNote: '源自 Anthropic 官方推荐的 Explore-Plan-Code-Commit 工作流。',
   },
   'cc-docs-xml-few-shot': {
     title: 'XML 分隔上下文 + Few-Shot 示例',
@@ -106,6 +110,8 @@ export const ANTHROPIC_DOCS_ZH = {
       { label: '多样化示例', explanation: '2-3 组示例对格式与边界的锁定效果远胜长篇规则文字。' },
       { label: '安全拒答出口', explanation: '明确允许“信息不足”，显著降低脑补幻觉。' },
     ],
+    tags: ['XML', '示例学习', '结构化'],
+    originNote: 'Anthropic 官方平台文档：XML 标签与多示例提示。',
   },
   'cc-docs-positive-framing-effort': {
     title: '正向表达 + 推理强度校准',
@@ -136,6 +142,8 @@ export const ANTHROPIC_DOCS_ZH = {
       { label: '档位校准', explanation: '让 Token 与思考时间严格匹配任务复杂度。' },
       { label: '交付前自检', explanation: '确保格式规则落在最终正文里。' },
     ],
+    tags: ['正向表达', '推理强度'],
+    originNote: '源自 Anthropic 官方文档“告诉 Claude 做什么而非不要做什么”。',
   },
   'cc-docs-claude-md-blueprint': {
     title: '精简 CLAUDE.md 上下文卫生蓝图',
@@ -156,6 +164,8 @@ export const ANTHROPIC_DOCS_ZH = {
       { label: '只留不可猜测事实', explanation: '把上下文预算集中在精确命令与真正会踩雷的不变量上。' },
       { label: '依据溯源', explanation: '确保每条规则贴合当前仓库而非模板空话。' },
     ],
+    tags: ['上下文卫生', '仓库指令'],
+    originNote: '符合 Anthropic 官方 CLAUDE.md 记忆与上下文卫生文档。',
   },
   'cc-skill-frontend-design': {
     title: 'Frontend Design 工作室级反模板设计',
@@ -190,6 +200,8 @@ export const ANTHROPIC_DOCS_ZH = {
       { label: '具象 AI 味清单', explanation: '直指最常见的五类生成式页面套路，同时尊重用户明确指定的风格。' },
       { label: '主动语态交互文案', explanation: '把按钮文案、空状态与报错视作设计本体而非占位装饰。' },
     ],
+    tags: ['前端设计', '反模板', '排版美学', '官方技能'],
+    originNote: '提炼自 anthropics/skills 官方仓库 skills/frontend-design/SKILL.md。',
   },
   'cc-skill-canvas-design': {
     title: 'Canvas 视觉哲学与海报级艺术创作',
@@ -227,6 +239,8 @@ export const ANTHROPIC_DOCS_ZH = {
       { label: '90/10 视觉文字比', explanation: '守住纯艺术创作底线，避免变成“加了装饰框的文档”。' },
       { label: '减法终修指令', explanation: '抑制模型润色时越加越满的惯性。' },
     ],
+    tags: ['海报设计', '视觉哲学', '艺术指导', '官方技能'],
+    originNote: '提炼自 anthropics/skills 官方仓库 skills/canvas-design/SKILL.md。',
   },
   'cc-skill-algorithmic-art': {
     title: 'Algorithmic Art 参数化生成艺术（p5.js）',
@@ -258,6 +272,8 @@ export const ANTHROPIC_DOCS_ZH = {
       { label: 'Art Blocks 确定性', explanation: '强制 randomSeed/noiseSeed 让每个惊艳画面都可复现分享。' },
       { label: '属性级滑块', explanation: '开放连续物理/数学维度，而非写死几个切换开关。' },
     ],
+    tags: ['生成艺术', '创意编程', '参数化', '官方技能'],
+    originNote: '提炼自 anthropics/skills 官方仓库 skills/algorithmic-art/SKILL.md。',
   },
   'cc-skill-brand-guidelines': {
     title: 'Anthropic 官方品牌视觉规范',
@@ -294,6 +310,8 @@ export const ANTHROPIC_DOCS_ZH = {
       { label: '安全字体回退', explanation: 'Poppins/Lora 搭配 Arial/Georgia，减少环境缺字错位。' },
       { label: '角色限定强调色', explanation: '橘/蓝/绿仅用于非文本图形轮换，避免正文花哨难读。' },
     ],
+    tags: ['品牌规范', '配色系统', '字体搭配', '官方技能'],
+    originNote: '提炼自 anthropics/skills 官方仓库 skills/brand-guidelines/SKILL.md。',
   },
   'cc-skill-claude-api': {
     title: 'Claude API 开发与防过时 API 漂移护栏',
@@ -325,6 +343,8 @@ export const ANTHROPIC_DOCS_ZH = {
       { label: '最简载体阶梯', explanation: '防止能用单次结构化调用解决的需求被过度做成复杂 Agent。' },
       { label: '验证而非猜测', explanation: '强制官方 SDK、Schema 校验与通过 usage 验证缓存命中。' },
     ],
+    tags: ['官方SDK', '接口防漂移', '自适应思考', '官方技能'],
+    originNote: '提炼自 anthropics/skills 官方仓库 skills/claude-api/SKILL.md。',
   },
   'cc-skill-discernment-nudge': {
     title: '答后审辨轻提示（Discernment Nudge）',
@@ -355,6 +375,8 @@ A few things worth a second look:
       { label: '克制静默边界', explanation: '代码、查词及用户已在审查模式下绝不画蛇添足。' },
       { label: '具体可复用问句', explanation: '必须锚定回答里的具体数字或假设，短小到一眼扫完。' },
     ],
+    tags: ['审辨思维', '事实核验', '假设追问', '官方技能'],
+    originNote: '提炼自 anthropics/skills 官方仓库 skills/discernment-nudge/SKILL.md。',
   },
   'cc-skill-doc-coauthoring': {
     title: '三阶段文档共创 + 盲读者测试',
@@ -385,6 +407,8 @@ A few things worth a second look:
       { label: '编号筛选快循环', explanation: '让人类用“留 1/4/7”高速掌舵方向，而非逐段手改。' },
       { label: '零上下文盲测', explanation: '揪出作者习以为常、但新读者必卡壳的隐含假设。' },
     ],
+    tags: ['文档共创', '技术规范', '盲读者测试', '官方技能'],
+    originNote: '提炼自 anthropics/skills 官方仓库 skills/doc-coauthoring/SKILL.md。',
   },
   'cc-skill-mcp-builder': {
     title: 'MCP Server 开发与 10 题评估构建指南',
@@ -422,6 +446,8 @@ A few things worth a second look:
       { label: '面向 Agent 上下文设计', explanation: '分页、过滤与可行动报错比生搬 REST 接口更关键。' },
       { label: '只读多跳评估集', explanation: '检验真实 Agent 能否发现并组合工具完成复杂查询。' },
     ],
+    tags: ['MCP服务', '工具开发', '评估集', '官方技能'],
+    originNote: '提炼自 anthropics/skills 官方仓库 skills/mcp-builder/SKILL.md。',
   },
   'cc-skill-skill-creator': {
     title: 'Skill 创造器与对照评估基准环',
@@ -447,6 +473,8 @@ A few things worth a second look:
       { label: '防漏触发描述', explanation: '把具体触发意图塞进 description 对冲模型“少触发倾向”。' },
       { label: '双跑对照基准', explanation: '剥离底座模型本身能力，实证技能是否真带来增益。' },
     ],
+    tags: ['技能开发', '评估基准', '渐进披露', '官方技能'],
+    originNote: '提炼自 anthropics/skills 官方仓库 skills/skill-creator/SKILL.md。',
   },
   'cc-skill-theme-factory': {
     title: 'Theme Factory 主题色板与字体工厂',
@@ -482,6 +510,8 @@ A few things worth a second look:
       { label: '确认后执行门禁', explanation: '防止审美方向没对齐就白跑整份演示稿换肤。' },
       { label: '自定义出口', explanation: '预设不贴合领域时可就地派生专属主题。' },
     ],
+    tags: ['主题换肤', '色板方案', '演示稿', '官方技能'],
+    originNote: '提炼自 anthropics/skills 官方仓库 skills/theme-factory/SKILL.md。',
   },
   'cc-skill-web-artifacts-builder': {
     title: '多组件 React Artifact 单文件打包构建',
@@ -512,6 +542,8 @@ A few things worth a second look:
       { label: '单文件零依赖分发', explanation: 'html-inline 内联后双击即可打开，不依赖本地开发服务。' },
       { label: '反套路视觉底线', explanation: '明确规避紫渐变、居中堆砌与默认 Inter 模板味。' },
     ],
+    tags: ['交互原型', '组件打包', '单文件交付', '官方技能'],
+    originNote: '提炼自 anthropics/skills 官方仓库 skills/web-artifacts-builder/SKILL.md。',
   },
   'cc-skill-webapp-testing': {
     title: 'Playwright 先侦察后操作 Web 测试',
@@ -539,6 +571,8 @@ A few things worth a second look:
       { label: '侦察先于点击', explanation: '依据真实渲染结果选选择器，告别脆弱的盲猜测试。' },
       { label: '黑盒脚本省上下文', explanation: '优先 --help 调用封装脚本，避免长工具源码污染上下文。' },
     ],
+    tags: ['浏览器测试', '端到端验收', '页面排障', '官方技能'],
+    originNote: '提炼自 anthropics/skills 官方仓库 skills/webapp-testing/SKILL.md。',
   },
   'cc-skill-docx': {
     title: 'DOCX 生成、修订留痕与可视化 QA',
@@ -569,6 +603,8 @@ A few things worth a second look:
       { label: 'OOXML 避坑大全', explanation: '锁定 DXA 双宽、底纹变黑、碎片 run 等高频静默损坏点。' },
       { label: '渲染图目检闭环', explanation: '把看不见的 XML 错位转成肉眼可查的页面图片。' },
     ],
+    tags: ['Word文档', '修订留痕', '排版验收', '官方技能'],
+    originNote: '提炼自 anthropics/skills 官方仓库 skills/docx/SKILL.md。',
   },
   'cc-skill-pdf': {
     title: 'PDF 抽取、编辑与 ReportLab 生成指南',
@@ -596,6 +632,8 @@ A few things worth a second look:
       { label: '防黑块上下标', explanation: '提前消除 ReportLab 最经典的字体缺字渲染缺陷。' },
       { label: '核验后交付', explanation: '防止多栏错乱或截断的页面直接发给用户。' },
     ],
+    tags: ['PDF处理', '表格抽取', '文档生成', '官方技能'],
+    originNote: '提炼自 anthropics/skills 官方仓库 skills/pdf/SKILL.md。',
   },
   'cc-skill-pptx': {
     title: '结构化 PPTX 演示稿与防损坏 QA',
@@ -626,6 +664,8 @@ pptxgenjs 致命暗坑：
       { label: '可编辑母版架构', explanation: '交付真正可全局换肤、可拖改的原生 PPT 而非死图堆叠。' },
       { label: '三重质检闭环', explanation: '同时验证残留占位符、底层 XML 合法性与真实渲染画面。' },
     ],
+    tags: ['演示文稿', '母版排版', '质量验收', '官方技能'],
+    originNote: '提炼自 anthropics/skills 官方仓库 skills/pptx/SKILL.md。',
   },
   'cc-skill-xlsx': {
     title: '活公式 XLSX 电子表格与财务模型构建',
@@ -654,6 +694,8 @@ openpyxl 与格式规范：
       { label: '强制重算写缓存', explanation: '防止 pandas 或预览器读出满屏 None。' },
       { label: '投行级色码规范', explanation: '一眼区分硬编码输入、公式、跨表与跨文件引用。' },
     ],
+    tags: ['电子表格', '活公式', '财务建模', '官方技能'],
+    originNote: '提炼自 anthropics/skills 官方仓库 skills/xlsx/SKILL.md。',
   },
   'cc-skill-internal-comms': {
     title: '内部沟通格式路由器（3P / 周报 / FAQ）',
@@ -686,6 +728,8 @@ openpyxl 与格式规范：
       { label: '防编造占位符', explanation: '缺失责任人或日期统一标 [TBD]，绝不杜撰进度。' },
       { label: '层级颗粒度匹配', explanation: '面向高层突出决策点，面向执行同学突出行动项。' },
     ],
+    tags: ['内部沟通', '周报模板', '事故复盘', '官方技能'],
+    originNote: '提炼自 anthropics/skills 官方仓库 skills/internal-comms/SKILL.md。',
   },
 };
 

@@ -145,4 +145,26 @@ test('matchRelatedPrompts finds Li Jigang humanities and engineering prompts acc
   matchRelatedPrompts('debug flaky auth test and review diff', catalog, { limit: 5 });
   const elapsed = performance.now() - t0;
   assert.ok(elapsed < 25, `Warm matchRelatedPrompts across ${catalog.length} prompts took ${elapsed.toFixed(1)}ms`);
+
+  // Verify WeakMap cache invalidates when author, authorHandle, category, or sourceId mutate.
+  const mutable = {
+    id: 'mut-test',
+    title: 'Alpha Helper',
+    author: 'UnicornDev',
+    authorHandle: '@unicorndev',
+    summary: 'Simple helper',
+    whenToUse: 'Testing',
+    category: 'build-code',
+    sourceId: 'custom',
+    tags: ['alpha'],
+    prompt: 'Run check',
+  };
+  assert.equal(matchRelatedPrompts('unicorndev', [mutable]).length, 1);
+  mutable.author = 'OtherAuthor';
+  mutable.authorHandle = '@other';
+  assert.equal(matchRelatedPrompts('unicorndev', [mutable]).length, 0);
+  assert.equal(matchRelatedPrompts('otherauthor', [mutable]).length, 1);
+  mutable.category = 'frontend-ui';
+  mutable.sourceId = 'addy-osmani';
+  assert.equal(matchRelatedPrompts('addy', [mutable]).length, 1);
 });

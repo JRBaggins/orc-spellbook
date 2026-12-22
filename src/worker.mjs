@@ -289,7 +289,166 @@ export async function startWorker(
     return { ok: true, value: normalizeIdList(res.value, MAX_CUSTOM_PROMPTS) };
   }
 
+  let migrationDone = false;
+  let activeMigration = null;
+  let migrationWarnings = [];
+
+  async function runCustomIdMigration() {
+    const idxRes = await readCustomIndexStrict();
+    if (!idxRes.ok) return { ok: false, error: idxRes.error, migrated: [], warnings: [] };
+    const colliding = idxRes.value.filter((id) => RESERVED_BUILTIN_IDS.has(id));
+    if (colliding.length === 0) {
+      migrationDone = true;
+      return { ok: true, migrated: [], warnings: [] };
+    }
+
+    const usedIds = new Set(idxRes.value);
+    const idMap = new Map();
+    const dangling = new Set();
+    const localWarnings = [];
+    let failedAny = false;
+    let nextIndex = [...idxRes.value];
+
+    for (const oldId of colliding) {
+      const entryRes = await readStorageStrict(customPromptKey(oldId), null);
+      if (!entryRes.ok) {
+        failedAny = true;
+        localWarnings.push(`Could not migrate custom prompt "${oldId}" (${entryRes.error}).`);
+        continue;
+      }
+      if (entryRes.value === null) {
+        dangling.add(oldId);
+        continue;
+      }
+      const rawCheck = validatePrompt(entryRes.value, {
+        defaultSourceId: 'custom',
+        origin: 'custom',
+        reservedIds: null,
+      });
+      if (!rawCheck.ok) {
+        localWarnings.push(`Skipped migrating invalid custom prompt "${oldId}" (${rawCheck.error}).`);
+        continue;
+      }
+
+      const baseRaw = `custom-${oldId}`.slice(0, 56).replace(/-+$/, '');
+      const baseNorm = normalizePromptId(baseRaw);
+      const base = baseNorm.ok ? baseNorm.value : 'custom-migrated';
+      let newId = base;
+      let suffix = 2;
+      while (usedIds.has(newId) || RESERVED_BUILTIN_IDS.has(newId) || newId.startsWith('pack--')) {
+        const tag = `-${suffix++}`;
+        newId = `${base.slice(0, Math.max(1, 64 - tag.length)).replace(/-+$/, '')}${tag}`;
+      }
+
+      const migratedCheck = validatePrompt(
+        { ...entryRes.value, id: newId },
+        { defaultSourceId: 'custom', origin: 'custom', reservedIds: RESERVED_BUILTIN_IDS },
+      );
+      if (!migratedCheck.ok) {
+        failedAny = true;
+        localWarnings.push(`Could not validate migrated prompt "${oldId}" -> "${newId}" (${migratedCheck.error}).`);
+        continue;
+      }
+
+      const writeNew = await writeStorageStrict(customPromptKey(newId), migratedCheck.prompt);
+      if (!writeNew.ok) {
+        failedAny = true;
+        localWarnings.push(`Could not write migrated prompt "${oldId}" -> "${newId}" (${writeNew.error}).`);
+        continue;
+      }
+
+      idMap.set(oldId, newId);
+      usedIds.add(newId);
+      nextIndex = nextIndex.map((x) => (x === oldId ? newId : x));
+    }
+
+    if (dangling.size > 0) {
+      nextIndex = nextIndex.filter((x) => !dangling.has(x));
+    }
+
+    if (idMap.size > 0 || dangling.size > 0) {
+      const idxWrite = await writeStorageStrict(STORAGE_KEYS.customIndex, nextIndex);
+      if (!idxWrite.ok) {
+        failedAny = true;
+        localWarnings.push(`Failed updating custom prompt index during ID migration (${idxWrite.error}).`);
+        return { ok: false, error: idxWrite.error, migrated: [], warnings: localWarnings };
+      }
+      for (const oldId of idMap.keys()) {
+        await deleteStorageStrict(customPromptKey(oldId));
+      }
+    }
+
+    if (idMap.size > 0) {
+      const favRes = await readFavoritesStrict();
+      if (favRes.ok) {
+        const seenFav = new Set();
+        const nextFav = [];
+        let favChanged = false;
+        for (const f of favRes.value) {
+          const mapped = idMap.get(f) || f;
+          if (mapped !== f) favChanged = true;
+          if (!seenFav.has(mapped)) {
+            seenFav.add(mapped);
+            nextFav.push(mapped);
+          }
+        }
+        if (favChanged) {
+          const fw = await writeStorageStrict(STORAGE_KEYS.favorites, nextFav);
+          if (!fw.ok) localWarnings.push(`Migrated custom IDs, but failed updating favorites (${fw.error}).`);
+        }
+      }
+
+      const recRes = await readRecentsStrict();
+      if (recRes.ok) {
+        const seenRec = new Set();
+        const nextRec = [];
+        let recChanged = false;
+        for (const r of recRes.value) {
+          const mapped = idMap.get(r.id) || r.id;
+          if (mapped !== r.id) recChanged = true;
+          const k = `${mapped}\0${r.action}`;
+          if (!seenRec.has(k)) {
+            seenRec.add(k);
+            nextRec.push(mapped === r.id ? r : { ...r, id: mapped });
+          }
+        }
+        if (recChanged) {
+          const rw = await writeStorageStrict(STORAGE_KEYS.recents, nextRec.slice(0, MAX_RECENTS));
+          if (!rw.ok) localWarnings.push(`Migrated custom IDs, but failed updating recents (${rw.error}).`);
+        }
+      }
+
+      const pairs = [...idMap.entries()].slice(0, 5).map(([a, b]) => `"${a}" -> "${b}"`).join(', ');
+      const suffix = idMap.size > 5 ? ` (+${idMap.size - 5} more)` : '';
+      localWarnings.unshift(
+        `Migrated ${idMap.size} custom prompt ID${idMap.size === 1 ? '' : 's'} colliding with built-in catalog (${pairs}${suffix}).`,
+      );
+    }
+
+    if (localWarnings.length > 0) {
+      const seenW = new Set(migrationWarnings);
+      migrationWarnings = [...migrationWarnings, ...localWarnings.filter((w) => !seenW.has(w))];
+    }
+    if (!failedAny) migrationDone = true;
+    return {
+      ok: !failedAny,
+      migrated: [...idMap.entries()].map(([from, to]) => ({ from, to })),
+      warnings: localWarnings,
+    };
+  }
+
+  async function ensureCustomIdMigration() {
+    if (migrationDone) return { ok: true, warnings: migrationWarnings };
+    if (!activeMigration) {
+      activeMigration = runCustomIdMigration().finally(() => {
+        activeMigration = null;
+      });
+    }
+    return activeMigration;
+  }
+
   async function readCustomPromptsStrict() {
+    await ensureCustomIdMigration();
     const idxRes = await readCustomIndexStrict();
     if (!idxRes.ok) return idxRes;
     const prompts = [];
@@ -491,6 +650,7 @@ export async function startWorker(
   }
 
   async function buildBootstrap({ forceSettings = false } = {}) {
+    await ensureCustomIdMigration();
     const cfg = await readSettings(forceSettings);
     const [customRes, favRes, recRes, packResult, targetState] = await Promise.all([
       readCustomPromptsStrict(),
@@ -537,7 +697,7 @@ export async function startWorker(
       customStorageUnavailable: !customRes.ok,
       packPrompts: filteredPack,
       packTotal,
-      packWarnings: [...(packResult.warnings || []), ...storageWarnings],
+      packWarnings: [...migrationWarnings, ...(packResult.warnings || []), ...storageWarnings],
       packMeta: packResult.meta || null,
       favorites: favRes.ok ? favRes.value : [],
       recents: recRes.ok ? recRes.value : [],
@@ -555,6 +715,7 @@ export async function startWorker(
   }
 
   async function handleListPromptsPage(input = {}) {
+    await ensureCustomIdMigration();
     const source = input?.source === 'pack' ? 'pack' : 'custom';
     const offset = Math.max(0, Math.floor(Number(input?.offset) || 0));
     const limit = Math.max(1, Math.min(50, Math.floor(Number(input?.limit) || 20)));
@@ -786,6 +947,7 @@ export async function startWorker(
   }
 
   async function handleSaveCustomPrompt(input = {}) {
+    await ensureCustomIdMigration();
     const mode = input?.mode === 'create' || input?.mode === 'edit' ? input.mode : 'upsert';
     const rawId = typeof input?.id === 'string' ? input.id.trim() : '';
 
@@ -891,6 +1053,7 @@ export async function startWorker(
   }
 
   async function handleDeleteCustomPrompt(input = {}) {
+    await ensureCustomIdMigration();
     const id = typeof input?.id === 'string' ? input.id.trim() : '';
     if (!id) return { ok: false, error: 'missing_id' };
     if (id.length > 96) return { ok: false, error: 'invalid_id' };
@@ -954,6 +1117,7 @@ export async function startWorker(
   }
 
   async function handleToggleFavorite(input = {}) {
+    await ensureCustomIdMigration();
     const rawId = typeof input?.id === 'string' ? input.id.trim() : '';
     if (!rawId) return { ok: false, error: 'missing_id' };
     if (rawId.length > 96) return { ok: false, error: 'invalid_id' };
@@ -970,6 +1134,7 @@ export async function startWorker(
   }
 
   async function handleImportPack(input = {}) {
+    await ensureCustomIdMigration();
     const rawPack = input?.pack;
     let packBytes = 0;
     try {

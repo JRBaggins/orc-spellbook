@@ -70,7 +70,7 @@ export const LIU_XIAOPAI_ZH = {
       { label: '写代码前先找流量', explanation: '贯彻 Idea-To-Business 方法：第一天就把 SEO 意图和构建难度绑定。' },
       { label: '明确 Go/Pivot/Kill', explanation: '逼出果断决策，终结漫长空想。' },
     ],
-    originNote: '提炼自刘小排公开的 Idea-To-Business 需求验证思路（非仓库原文）。',
+    originNote: '社区综合整理自刘小排公开分享的 Idea-To-Business 需求验证工作流（附其官方启动套件仓库作为作者参考链接，非仓库原文文件）。',
     tags: ['刘小排', '需求验证', 'SEO', '出海'],
   },
   'lxp-mvp-48h-slicer': {
@@ -101,7 +101,7 @@ export const LIU_XIAOPAI_ZH = {
       { label: '显式砍单列表', explanation: '明确写出不做什么，避免 AI 编码速度太快反而滑向过度工程。' },
       { label: '分时段验收点', explanation: '用硬时间块和检查项取代拖延无期的路线图。' },
     ],
-    originNote: '提炼自刘小排公开的独立开发极速 MVP 实践（非仓库原文）。',
+    originNote: '社区综合整理自刘小排公开分享的独立开发者极速 MVP 工作流（附其官方启动套件仓库作为作者参考链接，非仓库原文文件）。',
     tags: ['刘小排', 'MVP', '范围裁剪', '独立开发'],
   },
   'lxp-seo-landing-matrix': {
@@ -129,7 +129,7 @@ export const LIU_XIAOPAI_ZH = {
       { label: '消除关键词内耗', explanation: '先锁定一页一意图，再写 Next.js 动态路由模板。' },
       { label: '技术元数据直达代码', explanation: '把内容矩阵和 App Router 元数据、JSON-LD 一次配齐。' },
     ],
-    originNote: '提炼自刘小排公开分享的出海 SaaS SEO 增长框架（非仓库原文）。',
+    originNote: '社区综合整理自刘小排公开分享的出海 SaaS SEO 工作流（附其官方启动套件仓库作为作者参考链接，非仓库原文文件）。',
     tags: ['刘小排', 'SEO', '落地页矩阵', 'Next.js'],
   },
   'lxp-creem-webhook-billing': {
@@ -192,7 +192,7 @@ export const LIU_XIAOPAI_ZH = {
       { label: '可直粘启动指令', explanation: '省去每个终端重复交代背景的摩擦。' },
       { label: '创始人退居总指挥', explanation: '把产能瓶颈从写代码转移到产品判断与快速验收。' },
     ],
-    originNote: '提炼自刘小排公开分享的多终端并行 Claude Code 工作流（非仓库原文）。',
+    originNote: '社区综合整理自刘小排公开分享的多终端并行 Claude Code 工作流（附其官方启动套件仓库作为作者参考链接，非仓库原文文件）。',
     tags: ['刘小排', 'Claude Code', '并行', 'Worktree'],
   },
   'lxp-token-for-time-batch': {
@@ -224,7 +224,7 @@ export const LIU_XIAOPAI_ZH = {
       { label: '先验首件再放量', explanation: '用确定性校验器兜住批量产出下限。' },
       { label: '异常隔离 + 晨间简报', explanation: '早起喝杯咖啡只看例外项，不用盯屏幕刷日志。' },
     ],
-    originNote: '提炼自刘小排公开谈及的“用 Token 换时间”批处理自动化理念（非仓库原文）。',
+    originNote: '社区综合整理自刘小排公开谈及的“用 Token 换时间”自动化风格（附其官方启动套件仓库作为作者参考链接，非仓库原文文件）。',
     tags: ['刘小排', '批处理', '自动化', '效率'],
   },
   'lxp-competitor-wedge-teardown': {
@@ -253,7 +253,7 @@ export const LIU_XIAOPAI_ZH = {
       { label: '死锁单一锋利切口', explanation: '杜绝五个平淡卖点互相稀释注意力。' },
       { label: '反抄袭压力测试', explanation: '区分真利基与巨头一周就能抄平的小功能。' },
     ],
-    originNote: '提炼自刘小排公开的 Idea-To-Business 竞品调研方法（非仓库原文）。',
+    originNote: '社区综合整理自刘小排公开分享的 Idea-To-Business 市场分析工作流（附其官方启动套件仓库作为作者参考链接，非仓库原文文件）。',
     tags: ['刘小排', '竞品拆解', '定位', 'SaaS'],
   },
   'lxp-saas-landing-copy': {
@@ -312,7 +312,7 @@ export const LIU_XIAOPAI_ZH = {
       { label: '德法膨胀压力测试', explanation: '提前抓出英语放得下但德语撑爆导航栏的隐形破版。' },
       { label: '脚本化防漏键', explanation: '把多语言检查固化为确定性自动化门禁。' },
     ],
-    originNote: '提炼自刘小排公开的出海多语言 SaaS 上线规范（非仓库原文）。',
+    originNote: '社区综合整理自刘小排公开分享的多语言出海 SaaS 上线实践（附其官方启动套件仓库作为作者参考链接，非仓库原文文件）。',
     tags: ['刘小排', 'i18n', '多语言', 'Next.js', 'SEO'],
   },
   'lxp-noncoder-error-triage': {
@@ -343,7 +343,7 @@ export const LIU_XIAOPAI_ZH = {
       { label: '代码+后台双路径', explanation: '覆盖独立开发最常见的 Vercel/Supabase/Creem 控制台误配置。' },
       { label: '沉淀为 CLAUDE.md', explanation: '每踩一次坑就长一条永久记忆护栏。' },
     ],
-    originNote: '提炼自刘小排面向编程小白的 AI 排障指导思路（非仓库原文）。',
+    originNote: '社区综合整理自刘小排公开分享的新手友好 AI 排障指导（附其官方启动套件仓库作为作者参考链接，非仓库原文文件）。',
     tags: ['刘小排', '排障', '非程序员', 'Supabase', 'Vercel'],
   },
   'lxp-prelaunch-auth-smoke': {
@@ -436,7 +436,7 @@ export const LIU_XIAOPAI_ZH = {
       { label: '社区反硬广策略', explanation: '用问题复盘和实测对比代替链接倾倒，避免吃封禁。' },
       { label: '第 14 天数据收口', explanation: '把流量表现直接回流到文案、定价或产品体验优化。' },
     ],
-    originNote: '提炼自刘小排公开的 Idea-To-Business 出海冷启动分发打法（非仓库原文）。',
+    originNote: '社区综合整理自刘小排公开分享的 Idea-To-Business 上线与增长工作流（附其官方启动套件仓库作为作者参考链接，非仓库原文文件）。',
     tags: ['刘小排', '冷启动', '分发', '出海增长'],
   },
 };

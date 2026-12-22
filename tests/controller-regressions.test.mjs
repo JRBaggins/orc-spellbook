@@ -5,6 +5,7 @@ import test from 'node:test';
 import { BUILTIN_PROMPTS } from '../src/data/catalog.mjs';
 import { validatePrompt } from '../src/data/schema.mjs';
 import { startWorker } from '../src/worker.mjs';
+import { ZH_SAMPLES } from './fixtures/bilingual-samples-zh.mjs';
 import { makeBootstrap, mountController } from './helpers/mini-dom.mjs';
 
 function makeCustom(id, body = 'original {{x}}', title = id) {
@@ -407,3 +408,114 @@ for (const mode of ['panel', 'tab']) {
     }
   });
 }
+
+test('zh-CN library search finds legacy Chinese keyword tags across expanded catalog', async () => {
+  const boot = makeBootstrap();
+  boot.settings.language = 'zh-CN';
+  const ctx = await mountController({
+    mode: 'tab',
+    locale: 'zh-CN',
+    handler: async (name) => (name === 'atlas.bootstrap' ? boot : { ok: true }),
+  });
+  try {
+    ctx.click('[data-tab="library"]');
+    for (const term of ZH_SAMPLES.legacyZhSearchTerms) {
+      ctx.input('#library-search', term);
+      const count = ctx.document.querySelectorAll('#library-results .prompt-card').length;
+      assert.ok(count >= 1, `Expected >=1 zh-CN hit for legacy keyword, got ${count}`);
+    }
+  } finally {
+    ctx.cleanup();
+  }
+});
+
+test('direct source links appear on library cards, related rail, and inspector header and invoke openExternal', async () => {
+  const ctx = await mountController({
+    mode: 'tab',
+    handler: async (name) => (name === 'atlas.bootstrap' ? makeBootstrap() : { ok: true }),
+  });
+  try {
+    ctx.input('#studio-draft', 'claude code insights session facets extraction');
+    const relLink = ctx.document.querySelector('#related-rail [data-open-url]');
+    assert.ok(relLink, 'Expected direct source link inside Studio Matching Patterns');
+    ctx.click('#related-rail [data-open-url]');
+    await ctx.flush();
+    assert.equal(ctx.openedUrls.length, 1);
+
+    ctx.click('[data-tab="library"]');
+    const cardLink = ctx.document.querySelector('#library-results .prompt-card [data-open-url]');
+    const headLink = ctx.document.querySelector('#inspector-dock .drawer-head [data-open-url]');
+    assert.ok(cardLink, 'Expected direct source link on Library card');
+    assert.ok(headLink, 'Expected direct source link in Inspector header');
+    ctx.click('#library-results .prompt-card [data-open-url]');
+    await ctx.flush();
+    ctx.click('#inspector-dock .drawer-head [data-open-url]');
+    await ctx.flush();
+    assert.equal(ctx.openedUrls.length, 3);
+    assert.ok(ctx.openedUrls.every((u) => /^https?:\/\//.test(u)));
+  } finally {
+    ctx.cleanup();
+  }
+});
+
+test('deep-search selection stays visible after clearing search and Show More restores keyboard focus', async () => {
+  const ctx = await mountController({
+    mode: 'tab',
+    handler: async (name) => (name === 'atlas.bootstrap' ? makeBootstrap() : { ok: true }),
+  });
+  try {
+    ctx.click('[data-tab="library"]');
+    const beforeCards = ctx.document.querySelectorAll('#library-results .prompt-card').length;
+    assert.equal(beforeCards, 60);
+
+    // Show More moves focus to the first newly revealed card title button
+    const showMore = ctx.document.querySelector('[data-action="show-more-library"]');
+    assert.ok(showMore);
+    showMore.focus();
+    ctx.click('[data-action="show-more-library"]');
+    const active = ctx.document.activeElement;
+    const afterCards = [...ctx.document.querySelectorAll('#library-results .prompt-card')];
+    assert.equal(afterCards.length, 120);
+    assert.equal(active, afterCards[60].querySelector('.prompt-card-title-btn'));
+
+    // Search a deep item (> index 200), clear search -> selected card remains visible in DOM
+    ctx.input('#library-search', 'raphael');
+    const raphaelCard = ctx.document.querySelector('#library-results .prompt-card');
+    assert.ok(raphaelCard);
+    const raphaelId = raphaelCard.dataset.cardId;
+    ctx.click(`[data-open-prompt="${raphaelId}"]`);
+    ctx.input('#library-search', '');
+    const selected = ctx.document.querySelector(`#library-results .prompt-card.selected[data-card-id="${raphaelId}"]`);
+    assert.ok(selected, 'Selected prompt card should remain visible after clearing search');
+  } finally {
+    ctx.cleanup();
+  }
+});
+
+test('loading more pack prompts expands libraryVisibleLimit so new pack cards render immediately', async () => {
+  const packAll = Array.from({ length: 80 }, (_, i) =>
+    validatePrompt({ id: `pack--item-${i}`, title: `Pack Item ${i}`, prompt: `Body ${i}`, category: 'build-code' }, { origin: 'pack' }).prompt
+  );
+  const boot = makeBootstrap();
+  boot.packPrompts = packAll.slice(0, 60);
+  boot.packTotal = 80;
+  const ctx = await mountController({
+    mode: 'tab',
+    handler: async (name) => {
+      if (name === 'atlas.bootstrap') return boot;
+      if (name === 'atlas.listPromptsPage') {
+        return { ok: true, source: 'pack', offset: 60, total: 80, revision: 'r1', items: packAll.slice(60, 80), hasMore: false };
+      }
+      return { ok: true };
+    },
+  });
+  try {
+    ctx.click('[data-tab="library"]');
+    assert.ok(ctx.document.querySelector('[data-load-more="pack"]'));
+    ctx.click('[data-load-more="pack"]');
+    await ctx.flush();
+    assert.ok(ctx.document.querySelector('#library-results [data-card-id="pack--item-79"]'));
+  } finally {
+    ctx.cleanup();
+  }
+});

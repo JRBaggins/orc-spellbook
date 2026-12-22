@@ -66,6 +66,8 @@ test('every built-in prompt passes strict schema validation, push cap, and Engli
     assert.ok(raw.anatomy.length >= 2, `${raw.id} needs >=2 anatomy items`);
     assert.ok(raw.bestModels.length >= 1, `${raw.id} needs bestModels`);
     assert.ok(raw.prompt.length <= MAX_TERMINAL_TEXT_CHARS, `${raw.id} exceeds push cap (${raw.prompt.length})`);
+    assert.equal(raw.sourceUrl.includes('github.com/openai/codex/blob/main/'), false, `${raw.id} uses floating Codex main branch URL`);
+    assert.match(raw.sourceUrl, /^https?:\/\//, `${raw.id} missing valid http(s) sourceUrl`);
   }
 
   const enDir = new URL('../src/data/catalog/', import.meta.url);
@@ -80,12 +82,23 @@ test('localized zh-CN catalog overlays every built-in prompt and preserves varia
   const zh = getLocalizedCatalog('zh-CN');
   assert.equal(zh.prompts.length, en.prompts.length);
 
+  const enAgain = getLocalizedCatalog('en');
+  const zhAgain = getLocalizedCatalog('zh-CN');
+  assert.equal(enAgain.prompts.length, en.prompts.length);
+  for (let i = 0; i < en.prompts.length; i++) {
+    assert.equal(enAgain.prompts[i], en.prompts[i], `EN prompt identity not memoized at index ${i}`);
+    assert.equal(zhAgain.prompts[i], zh.prompts[i], `zh-CN prompt identity not memoized at index ${i}`);
+  }
+
   for (let i = 0; i < en.prompts.length; i++) {
     const ep = en.prompts[i];
     const zp = zh.prompts[i];
     assert.equal(zp.id, ep.id);
     assert.match(zp.title, /[\u4e00-\u9fff]/, `${zp.id} title not localized`);
     assert.match(zp.summary, /[\u4e00-\u9fff]/, `${zp.id} summary not localized`);
+    assert.match(zp.originNote, /[\u4e00-\u9fff]/, `${zp.id} originNote missing Han localization`);
+    assert.ok(zp.tags.some((t) => /[\u4e00-\u9fff]/.test(t)), `${zp.id} tags missing Han localization`);
+    assert.ok(zp.tags.length <= 14, `${zp.id} merged tags exceed 14 (${zp.tags.length})`);
     assert.ok(zp.prompt.length <= MAX_TERMINAL_TEXT_CHARS, `${zp.id} zh exceeds push cap (${zp.prompt.length})`);
     assert.deepEqual(extractVariables(zp.prompt).sort(), extractVariables(ep.prompt).sort(), `${zp.id} variable mismatch in zh-CN`);
   }
