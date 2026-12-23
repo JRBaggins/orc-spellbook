@@ -250,9 +250,9 @@ test('worker blocks stale workspace switches, failed focus, null context, blank 
 
     // Workspace context returning null must NOT fall back to previous workspace.
     mock.setReadContextOverride(null);
-    const noCtx = await mock.handlers.get('atlas.push')({ text: 'hi' });
+    const noCtx = await mock.handlers.get('atlas.push')({ text: 'hi', workspaceId: 'ws-1', expectedIsAgent: true });
     assert.equal(noCtx.ok, false);
-    assert.equal(noCtx.error, 'no_target');
+    assert.equal(noCtx.error, 'workspace_changed');
 
     // Unknown workspaceId sharing same displayName/branch as ws-1 must NOT launch on ws-1.
     mock.setReadContextOverride({ workspaceId: 'ws-3', displayName: 'demo-repo', branch: 'main', terminals: [] });
@@ -266,7 +266,7 @@ test('worker blocks stale workspace switches, failed focus, null context, blank 
     mock.setWorkspace('ws-1');
     mock.setFocusOverride(() => ({ focused: false }));
     const sendBefore = mock.calls.filter((c) => c.method === 'terminal.sendText').length;
-    const focusFail = await mock.handlers.get('atlas.push')({ text: 'hi', enter: true });
+    const focusFail = await mock.handlers.get('atlas.push')({ text: 'hi', enter: true, workspaceId: 'ws-1', expectedIsAgent: true });
     assert.equal(focusFail.ok, false);
     assert.equal(focusFail.error, 'focus_failed');
     assert.equal(mock.calls.filter((c) => c.method === 'terminal.sendText').length, sendBefore);
@@ -277,7 +277,7 @@ test('worker blocks stale workspace switches, failed focus, null context, blank 
       mock.events.get('workspace.changed')({ context: { workspaceId: 'ws-2', displayName: 'other-repo', branch: 'feat', terminals: [] } });
       return { focused: true };
     });
-    const staleMidFocus = await mock.handlers.get('atlas.push')({ text: 'hi', enter: true });
+    const staleMidFocus = await mock.handlers.get('atlas.push')({ text: 'hi', enter: true, workspaceId: 'ws-1', expectedIsAgent: true });
     assert.equal(staleMidFocus.ok, false);
     assert.equal(staleMidFocus.error, 'targets_stale');
     assert.equal(mock.calls.filter((c) => c.method === 'terminal.sendText').length, sendBefore);
@@ -285,7 +285,7 @@ test('worker blocks stale workspace switches, failed focus, null context, blank 
     // Clean agent push still uses bracketed paste safely.
     mock.setWorkspace('ws-1');
     mock.setFocusOverride(() => ({ focused: true }));
-    const okPush = await mock.handlers.get('atlas.push')({ text: 'Line 1\x1b[201~!\nLine 2', enter: 'false' });
+    const okPush = await mock.handlers.get('atlas.push')({ text: 'Line 1\x1b[201~!\nLine 2', enter: 'false', workspaceId: 'ws-1', expectedIsAgent: true });
     assert.equal(okPush.ok, true);
     assert.equal(okPush.mode, 'bracketed');
     assert.equal(okPush.enter, false);
@@ -517,7 +517,7 @@ test('worker enforces arrival workspaceEpoch, focus rejection on null, mixed imp
   try {
     // Queue push in ws-1 behind a pending storage read, then switch to ws-2 before it dequeues.
     const bootP = mock.handlers.get('atlas.bootstrap')({});
-    const pushP = mock.handlers.get('atlas.push')({ text: 'for ws-1', enter: true });
+    const pushP = mock.handlers.get('atlas.push')({ text: 'for ws-1', enter: true, workspaceId: 'ws-1', expectedIsAgent: true });
     mock.setWorkspace('ws-2');
     mock.events.get('workspace.changed')({ context: { workspaceId: 'ws-2', displayName: 'other-repo', branch: 'feat', terminals: [] } });
     releaseRead();
@@ -531,7 +531,7 @@ test('worker enforces arrival workspaceEpoch, focus rejection on null, mixed imp
     mock.setWorkspace('ws-1');
     mock.setFocusOverride(() => null);
     const sendsBefore = mock.calls.filter((c) => c.method === 'terminal.sendText').length;
-    const focusNullRes = await mock.handlers.get('atlas.push')({ text: 'hi', enter: true });
+    const focusNullRes = await mock.handlers.get('atlas.push')({ text: 'hi', enter: true, workspaceId: 'ws-1', expectedIsAgent: true });
     assert.equal(focusNullRes.ok, false);
     assert.equal(focusNullRes.error, 'focus_failed');
     assert.equal(mock.calls.filter((c) => c.method === 'terminal.sendText').length, sendsBefore);
@@ -865,7 +865,7 @@ test('pending migration faults keep intervening push, submit, and launch history
 
       const opRes = action === 'launch'
         ? await mock.handlers.get('atlas.launchAgent')({ promptId: collidingId, title: builtin.title, text: builtin.prompt.slice(0, 120) })
-        : await mock.handlers.get('atlas.push')({ promptId: collidingId, title: builtin.title, text: builtin.prompt.slice(0, 120), enter: action === 'submit' });
+        : await mock.handlers.get('atlas.push')({ promptId: collidingId, title: builtin.title, text: builtin.prompt.slice(0, 120), enter: action === 'submit', workspaceId: 'ws-1', expectedIsAgent: true });
       assert.equal(opRes.ok, true, `${faultKind}/${action}: terminal action should still succeed`);
       assert.equal(opRes.recents, null, `${faultKind}/${action}: history write must defer while migration is pending`);
       assert.equal(builtinWrites, 0, `${faultKind}/${action}: built-in usage must not write during pending migration`);
@@ -882,7 +882,7 @@ test('pending migration faults keep intervening push, submit, and launch history
       // Subsequent built-in push adds a separate entry without overwriting migrated custom history.
       const afterRes = action === 'launch'
         ? await mock.handlers.get('atlas.launchAgent')({ promptId: collidingId, title: builtin.title, text: builtin.prompt.slice(0, 120) })
-        : await mock.handlers.get('atlas.push')({ promptId: collidingId, title: builtin.title, text: builtin.prompt.slice(0, 120), enter: action === 'submit' });
+        : await mock.handlers.get('atlas.push')({ promptId: collidingId, title: builtin.title, text: builtin.prompt.slice(0, 120), enter: action === 'submit', workspaceId: 'ws-1', expectedIsAgent: true });
       assert.equal(afterRes.ok, true);
       assert.ok(afterRes.recents.some((r) => r.id === expectedNewId && r.title === 'Legacy Custom Spec' && r.action === action));
       assert.ok(afterRes.recents.some((r) => r.id === collidingId && r.title === builtin.title && r.action === action));
@@ -2055,13 +2055,13 @@ test('Gate 6 Cycle 6: post-commit Off aborts dispatch, agent exit invalidates pu
     });
     const w = await startWorker(mock.orca, { notifyMs: 200 });
     try {
-      const blocked = await mock.handlers.get('atlas.push')({ text: 'line one\nline two', terminalId: 'term-sh' });
+      const blocked = await mock.handlers.get('atlas.push')({ text: 'line one\nline two', terminalId: 'term-sh', workspaceId: 'ws-1', expectedIsAgent: true });
       assert.equal(blocked.ok, false);
       assert.equal(blocked.error, 'targets_stale');
       assert.equal(mock.calls.filter((c) => c.method === 'terminal.sendText').length, 0);
 
       mock.setFocusOverride(null);
-      const safe = await mock.handlers.get('atlas.push')({ text: 'line one\nline two', terminalId: 'term-sh' });
+      const safe = await mock.handlers.get('atlas.push')({ text: 'line one\nline two', terminalId: 'term-sh', workspaceId: 'ws-1', expectedIsAgent: false });
       assert.equal(safe.ok, true);
       assert.equal(safe.mode, 'single-line');
       const sent = mock.calls.filter((c) => c.method === 'terminal.sendText');
@@ -2399,7 +2399,7 @@ test('Gate 6 Cycle 7: pending Off barrier, target kind & workspace ambiguity gua
       const ac = new AbortController();
       const ctx = { signal: ac.signal };
       const tasks = [
-        mock.handlers.get('atlas.push')({ text: 'cancelled submit', terminalId: 'term-waiting', enter: true }, ctx),
+        mock.handlers.get('atlas.push')({ text: 'cancelled submit', terminalId: 'term-waiting', enter: true, workspaceId: 'ws-1', expectedIsAgent: true }, ctx),
         mock.handlers.get('atlas.launchAgent')({ text: 'cancelled launch', workspaceId: 'ws-1' }, ctx),
         mock.handlers.get('atlas.createTerminal')({ workspaceId: 'ws-1' }, ctx),
       ];
@@ -2538,6 +2538,181 @@ test('Gate 6 Cycle 7: pending Off barrier, target kind & workspace ambiguity gua
       assert.deepEqual(seenStyles, [['suggest', 'matt-grill'], ['polish', 'matt-grill']]);
     } finally {
       await w.stop();
+    }
+  }
+});
+
+test('Gate 6 Cycle 8: optOut hold barrier, truncated workspace rejection, cancelled/stopped opt-in guards, mandatory push bindings, and pack page warnings', async () => {
+  const pause = () => new Promise((r) => setImmediate(r));
+
+  // P1 #1: holdOptOut immediately blocks panel B suggest while codex setAiMode is pending; transfer into setAiMode('off') releases cleanly even on write failure.
+  {
+    const store = { aiSuggestCli: 'claude', aiPolishCli: 'off' };
+    const calls = [];
+    let releaseSet;
+    let failSet = false;
+    const mock = createMockOrca({ settings: store });
+    const orig = mock.orca.host.call.bind(mock.orca.host);
+    mock.orca.host.call = (k, p) => {
+      if (k === 'settings.get') return { settings: { ...store } };
+      if (k === 'settings.set') {
+        return new Promise((r) => {
+          releaseSet = () => {
+            if (failSet) return r({ ok: false });
+            store[p.key] = p.value;
+            return r({ ok: true });
+          };
+        });
+      }
+      return orig(k, p);
+    };
+    const w = await startWorker(mock.orca, {
+      detectCliFn: () => 'claude',
+      aiSuggestFn: async (_d, o) => { calls.push(o.cli); return { ok: true, cli: o.cli, suggestions: [{ id: 'ai-0', label: 'X', suffix: ' x.', isAi: true, isStarter: false, lang: 'en' }] }; },
+    });
+    try {
+      await mock.handlers.get('atlas.bootstrap')({ forceSettings: true });
+      const enableP = mock.handlers.get('atlas.setAiMode')({ mode: 'codex', target: 'suggest' });
+      await pause();
+      assert.equal((await mock.handlers.get('atlas.holdOptOut')({ target: 'suggest', holdId: 'h1' })).ok, true);
+      const blocked = await mock.handlers.get('atlas.aiSuggest')({ draft: 'panel b blocked', expectedCli: 'claude' });
+      assert.equal(blocked.ok, false);
+      assert.equal(blocked.error, 'cli_disabled');
+      assert.equal(calls.length, 0);
+
+      // Transfer hold into queued Off write, fail write, confirm barrier releases cleanly afterward.
+      failSet = true;
+      const offP = mock.handlers.get('atlas.setAiMode')({ mode: 'off', target: 'suggest', holdId: 'h1' });
+      releaseSet();
+      await enableP;
+      await pause();
+      releaseSet();
+      const offRes = await offP;
+      assert.equal(offRes.ok, false);
+      failSet = false;
+      const afterRelease = await mock.handlers.get('atlas.aiSuggest')({ draft: 'after release', expectedCli: 'claude' });
+      assert.equal(afterRelease.ok, true);
+    } finally {
+      await w.stop();
+    }
+  }
+
+  // P1 #3: truncated workspace.list without context workspaceId fails closed instead of guessing.
+  {
+    const mock = createMockOrca();
+    const orig = mock.orca.host.call.bind(mock.orca.host);
+    mock.orca.host.call = async (k, p) => {
+      if (k === 'workspace.list') {
+        return { workspaces: [{ id: 'A', name: 'repo', branch: 'main', path: '/one' }], truncated: true };
+      }
+      if (k === 'workspace.readContext') {
+        return { displayName: 'repo', branch: 'main', terminals: [{ id: 'term-A', title: 'zsh' }, { id: 'term-B', title: 'zsh' }] };
+      }
+      return orig(k, p);
+    };
+    const w = await startWorker(mock.orca);
+    try {
+      const boot = await mock.handlers.get('atlas.bootstrap')({});
+      assert.equal(boot.workspace, null);
+      assert.deepEqual(boot.targets, []);
+      const launch = await mock.handlers.get('atlas.launchAgent')({ text: 'truncated draft' });
+      assert.equal(launch.ok, false);
+      assert.equal(launch.error, 'no_workspace');
+      assert.equal(mock.calls.filter((c) => c.method === 'agent.launch').length, 0);
+    } finally {
+      await w.stop();
+    }
+  }
+
+  // P1 #4: cancelled or stopped queued AI opt-ins never call settings.set; queued Off still persists while running.
+  for (const scenario of ['cancel-enable', 'stop-enable', 'cancel-off']) {
+    const store = { aiSuggestCli: scenario === 'cancel-off' ? 'claude' : 'off', aiPolishCli: 'off' };
+    const setCalls = [];
+    let releaseFirst;
+    const mock = createMockOrca({ settings: store });
+    const orig = mock.orca.host.call.bind(mock.orca.host);
+    mock.orca.host.call = (k, p) => {
+      if (k === 'settings.get') return { settings: { ...store } };
+      if (k === 'settings.set') {
+        setCalls.push(p);
+        if (setCalls.length === 1) {
+          return new Promise((r) => {
+            releaseFirst = () => { store[p.key] = p.value; r({ ok: true }); };
+          });
+        }
+        store[p.key] = p.value;
+        return { ok: true };
+      }
+      return orig(k, p);
+    };
+    const w = await startWorker(mock.orca);
+    try {
+      const blocker = mock.handlers.get('atlas.setAiMode')({ mode: 'claude', target: 'polish' });
+      await pause();
+      const ac = new AbortController();
+      const queued = mock.handlers.get('atlas.setAiMode')(
+        { mode: scenario === 'cancel-off' ? 'off' : 'codex', target: 'suggest' },
+        { signal: ac.signal }
+      );
+      if (scenario === 'stop-enable') {
+        const stopP = w.stop();
+        releaseFirst();
+        await Promise.all([blocker, queued, stopP]);
+        assert.equal(store.aiSuggestCli, 'off');
+        assert.equal(setCalls.filter((c) => c.key === 'aiSuggestCli').length, 0);
+      } else {
+        ac.abort();
+        releaseFirst();
+        const [, res] = await Promise.all([blocker, queued]);
+        if (scenario === 'cancel-enable') {
+          assert.equal(res.ok, false);
+          assert.equal(res.error, 'aborted');
+          assert.equal(store.aiSuggestCli, 'off');
+          assert.equal(setCalls.filter((c) => c.key === 'aiSuggestCli').length, 0);
+        } else {
+          assert.equal(res.ok, true);
+          assert.equal(store.aiSuggestCli, 'off');
+        }
+      }
+    } finally {
+      await w.stop();
+    }
+  }
+
+  // P2 #5: missing workspaceId, missing expectedIsAgent, and non-boolean expectedIsAgent reject at IPC boundary.
+  {
+    const mock = createMockOrca();
+    const w = await startWorker(mock.orca);
+    try {
+      await mock.handlers.get('atlas.bootstrap')({});
+      const r1 = await mock.handlers.get('atlas.push')({ text: 'hi', terminalId: 'term-waiting', expectedIsAgent: true, enter: true });
+      const r2 = await mock.handlers.get('atlas.push')({ text: 'hi', terminalId: 'term-waiting', workspaceId: 'ws-1', enter: true });
+      const r3 = await mock.handlers.get('atlas.push')({ text: 'hi', terminalId: 'term-waiting', workspaceId: 'ws-1', expectedIsAgent: 'true', enter: true });
+      assert.equal(r1.error, 'invalid_workspace_id');
+      assert.equal(r2.error, 'invalid_target_kind');
+      assert.equal(r3.error, 'invalid_target_kind');
+      assert.equal(mock.calls.filter((c) => c.method === 'terminal.sendText').length, 0);
+    } finally {
+      await w.stop();
+    }
+  }
+
+  // P2 #7: successful listPromptsPage({ source: 'pack' }) includes warnings array.
+  {
+    const dir = await mkdtemp(join(tmpdir(), 'atlas-pack-warn-'));
+    const packFile = join(dir, 'pack.json');
+    await writeFile(packFile, JSON.stringify([{ id: 'valid-one', title: 'Valid One', prompt: 'Hello' }, { bad: true }]), 'utf8');
+    const mock = createMockOrca({ settings: { customPackPath: packFile } });
+    const w = await startWorker(mock.orca);
+    try {
+      const page = await mock.handlers.get('atlas.listPromptsPage')({ source: 'pack', offset: 0, limit: 20 });
+      assert.equal(page.ok, true);
+      assert.equal(page.items.length, 1);
+      assert.ok(Array.isArray(page.warnings));
+      assert.ok(page.warnings.length >= 1);
+    } finally {
+      await w.stop();
+      await rm(dir, { recursive: true, force: true });
     }
   }
 });

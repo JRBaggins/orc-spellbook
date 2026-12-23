@@ -225,6 +225,9 @@ test('writing scenario omits git-worktree boilerplate, buildLineDiff handles reo
   assert.equal(detectScenario(ZH_SAMPLES.emailSenderProgramZh), 'general');
   assert.equal(detectScenario('Write an essay about web APIs'), 'writing');
   assert.equal(detectScenario('Write an article about building a parser'), 'writing');
+  assert.equal(detectScenario('Write an email to a client'), 'writing');
+  assert.equal(detectScenario('Write an article introducing a parser'), 'writing');
+  assert.equal(detectScenario(ZH_SAMPLES.articleIntroGeneratorZh), 'writing');
   assert.notEqual(detectScenario('Write a thread-safe cache'), 'writing');
   assert.notEqual(detectScenario('Write a thread pool to handle concurrent API requests'), 'writing');
   assert.equal(detectScenario(ZH_SAMPLES.writingDraftZh), 'writing');

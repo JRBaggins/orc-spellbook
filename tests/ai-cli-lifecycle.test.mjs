@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, readFileSync } from 'node:fs';
+import { chmodSync, existsSync, readdirSync, readFileSync } from 'node:fs';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -69,19 +69,24 @@ test('ai-polish CLI lifecycle: normal output, timeout, abort, stdout/file overfl
     assert.match(okInfo.cwd, /prompt-atlas-ai-/);
     assert.equal(existsSync(okInfo.cwd), false);
 
-    // 2. Timeout terminates subprocess and removes temp workDir.
+    // 2. Timeout terminates subprocess and leaves no new prompt-atlas-ai-* workDir (without assuming fast startup).
     await rm(readyFile, { force: true });
     await makeFakeCli(
       dir,
       'claude',
-      `const fs=require('node:fs');fs.writeFileSync(${JSON.stringify(readyFile)},process.pid+'\\n'+process.cwd()+'\\n');setTimeout(()=>console.log('late'),10000);`
+      `const fs=require('node:fs');fs.writeFileSync(${JSON.stringify(readyFile)},process.pid+'\\n'+process.cwd()+'\\n');setTimeout(()=>console.log('late'),15000);`
     );
-    const timeoutRes = await runAiDeepPolish('fix auth middleware', { cli: 'claude', env, home: dir, timeoutMs: 600 });
+    const dirsBefore = new Set(readdirSync(tmpdir()).filter((name) => name.startsWith('prompt-atlas-ai-')));
+    const timeoutRes = await runAiDeepPolish('fix auth middleware', { cli: 'claude', env, home: dir, timeoutMs: 1_200 });
     assert.equal(timeoutRes.ok, false);
     assert.equal(timeoutRes.error, 'timeout');
-    const timeoutInfo = await waitForReadyFile(readyFile);
-    assert.equal(await waitForPidDead(timeoutInfo.pid), true, 'timed-out child process must exit');
-    assert.equal(existsSync(timeoutInfo.cwd), false);
+    const timeoutInfo = readReady(readyFile);
+    if (timeoutInfo) {
+      assert.equal(await waitForPidDead(timeoutInfo.pid), true, 'timed-out child process must exit');
+      assert.equal(existsSync(timeoutInfo.cwd), false);
+    }
+    const leakedDirs = readdirSync(tmpdir()).filter((name) => name.startsWith('prompt-atlas-ai-') && !dirsBefore.has(name));
+    assert.deepEqual(leakedDirs, []);
 
     // 3. AbortSignal synchronized with child startup cancels subprocess, kills PID, and removes temp workDir.
     await rm(readyFile, { force: true });

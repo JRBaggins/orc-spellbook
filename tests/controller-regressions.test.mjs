@@ -1461,3 +1461,265 @@ test('Gate 6 Cycle 7 UI: agent-to-shell forces reselect, null workspace blocks l
     }
   }
 });
+
+test('Gate 6 Cycle 8 UI: overlapping Off hold blocks second panel, drawer refresh prevents stale submission, delayed pagination & reload stay fenced, defaultStyle syncs, and lang change clears Deep Polish', async () => {
+  const realSetTimeout = globalThis.setTimeout;
+  const pause = () => new Promise((r) => setImmediate(r));
+
+  // P1 #1: Panel A starts Codex write -> selects Off -> worker holdOptOut immediately blocks Panel B Suggest with 0 provider calls.
+  {
+    const store = { language: 'en', theme: 'auto', defaultStyle: 'claude-xml', pasteMode: 'auto', aiSuggestCli: 'claude', aiPolishCli: 'off', customPackPath: '' };
+    const calls = [];
+    const dispatched = [];
+    let releaseSet;
+    const workerHandlers = new Map();
+    const orca = {
+      api: { major: 1, minor: 10 },
+      log: () => {},
+      panels: { handle: (k, h) => workerHandlers.set(k, h), post: () => {} },
+      events: { on: () => ({ dispose() {} }) },
+      commands: { register: () => ({ dispose() {} }) },
+      storage: { get: async () => null, set: async () => {}, delete: async () => {} },
+      settings: { onDidChange: () => ({ dispose() {} }) },
+      host: {
+        has: () => true,
+        call: async (m, p) => {
+          if (m === 'settings.get') return { settings: { ...store } };
+          if (m === 'settings.set') {
+            return new Promise((r) => {
+              releaseSet = () => { store[p.key] = p.value; r({ ok: true }); };
+            });
+          }
+          if (m === 'workspace.readContext') return { workspaceId: 'ws-1', displayName: 'demo', branch: 'main', terminals: [] };
+          if (m === 'workspace.list') return { workspaces: [{ id: 'ws-1', name: 'demo', branch: 'main', path: '' }] };
+          if (m === 'agents.list') return { agents: [] };
+          if (m === 'terminal.list') return { terminals: [] };
+          return {};
+        },
+      },
+    };
+    const w = await startWorker(orca, {
+      detectCliFn: () => 'claude',
+      aiSuggestFn: async (_d, o) => { dispatched.push(o.cli); return { ok: true, cli: o.cli, suggestions: [{ id: 'ai-0', label: 'X', suffix: ' x.', isAi: true, isStarter: false, lang: 'en' }] }; },
+    });
+    const ctx = await mountController({
+      mode: 'tab',
+      handler: async (name, input) => {
+        calls.push(name);
+        if (name === 'atlas.bootstrap') {
+          const b = await workerHandlers.get('atlas.bootstrap')(input);
+          return b;
+        }
+        return workerHandlers.get(name)(input);
+      },
+    });
+    try {
+      await ctx.flush();
+      const sel = ctx.document.getElementById('ai-mode-select');
+      assert.equal(sel.value, 'claude');
+      sel.value = 'codex';
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+      await pause();
+      sel.value = 'off';
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+      await pause();
+      assert.equal(calls.includes('atlas.holdOptOut'), true);
+      const panelB = await workerHandlers.get('atlas.aiSuggest')({ draft: 'panel B draft', expectedCli: 'claude' });
+      assert.equal(panelB.ok, false);
+      assert.equal(panelB.error, 'cli_disabled');
+      assert.equal(dispatched.length, 0);
+      releaseSet();
+      await ctx.flush();
+      await pause();
+      if (releaseSet) releaseSet();
+      await ctx.flush();
+      assert.equal(sel.value, 'off');
+    } finally {
+      ctx.cleanup();
+      await w.stop();
+    }
+  }
+
+  // P1 #2: Open drawer refreshes on pack swap (reused ID) & external EN->zh language change so preview matches submitted text.
+  {
+    const pushCalls = [];
+    const packA = { id: 'pack--one', title: 'Pack one', summary: 'A', whenToUse: 'A', category: 'build-code', sourceId: 'custom', tags: [], prompt: 'BODY_A', origin: 'pack' };
+    const packB = { id: 'pack--one', title: 'Pack one', summary: 'B', whenToUse: 'B', category: 'build-code', sourceId: 'custom', tags: [], prompt: 'BODY_B', origin: 'pack' };
+    const boot = makeBootstrap({
+      workspace: { id: 'ws-1', name: 'demo' },
+      targets: [{ terminalId: 'term-1', label: 'zsh', agent: null, state: 'terminal', isAgent: false, supportsBracketedPaste: false }],
+    });
+    boot.settings.customPackPath = '/pack-a.json';
+    boot.settingsGen = 1;
+    boot.packPrompts = [packA];
+    boot.packTotal = 1;
+    const ctx = await mountController({
+      mode: 'panel',
+      handler: async (name, input) => {
+        if (name === 'atlas.bootstrap') return boot;
+        if (name === 'atlas.listPromptsPage' && input.source === 'pack') {
+          return { ok: true, source: 'pack', offset: 0, total: 1, revision: 'r2', items: [packB], hasMore: false, warnings: [] };
+        }
+        if (name === 'atlas.push') {
+          pushCalls.push(input);
+          return { ok: true, targetLabel: 'zsh', mode: 'single-line' };
+        }
+        return { ok: true };
+      },
+    });
+    try {
+      await ctx.flush();
+      ctx.click('[data-tab="library"]');
+      ctx.input('#library-search', 'Pack one');
+      ctx.click('[data-open-prompt="pack--one"]');
+      assert.equal(ctx.document.getElementById('inspector-prompt-preview').textContent.includes('BODY_A'), true);
+      ctx.emitPlugin('atlas.settingsChanged', {
+        settings: { ...boot.settings, customPackPath: '/pack-b.json' },
+        settingsGen: 2,
+      });
+      // Clearing pack A closes the open drawer immediately so stale BODY_A can never submit while pack B loads.
+      assert.equal(ctx.document.getElementById('inspector-prompt-preview'), null);
+      await ctx.flush();
+      ctx.click('[data-open-prompt="pack--one"]');
+      assert.equal(ctx.document.getElementById('inspector-prompt-preview').textContent.includes('BODY_B'), true);
+      ctx.click('[data-drawer-action="submit"]');
+      await ctx.flush();
+      assert.equal(pushCalls.length, 1);
+      assert.equal(pushCalls[0].text, 'BODY_B');
+
+      // Also verify external EN->zh change refreshes open built-in drawer preview so pushed content matches preview.
+      ctx.click('[data-action="close-drawer"]');
+      ctx.input('#library-search', '');
+      const builtinId = BUILTIN_PROMPTS[0].id;
+      ctx.click(`[data-open-prompt="${builtinId}"]`);
+      const enPreview = ctx.document.getElementById('inspector-prompt-preview').textContent;
+      ctx.emitPlugin('atlas.settingsChanged', {
+        settings: { ...boot.settings, customPackPath: '/pack-b.json', language: 'zh-CN' },
+        settingsGen: 3,
+      });
+      const zhPreview = ctx.document.getElementById('inspector-prompt-preview').textContent;
+      assert.notEqual(zhPreview, enPreview);
+      ctx.click('[data-drawer-action="push"]');
+      await ctx.flush();
+      assert.equal(pushCalls[1].text.trim(), zhPreview.trim());
+    } finally {
+      ctx.cleanup();
+    }
+  }
+
+  // P2 #6: delayed pack Load More cannot resurrect cleared pack.
+  {
+    let releasePage;
+    const item1 = { id: 'pack--p1', title: 'Pack Page One', summary: '1', whenToUse: '1', category: 'build-code', sourceId: 'custom', tags: [], prompt: 'P1', origin: 'pack' };
+    const item2 = { id: 'pack--p2', title: 'Pack Page Two', summary: '2', whenToUse: '2', category: 'build-code', sourceId: 'custom', tags: [], prompt: 'P2', origin: 'pack' };
+    const boot = makeBootstrap();
+    boot.settings.customPackPath = '/paged.json';
+    boot.settingsGen = 1;
+    boot.packPrompts = [item1];
+    boot.packTotal = 2;
+    const ctx = await mountController({
+      mode: 'tab',
+      handler: async (name) => {
+        if (name === 'atlas.bootstrap') return boot;
+        if (name === 'atlas.listPromptsPage') {
+          return new Promise((r) => {
+            releasePage = () => r({ ok: true, source: 'pack', offset: 1, total: 2, revision: 'r1', items: [item2], hasMore: false, warnings: [] });
+          });
+        }
+        return { ok: true };
+      },
+    });
+    try {
+      ctx.click('[data-tab="library"]');
+      ctx.click('[data-load-more="pack"]');
+      ctx.emitPlugin('atlas.settingsChanged', {
+        settings: { ...boot.settings, customPackPath: '' },
+        settingsGen: 2,
+      });
+      releasePage();
+      await ctx.flush();
+      ctx.input('#library-search', 'Pack Page Two');
+      assert.equal(ctx.document.body.textContent.includes('Pack Page Two'), false);
+      assert.equal(ctx.document.querySelector('[data-load-more="pack"]'), null);
+    } finally {
+      ctx.cleanup();
+    }
+  }
+
+  // P2 #7 + P3 #9: late reload cannot overwrite matching bootstrap warnings; defaultStyle syncs before equal-gen bootstrap.
+  {
+    let releaseBoot;
+    let releaseReload;
+    const sharedSettings = { language: 'en', theme: 'auto', defaultStyle: 'openai-structured', pasteMode: 'auto', aiSuggestCli: 'off', aiPolishCli: 'off', customPackPath: '/warn.json' };
+    const item = { id: 'pack--w1', title: 'Warn Pack Item', summary: 'w', whenToUse: 'w', category: 'build-code', sourceId: 'custom', tags: [], prompt: 'W1', origin: 'pack' };
+    const ctx = await mountController({
+      mode: 'tab',
+      handler: async (name) => {
+        if (name === 'atlas.bootstrap') return new Promise((r) => { releaseBoot = r; });
+        if (name === 'atlas.listPromptsPage') {
+          return new Promise((r) => {
+            releaseReload = () => r({ ok: true, source: 'pack', offset: 0, total: 1, revision: 'rw', items: [item], hasMore: false });
+          });
+        }
+        return { ok: true };
+      },
+    });
+    try {
+      ctx.emitPlugin('atlas.settingsChanged', { settings: sharedSettings, settingsGen: 1 });
+      const b = makeBootstrap();
+      b.settings = sharedSettings;
+      b.settingsGen = 1;
+      b.packPrompts = [item];
+      b.packTotal = 1;
+      b.packWarnings = ['BOOT_KEEP_WARN'];
+      releaseBoot(b);
+      await ctx.flush();
+      const activeOpenAi = ctx.document.querySelector('[data-opt-style="openai-structured"]');
+      assert.equal(activeOpenAi.getAttribute('aria-pressed'), 'true');
+      releaseReload();
+      await ctx.flush();
+      ctx.click('[data-tab="library"]');
+      assert.equal(ctx.document.body.textContent.includes('BOOT_KEEP_WARN'), true);
+    } finally {
+      ctx.cleanup();
+    }
+  }
+
+  // P3 #10: external language change invalidates completed Deep Polish so Push Optimized cannot send previous language.
+  {
+    const pushCalls = [];
+    const boot = makeBootstrap({
+      workspace: { id: 'ws-1', name: 'demo' },
+      targets: [{ terminalId: 'term-1', label: 'zsh', agent: null, state: 'terminal', isAgent: false, supportsBracketedPaste: false }],
+    });
+    boot.settings.aiPolishCli = 'claude';
+    boot.settingsGen = 1;
+    const ctx = await mountController({
+      mode: 'tab',
+      handler: async (name, input) => {
+        if (name === 'atlas.bootstrap') return boot;
+        if (name === 'atlas.aiPolish') return { ok: true, cli: 'claude', optimizedText: 'OLD_ENGLISH_POLISH' };
+        if (name === 'atlas.push') { pushCalls.push(input); return { ok: true, targetLabel: 'zsh', mode: 'single-line' }; }
+        return { ok: true };
+      },
+    });
+    try {
+      ctx.input('#studio-draft', 'Polish english draft');
+      ctx.click('[data-action="ai-polish"]');
+      await ctx.flush();
+      assert.match(ctx.document.getElementById('optimizer-panel').textContent, /OLD_ENGLISH_POLISH/);
+      ctx.emitPlugin('atlas.settingsChanged', {
+        settings: { ...boot.settings, language: 'zh-CN' },
+        settingsGen: 2,
+      });
+      await new Promise((r) => realSetTimeout(r, 20));
+      assert.equal(ctx.document.getElementById('optimizer-panel').textContent.includes('OLD_ENGLISH_POLISH'), false);
+      ctx.click('[data-action="push-opt"]');
+      await ctx.flush();
+      assert.equal(pushCalls.length, 1);
+      assert.equal(pushCalls[0].text.includes('OLD_ENGLISH_POLISH'), false);
+    } finally {
+      ctx.cleanup();
+    }
+  }
+});

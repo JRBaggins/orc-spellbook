@@ -216,13 +216,14 @@ export async function startWorker(
   let polishGen = 0;
   let pendingSuggestOffWrites = 0;
   let pendingPolishOffWrites = 0;
+  const optOutHolds = new Map();
   let settingsSeq = 0;
   let settingsReadSeq = 0;
   let latestCommittedReadId = 0;
   let externalSettingsDirty = false;
   let externalSuggestDirty = false;
   let externalPolishDirty = false;
-  let workspacesCache = { at: -Infinity, rows: [] };
+  let workspacesCache = { at: -Infinity, rows: [], truncated: false };
   let context = null;
   let activeWorkspaceId = null;
   let lastTargets = [];
@@ -327,6 +328,22 @@ export async function startWorker(
     return () => {};
   }
 
+  function claimOptOutHold(holdId) {
+    if (!holdId || !optOutHolds.has(holdId)) return null;
+    const entry = optOutHolds.get(holdId);
+    optOutHolds.delete(holdId);
+    clearTimeout(entry.timer);
+    return entry.release;
+  }
+
+  function releaseAllOptOutHolds() {
+    for (const [, entry] of [...optOutHolds.entries()]) {
+      clearTimeout(entry.timer);
+      entry.release();
+    }
+    optOutHolds.clear();
+  }
+
   function buildAbortedAiResult(ac, key, fallbackFn = null) {
     const err = abortReasonError(ac);
     const meta =
@@ -404,7 +421,7 @@ export async function startWorker(
 
   async function readSettings(force = false, { failClosedAi = false, scope = 'all', excludeAc = null } = {}) {
     for (let attempt = 0; attempt < 3; attempt++) {
-      if (stopped) return safeFallbackSettings({ failClosedAi, readFailed: true });
+      if (stopped || stopController.signal.aborted) return safeFallbackSettings({ failClosedAi, readFailed: true });
       if (!force && attempt === 0 && settingsLoadedOnce && !externalSettingsDirty && now() - settingsCache.at < SETTINGS_TTL_MS) {
         return { ...settingsCache, _seq: settingsSeq };
       }
@@ -416,6 +433,9 @@ export async function startWorker(
       const startPolishGen = polishWriteGen;
       const readId = ++settingsReadSeq;
       try {
+        if (stopped || stopController.signal.aborted) {
+          return safeFallbackSettings({ failClosedAi, readFailed: true });
+        }
         const r = await raceHostCall(orca.host.call('settings.get'), null);
         if (r.stopped || stopped) {
           return safeFallbackSettings({ failClosedAi, readFailed: true });
@@ -1013,14 +1033,17 @@ export async function startWorker(
   }
 
   async function listWorkspaces() {
-    if (now() - workspacesCache.at < WORKSPACES_TTL_MS) return workspacesCache.rows;
+    if (now() - workspacesCache.at < WORKSPACES_TTL_MS) {
+      return { rows: workspacesCache.rows, truncated: workspacesCache.truncated };
+    }
     const res = await call('workspace.list');
     const rows = Array.isArray(res?.workspaces) ? res.workspaces.filter((r) => r && typeof r.id === 'string') : [];
-    workspacesCache = { at: now(), rows };
-    return rows;
+    const truncated = !res || res.truncated === true;
+    workspacesCache = { at: now(), rows, truncated };
+    return { rows, truncated };
   }
 
-  function findFocusedWorkspace(rows, ctx) {
+  function findFocusedWorkspace(rows, ctx, { truncated = false } = {}) {
     if (!ctx) return null;
     if (typeof ctx.workspaceId === 'string' && ctx.workspaceId.trim()) {
       const wsId = ctx.workspaceId.trim();
@@ -1033,6 +1056,8 @@ export async function startWorker(
         }
       );
     }
+    // Never infer workspace identity from name/branch when workspace.list was truncated or missing.
+    if (truncated) return null;
     const displayName = typeof ctx.displayName === 'string' ? ctx.displayName : '';
     if (!displayName) return null;
     const branch = ctx.branch ?? '';
@@ -1074,8 +1099,8 @@ export async function startWorker(
   async function refreshTargets() {
     const seq = ++targetRefreshSeq;
     const ctx = has('workspace.readContext') ? await call('workspace.readContext') : context;
-    const rows = await listWorkspaces();
-    const activeRow = findFocusedWorkspace(rows, ctx);
+    const { rows, truncated } = await listWorkspaces();
+    const activeRow = findFocusedWorkspace(rows, ctx, { truncated });
     const nextWorkspace = activeRow
       ? clipWorkspaceForIpc({
           id: activeRow.id,
@@ -1278,6 +1303,7 @@ export async function startWorker(
     const offset = Math.max(0, Math.floor(Number(input?.offset) || 0));
     const limit = Math.max(1, Math.min(50, Math.floor(Number(input?.limit) || 20)));
     let items = [];
+    let warnings = [];
 
     if (source === 'pack') {
       const cfg = await readSettings();
@@ -1285,6 +1311,7 @@ export async function startWorker(
       if (packRes.readFailed) {
         return { ok: false, error: 'pack_read_failed', warnings: packRes.warnings || [] };
       }
+      warnings = Array.isArray(packRes.warnings) ? packRes.warnings : [];
       const customRes = await readCustomPromptsStrict();
       if (!customRes.ok) return { ok: false, error: customRes.error };
       const customIds = new Set(customRes.value.map((p) => p.id));
@@ -1298,7 +1325,16 @@ export async function startWorker(
     const total = items.length;
     const revision = createHash('sha256').update(JSON.stringify(items)).digest('hex').slice(0, 24);
     const page = items.slice(offset, offset + limit);
-    const out = { ok: true, source, offset, total, revision, items: page, hasMore: offset + page.length < total };
+    const out = {
+      ok: true,
+      source,
+      offset,
+      total,
+      revision,
+      items: page,
+      hasMore: offset + page.length < total,
+      ...(source === 'pack' ? { warnings } : {}),
+    };
     while (exceedsIpcBudget(out) && out.items.length > 0) {
       out.items = out.items.slice(0, out.items.length - 1);
       out.hasMore = offset + out.items.length < total;
@@ -1343,6 +1379,19 @@ export async function startWorker(
       return { ok: false, error: 'workspace_changed' };
     }
 
+    const hasExplicitId = Object.prototype.hasOwnProperty.call(input || {}, 'terminalId') && input.terminalId !== undefined;
+    const requestedId = hasExplicitId && typeof input.terminalId === 'string' ? input.terminalId.trim() : '';
+    if (hasExplicitId && !requestedId) {
+      return { ok: false, error: 'invalid_terminal_id' };
+    }
+    const requestedWs = typeof input?.workspaceId === 'string' ? input.workspaceId.trim() : '';
+    if (!requestedWs) {
+      return { ok: false, error: 'invalid_workspace_id' };
+    }
+    if (typeof input?.expectedIsAgent !== 'boolean') {
+      return { ok: false, error: 'invalid_target_kind' };
+    }
+
     const cfg = await readSettings();
     if (stopped || signal?.aborted) return { ok: false, error: stopped ? 'worker_stopped' : 'aborted' };
     if (workspaceEpoch !== arrivalEpoch) {
@@ -1368,19 +1417,12 @@ export async function startWorker(
     if (fresh?.stale) {
       return { ok: false, error: 'targets_stale' };
     }
-    const requestedWs = typeof input?.workspaceId === 'string' && input.workspaceId.trim() ? input.workspaceId.trim() : '';
     const activeWsId = fresh.workspace?.id || '';
-    if (requestedWs && (!activeWsId || requestedWs !== activeWsId)) {
+    if (!activeWsId || requestedWs !== activeWsId) {
       return { ok: false, error: 'workspace_changed', ...(activeWsId ? { workspaceId: activeWsId } : {}) };
     }
     const expectedSeq = fresh.seq;
     const targets = fresh.targets || [];
-
-    const hasExplicitId = Object.prototype.hasOwnProperty.call(input || {}, 'terminalId') && input.terminalId !== undefined;
-    const requestedId = hasExplicitId && typeof input.terminalId === 'string' ? input.terminalId.trim() : '';
-    if (hasExplicitId && !requestedId) {
-      return { ok: false, error: 'invalid_terminal_id' };
-    }
 
     const target = hasExplicitId
       ? targets.find((t) => t.terminalId === requestedId) || null
@@ -1392,7 +1434,7 @@ export async function startWorker(
     if (!target?.terminalId) {
       return { ok: false, error: 'no_target' };
     }
-    if (typeof input.expectedIsAgent === 'boolean' && Boolean(target.isAgent) !== input.expectedIsAgent) {
+    if (Boolean(target.isAgent) !== input.expectedIsAgent) {
       return { ok: false, error: 'target_kind_changed', terminalId: target.terminalId };
     }
 
@@ -1637,7 +1679,7 @@ export async function startWorker(
     }
   }
 
-  async function handleSetAiMode(rawInput = {}, externalReleaseOff = null) {
+  async function handleSetAiMode(rawInput = {}, externalReleaseOff = null, signal = null) {
     const input = asObj(rawInput);
     const mode = typeof input.mode === 'string' ? input.mode.trim() : '';
     if (!VALID_AI_MODES.has(mode)) {
@@ -1651,6 +1693,13 @@ export async function startWorker(
     }
     const releaseOff = externalReleaseOff || beginPendingOffBarrier(key, mode);
     try {
+      if (stopped || stopController.signal.aborted) {
+        return { ok: false, error: 'worker_stopped' };
+      }
+      // Cancelled non-Off opt-ins must never persist after waiting in the serialized queue.
+      if (mode !== 'off' && signal?.aborted) {
+        return { ok: false, error: 'aborted' };
+      }
       const writeStartGen = settingsGen;
       const writeStartCommitId = latestCommittedReadId;
       try {
@@ -2425,16 +2474,40 @@ export async function startWorker(
     const arrivalEpoch = workspaceEpoch;
     return enqueue(() => handleCreateTerminal(input, arrivalEpoch, ctx?.signal), 'createTerminal');
   }));
-  register(() => orca.panels?.handle('atlas.setAiMode', (input) => {
+  register(() => orca.panels?.handle('atlas.holdOptOut', (input) => {
+    const clean = asObj(input);
+    const holdId = typeof clean.holdId === 'string' ? clean.holdId.trim().slice(0, 96) : '';
+    if (!holdId) return { ok: false, error: 'invalid_hold_id' };
+    if (stopped || optOutHolds.has(holdId)) return { ok: true };
+    const key = clean.target === 'polish' ? 'aiPolishCli' : 'aiSuggestCli';
+    const release = beginPendingOffBarrier(key, 'off');
+    const timer = setTimeout(() => {
+      const claimed = claimOptOutHold(holdId);
+      if (claimed) claimed();
+    }, 30_000);
+    timer.unref?.();
+    optOutHolds.set(holdId, { key, release, timer });
+    return { ok: true };
+  }));
+  register(() => orca.panels?.handle('atlas.releaseOptOut', (input) => {
+    const clean = asObj(input);
+    const holdId = typeof clean.holdId === 'string' ? clean.holdId.trim() : '';
+    const claimed = claimOptOutHold(holdId);
+    if (claimed) claimed();
+    return { ok: true };
+  }));
+  register(() => orca.panels?.handle('atlas.setAiMode', (input, ctx) => {
     const clean = asObj(input);
     const mode = typeof clean.mode === 'string' ? clean.mode.trim() : '';
     const key = clean.target === 'polish' ? 'aiPolishCli' : 'aiSuggestCli';
-    const releaseOff = VALID_AI_MODES.has(mode) && has('settings.set')
+    const holdId = typeof clean.holdId === 'string' ? clean.holdId.trim() : '';
+    const claimed = mode === 'off' && holdId ? claimOptOutHold(holdId) : null;
+    const releaseOff = claimed || (VALID_AI_MODES.has(mode) && has('settings.set')
       ? beginPendingOffBarrier(key, mode)
-      : () => {};
+      : () => {});
     let p;
     try {
-      p = enqueue(() => handleSetAiMode(clean, releaseOff), 'setAiMode');
+      p = enqueue(() => handleSetAiMode(clean, releaseOff, ctx?.signal), 'setAiMode');
     } catch (err) {
       releaseOff();
       throw err;
@@ -2545,6 +2618,7 @@ export async function startWorker(
       stopped = true;
       suggestGen++;
       stopController.abort('worker_stopped');
+      releaseAllOptOutHolds();
       clearTimeout(notifyTimer);
       for (const ac of [...activeSuggestControllers]) {
         ac.abort('worker_stopped');
