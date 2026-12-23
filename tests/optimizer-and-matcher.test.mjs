@@ -209,10 +209,13 @@ test('matchRelatedPrompts finds Li Jigang humanities and engineering prompts acc
   assert.ok(hitTitle[0].score > hitAuthor[0].score, `Expected title score (${hitTitle[0].score}) > author score (${hitAuthor[0].score})`);
 });
 
-test('writing scenario omits git-worktree boilerplate, buildLineDiff handles reordered/duplicate lines, and matcher hits Poteto 100x & Karpathy wiki', () => {
+test('writing scenario omits git-worktree boilerplate, buildLineDiff handles reordered/duplicate lines & rotations, and matcher hits Poteto 100x & Karpathy wiki', () => {
   assert.equal(detectScenario('Write a quarterly report memo for executives'), 'writing');
   assert.equal(detectScenario('Write an article about frontend accessibility'), 'writing');
   assert.equal(detectScenario('Write a postmortem for the incident'), 'writing');
+  assert.equal(detectScenario('Write an essay about web APIs'), 'writing');
+  assert.notEqual(detectScenario('Write a thread-safe cache'), 'writing');
+  assert.notEqual(detectScenario('Write a thread pool to handle concurrent API requests'), 'writing');
   assert.equal(detectScenario(ZH_SAMPLES.writingDraftZh), 'writing');
   for (const style of OPTIMIZATION_STYLES) {
     const enOpt = optimizePrompt('Write a weekly summary memo for leadership', { style: style.id, lang: 'en' });
@@ -223,16 +226,34 @@ test('writing scenario omits git-worktree boilerplate, buildLineDiff handles reo
     assert.equal(zhOpt.optimizedText.includes(ZH_SAMPLES.dirtyWorktree), false, `${style.id} leaked zh worktree rule into writing`);
   }
 
+  // Repeated Tab acceptance on writing prompt converges to 100 without coding boilerplate.
+  let emailDraft = 'Write an email';
+  for (let step = 0; step < 6; step++) {
+    const sug = computeGhostSuggestions(emailDraft);
+    if (sug.length === 0) break;
+    emailDraft = `${emailDraft}${sug[0].suffix}`;
+  }
+  assert.equal(scorePrompt(emailDraft).total, 100);
+  assert.equal(/surgical|files touched/i.test(emailDraft), false, `coding leakage in writing draft: ${emailDraft}`);
+
   const diff = buildLineDiff('line A\nline B', 'line A\nline C');
   assert.ok(diff.some((d) => d.type === 'removed' && d.text === 'line B'));
   assert.ok(diff.some((d) => d.type === 'added' && d.text === 'line C'));
   assert.ok(diff.some((d) => d.type === 'same' && d.text === 'line A'));
 
-  // P2 #12: duplicate and reordered lines must produce removed/added edits instead of set-based same matches
+  // P2 #12: duplicate/reordered lines and 245-line single-line rotations stay minimal & accurate
   const dupDiff = buildLineDiff('A\nB\nB', 'B\nA');
   assert.ok(dupDiff.some((d) => d.type === 'removed' && d.text === 'B'), 'expected duplicate B removal');
   assert.ok(dupDiff.some((d) => d.type === 'removed' || d.type === 'added'), 'expected reorder edits');
   assert.equal(dupDiff.filter((d) => d.type === 'same').length, 1);
+
+  const a245 = Array.from({ length: 245 }, (_, i) => `Line ${i}`);
+  const b245 = [...a245.slice(1), a245[0]];
+  const rotDiff = buildLineDiff(a245.join('\n'), b245.join('\n'));
+  assert.equal(rotDiff.filter((d) => d.type === 'removed').length, 1);
+  assert.equal(rotDiff.filter((d) => d.type === 'added').length, 1);
+  assert.equal(rotDiff.filter((d) => d.type === 'same').length, 244);
+  assert.equal(rotDiff.some((d) => d.type === 'truncated'), false);
 
   const catalog = getLocalizedCatalog('en').prompts;
   const zhCatalog = getLocalizedCatalog('zh-CN').prompts;

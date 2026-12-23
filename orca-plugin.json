@@ -151,7 +151,7 @@
       {
         "key": "aiPolishCli",
         "title": "Optional AI deep polish CLI",
-        "description": "Opt-in local read-only AI CLI used for live Tab ghost-text suggestions and AI Deep Polish. Sends your draft (and up to 4 built-in pattern titles for suggestions) to the explicitly selected CLI. Off uses instant local rules only.",
+        "description": "Invoked only when you explicitly click AI Deep Polish (no cross-provider fallback). Off keeps Deep Polish local-only.",
         "type": "string",
         "default": "off",
         "enum": [
@@ -160,9 +160,26 @@
           "codex"
         ],
         "enumLabels": [
-          "Off (local heuristic only)",
-          "Claude CLI (opt-in, read-only, no tools/hooks)",
-          "Codex CLI (opt-in, read-only, no MCP)"
+          "Off (local rewrite only)",
+          "Claude CLI (manual click only, read-only, no tools, user hooks disabled)",
+          "Codex CLI (manual click only, read-only sandbox, no MCP)"
+        ]
+      },
+      {
+        "key": "aiSuggestCli",
+        "title": "Optional live Tab AI suggestions CLI",
+        "description": "Opt-in local read-only AI CLI for automatic inline Tab suggestions while typing. Defaults to Off (local heuristics only). Sends your draft and up to 4 built-in catalog pattern titles to the selected CLI with no cross-provider fallback.",
+        "type": "string",
+        "default": "off",
+        "enum": [
+          "off",
+          "claude",
+          "codex"
+        ],
+        "enumLabels": [
+          "Off (local heuristics only)",
+          "Claude CLI (opt-in, read-only, no tools, user hooks disabled)",
+          "Codex CLI (opt-in, read-only sandbox, no MCP)"
         ]
       },
       {

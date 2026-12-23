@@ -260,6 +260,10 @@ function normalizeSuggestSuffix(rawSuffix, draft) {
       const suffixStartsSentence = !draftEndsConnector && /^(?:[A-Z][a-z]+|I)(?:\s|[,;:—-]|$)/.test(suffix);
       suffix = suffixStartsSentence ? `. ${suffix}` : ` ${suffix}`;
     }
+  } else if (!draftEndsSpace && draftEndsPunct && !suffixStartsSpace && !suffixStartsPunct) {
+    if (!hasCjk(draftTrim) && !hasCjk(suffix) && /[.!?;:,]$/.test(draftTrim)) {
+      suffix = ` ${suffix}`;
+    }
   } else if (draftEndsSpace && /^ +/.test(suffix)) {
     suffix = suffix.replace(/^ +/, '');
   }
@@ -668,9 +672,10 @@ export async function runAiDeepPolish(
     home = homedir(),
   } = {}
 ) {
-  const safeDraft = String(draft ?? '').trim();
+  const rawDraft = String(draft ?? '');
+  const safeDraft = rawDraft.trim();
   if (!safeDraft) return { ok: false, error: 'empty_draft' };
-  if (safeDraft.length > MAX_POLISH_DRAFT_CHARS) {
+  if (rawDraft.length > MAX_POLISH_DRAFT_CHARS) {
     return { ok: false, error: 'draft_too_long', limit: MAX_POLISH_DRAFT_CHARS };
   }
   if (cli === 'off') return { ok: false, error: 'cli_disabled' };

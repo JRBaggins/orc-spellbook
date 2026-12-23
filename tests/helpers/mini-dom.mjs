@@ -1013,7 +1013,7 @@ export function makeBootstrap({
   return {
     ok: true,
     seq,
-    settings: { language: 'en', theme: 'auto', defaultStyle: 'claude-xml', pasteMode: 'auto', aiPolishCli: 'off' },
+    settings: { language: 'en', theme: 'auto', defaultStyle: 'claude-xml', pasteMode: 'auto', aiPolishCli: 'off', aiSuggestCli: 'off' },
     capabilities: { canSend: true, canLaunch: true },
     workspace,
     targets,

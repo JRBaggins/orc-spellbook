@@ -656,7 +656,13 @@ test('AI Deep Polish supports Diff view, explicit opt-in reverts on write failur
       if (name === 'atlas.bootstrap') return boot;
       if (name === 'atlas.setAiMode') {
         if (setAiModeFails) return { ok: false, error: 'settings_write_failed' };
-        return { ok: true, aiPolishCli: input.mode, detectedAiCli: 'claude' };
+        return {
+          ok: true,
+          aiSuggestCli: input.mode,
+          aiPolishCli: 'off',
+          settings: { ...boot.settings, aiSuggestCli: input.mode, aiPolishCli: 'off' },
+          detectedAiCli: 'claude',
+        };
       }
       if (name === 'atlas.aiSuggest') {
         suggestInputs.push(input);
@@ -805,19 +811,121 @@ test('P1 #4/#5: intermediate empty targets preserve reselect guard and createTer
     await ctx.flush();
     assert.equal(pushCalls.length, 0);
 
-    // Emit empty targets so + Terminal button renders, then test stale/mismatched createTerminal response.
+    // Stale/mismatched createTerminal response (even with fresh seq: 99 or missing workspace.id) MUST NOT select.
     ctx.emitPlugin('atlas.targetsChanged', { workspace: { id: 'ws-1', name: 'demo' }, targets: [], seq: 4 });
     createResp = {
       ok: true,
       terminalId: 'term-wrong-ws',
       workspace: { id: 'ws-2', name: 'other' },
       targets: [{ terminalId: 'term-wrong-ws', label: 'Other', state: 'terminal', isAgent: false, supportsBracketedPaste: false }],
-      seq: 0,
+      seq: 99,
     };
     ctx.click('[data-action="create-terminal"]');
     await ctx.flush();
     assert.notEqual(ctx.document.getElementById('target-select')?.value, 'term-wrong-ws');
     assert.ok(ctx.document.querySelector('#toast-root .toast.error'));
+
+    createResp = {
+      ok: true,
+      terminalId: 'term-missing-ws',
+      workspace: null,
+      targets: [{ terminalId: 'term-missing-ws', label: 'NoWS', state: 'terminal', isAgent: false, supportsBracketedPaste: false }],
+      seq: 100,
+    };
+    ctx.click('[data-action="create-terminal"]');
+    await ctx.flush();
+    assert.notEqual(ctx.document.getElementById('target-select')?.value, 'term-missing-ws');
+  } finally {
+    ctx.cleanup();
+  }
+});
+
+test('Gate 6 Cycle 2 UI: upgraded aiPolishCli stays opted out of suggest, overlapping writes serialize, empty workspace never auto-selects, and Library->Studio preserves AI pending', async () => {
+  const realSetTimeout = globalThis.setTimeout;
+  const boot = makeBootstrap({ targets: [] });
+  boot.settings.aiPolishCli = 'codex';
+  boot.settings.aiSuggestCli = 'off';
+  boot.detectedAiCli = 'claude';
+  const pushCalls = [];
+  const suggestCalls = [];
+  const modeResolvers = [];
+
+  const ctx = await mountController({
+    mode: 'tab',
+    handler: async (name, input) => {
+      if (name === 'atlas.bootstrap') return boot;
+      if (name === 'atlas.push') {
+        pushCalls.push(input);
+        return { ok: true, terminalId: input.terminalId, targetLabel: 'Shell', mode: 'single-line' };
+      }
+      if (name === 'atlas.setAiMode') {
+        return new Promise((resolve) => modeResolvers.push({ input, resolve }));
+      }
+      if (name === 'atlas.aiSuggest') {
+        suggestCalls.push(input);
+        return new Promise(() => {});
+      }
+      return { ok: true };
+    },
+  });
+  try {
+    // P1 #1: upgraded user with aiPolishCli='codex' and aiSuggestCli='off' must NOT fire live suggest.
+    assert.equal(ctx.document.getElementById('ai-mode-select').value, 'off');
+    ctx.input('#studio-draft', 'Write an API spec');
+    await new Promise((r) => realSetTimeout(r, 620));
+    await ctx.flush();
+    assert.equal(suggestCalls.length, 0);
+
+    // P1 #5: initially empty workspace must NOT auto-select newly appearing terminal on Push & Submit.
+    ctx.emitPlugin('atlas.targetsChanged', {
+      workspace: { id: 'ws-1', name: 'orc-prompt-atlas' },
+      targets: [{ terminalId: 'term-new-shell', label: 'zsh', state: 'terminal', isAgent: false, supportsBracketedPaste: false }],
+      seq: 2,
+    });
+    assert.equal(ctx.document.getElementById('target-select').value, '');
+    ctx.click('[data-action="submit-draft"]');
+    await ctx.flush();
+    assert.equal(pushCalls.length, 0);
+
+    // P1 #4: overlapping Codex (succeeds) -> Off (fails) reconciles selector strictly to confirmed 'codex'.
+    const sel = ctx.document.getElementById('ai-mode-select');
+    sel.value = 'codex';
+    sel.dispatchEvent(new Event('change', { bubbles: true }));
+    sel.value = 'off';
+    sel.dispatchEvent(new Event('change', { bubbles: true }));
+    assert.equal(modeResolvers.length, 1);
+    assert.equal(modeResolvers[0].input.mode, 'codex');
+    modeResolvers[0].resolve({
+      ok: true,
+      aiSuggestCli: 'codex',
+      aiPolishCli: 'codex',
+      settings: { ...boot.settings, aiSuggestCli: 'codex', aiPolishCli: 'codex' },
+      detectedAiCli: 'claude',
+    });
+    await ctx.flush();
+    assert.equal(modeResolvers.length, 2);
+    assert.equal(modeResolvers[1].input.mode, 'off');
+    modeResolvers[1].resolve({ ok: false, error: 'settings_write_failed' });
+    await ctx.flush();
+    assert.equal(ctx.document.getElementById('ai-mode-select').value, 'codex');
+
+    // P2 #10: switching Studio -> Library -> Studio while AI thinking must NOT restore local ghost or allow Tab accept.
+    ctx.input('#studio-draft', 'Debug auth race condition');
+    assert.match(ctx.document.getElementById('ghost-hint-bar').textContent, /AI thinking/);
+    ctx.click('[data-tab="library"]');
+    ctx.click('[data-tab="studio"]');
+    assert.match(ctx.document.getElementById('ghost-hint-bar').textContent, /AI thinking/);
+    const beforeTab = ctx.document.getElementById('studio-draft').value;
+    ctx.keydown('#studio-draft', 'Tab');
+    assert.equal(ctx.document.getElementById('studio-draft').value, beforeTab);
+
+    // P1 #3: atlas.settingsChanged syncs open panel to external setting change.
+    ctx.emitPlugin('atlas.settingsChanged', {
+      settings: { ...boot.settings, aiSuggestCli: 'off', aiPolishCli: 'off' },
+      detectedAiCli: 'claude',
+    });
+    assert.equal(ctx.document.getElementById('ai-mode-select').value, 'off');
+    assert.equal(ctx.document.getElementById('ghost-hint-bar').textContent.includes('AI thinking'), false);
   } finally {
     ctx.cleanup();
   }

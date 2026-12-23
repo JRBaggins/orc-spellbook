@@ -1385,9 +1385,10 @@ test('worker accepts null IPC inputs safely, filters agent status ticks accurate
   });
 
   try {
-    // Null IPC input must not throw TypeError and aiPolishCli defaults to opt-in 'off'.
+    // Null IPC input must not throw TypeError and both aiPolishCli & aiSuggestCli default to opt-in 'off'.
     const boot = await mock.handlers.get('atlas.bootstrap')(null);
     assert.equal(boot.settings.aiPolishCli, 'off');
+    assert.equal(boot.settings.aiSuggestCli, 'off');
     assert.equal(boot.detectedAiCli, 'claude');
     assert.equal(boot.capabilities.canCreateTerminal, true);
     assert.equal(boot.capabilities.canWriteSettings, true);
@@ -1423,14 +1424,17 @@ test('worker accepts null IPC inputs safely, filters agent status ticks accurate
     assert.equal((await mock.handlers.get('atlas.aiSuggest')({ draft: 'valid draft text', lang: 'en' })).error, 'cli_disabled');
     const setClaude = await mock.handlers.get('atlas.setAiMode')({ mode: 'claude' });
     assert.equal(setClaude.ok, true);
-    assert.equal(setClaude.aiPolishCli, 'claude');
+    assert.equal(setClaude.aiSuggestCli, 'claude');
     assert.equal((await mock.handlers.get('atlas.setAiMode')({ mode: 'auto' })).error, 'invalid_mode');
     assert.equal((await mock.handlers.get('atlas.setAiMode')({ mode: 'invalid' })).error, 'invalid_mode');
+
+    const titleA = BUILTIN_PROMPTS[0].title;
+    const titleB = BUILTIN_PROMPTS[1].title;
 
     // Single-flight abort: second suggest cancels first (wait until first actually starts).
     const p1 = mock.handlers.get('atlas.aiSuggest')({ draft: 'first-slow-draft', lang: 'en' });
     await firstStarted;
-    const p2 = mock.handlers.get('atlas.aiSuggest')({ draft: 'second-fast-draft', lang: 'en', relatedTitles: ['Builtin A'] });
+    const p2 = mock.handlers.get('atlas.aiSuggest')({ draft: 'second-fast-draft', lang: 'en', relatedTitles: [titleA] });
     const [r1, r2] = await Promise.all([p1, p2]);
     assert.equal(firstAbort?.aborted, true);
     assert.equal(r1.ok, false);
@@ -1438,22 +1442,26 @@ test('worker accepts null IPC inputs safely, filters agent status ticks accurate
     assert.equal(r2.ok, true);
     assert.equal(r2.cached, false);
 
-    // Identical draft + titles hits LRU cache; different relatedTitles misses cache; force bypasses cache.
+    // Identical draft + allowlisted built-in titles hits LRU cache; different built-in titles misses; force bypasses.
     const callsBefore = suggestCalls;
-    const r3 = await mock.handlers.get('atlas.aiSuggest')({ draft: 'second-fast-draft', lang: 'en', relatedTitles: ['Builtin A'] });
+    const r3 = await mock.handlers.get('atlas.aiSuggest')({ draft: 'second-fast-draft', lang: 'en', relatedTitles: [titleA] });
     assert.equal(r3.ok, true);
     assert.equal(r3.cached, true);
     assert.equal(suggestCalls, callsBefore);
 
-    const r4 = await mock.handlers.get('atlas.aiSuggest')({ draft: 'second-fast-draft', lang: 'en', relatedTitles: ['Builtin B'] });
+    const r4 = await mock.handlers.get('atlas.aiSuggest')({ draft: 'second-fast-draft', lang: 'en', relatedTitles: [titleB] });
     assert.equal(r4.ok, true);
     assert.equal(r4.cached, false);
     assert.equal(suggestCalls, callsBefore + 1);
 
-    const r5 = await mock.handlers.get('atlas.aiSuggest')({ draft: 'second-fast-draft', lang: 'en', relatedTitles: ['Builtin B'], force: true });
+    const r5 = await mock.handlers.get('atlas.aiSuggest')({ draft: 'second-fast-draft', lang: 'en', relatedTitles: [titleB], force: true });
     assert.equal(r5.ok, true);
     assert.equal(r5.cached, false);
     assert.equal(suggestCalls, callsBefore + 2);
+
+    // Non-built-in titles sent over direct IPC are stripped strictly by worker allowlist.
+    await mock.handlers.get('atlas.aiSuggest')({ draft: 'private title test', lang: 'en', relatedTitles: ['PRIVATE_PACK_TITLE', titleA] });
+    assert.equal(receivedTitles.at(-1).includes('PRIVATE_PACK_TITLE'), false);
 
     // Raw draft length > MAX_SUGGEST_DRAFT_CHARS is rejected even when trimmed length is smaller.
     const padded = `${' '.repeat(3_995)}hello world`;
@@ -1463,7 +1471,7 @@ test('worker accepts null IPC inputs safely, filters agent status ticks accurate
     // atlas.setAiMode('off') disables aiSuggest again.
     const setOff = await mock.handlers.get('atlas.setAiMode')({ mode: 'off' });
     assert.equal(setOff.ok, true);
-    assert.equal(setOff.aiPolishCli, 'off');
+    assert.equal(setOff.aiSuggestCli, 'off');
     const disabled = await mock.handlers.get('atlas.aiSuggest')({ draft: 'another draft here', lang: 'en' });
     assert.equal(disabled.ok, false);
     assert.equal(disabled.error, 'cli_disabled');
@@ -1569,13 +1577,23 @@ test('Gate 6 hardening: CLI args, static system prompt, settings fail-closed, cr
     await worker.stop();
   }
 
-  // P1 #5: handleCreateTerminal skips abort on same-workspace change, and skips focus on cross-workspace change
+  // P1 #5: handleCreateTerminal skips abort on same-workspace change, skips focus on cross-workspace change,
+  // and rejects focus failure / terminal closed during focus (P2 #8).
   const wsMock = createMockOrca();
   let focusCalls = 0;
   let switchDuringCreate = false;
+  let closeDuringFocus = false;
+  let failFocus = false;
   const wsOrigCall = wsMock.orca.host.call.bind(wsMock.orca.host);
   wsMock.orca.host.call = async (method, params) => {
-    if (method === 'terminal.focus') focusCalls++;
+    if (method === 'terminal.focus') {
+      focusCalls++;
+      if (failFocus) return { focused: false };
+      if (closeDuringFocus) {
+        wsMock.events.get('workspace.changed')({ context: { workspaceId: 'ws-1', displayName: 'demo-repo', branch: 'main', terminals: [] } });
+      }
+      return { focused: true };
+    }
     if (method === 'terminal.create') {
       if (switchDuringCreate) {
         wsMock.setWorkspace('ws-2');
@@ -1594,6 +1612,18 @@ test('Gate 6 hardening: CLI args, static system prompt, settings fail-closed, cr
     assert.equal(sameWsRes.ok, true);
     assert.equal(focusCalls, 1);
 
+    failFocus = true;
+    const focusFailRes = await wsMock.handlers.get('atlas.createTerminal')({ workspaceId: 'ws-1' });
+    assert.equal(focusFailRes.ok, false);
+    assert.equal(focusFailRes.error, 'focus_failed');
+    failFocus = false;
+
+    closeDuringFocus = true;
+    const closedRes = await wsMock.handlers.get('atlas.createTerminal')({ workspaceId: 'ws-1' });
+    assert.equal(closedRes.ok, false);
+    assert.equal(closedRes.error, 'targets_stale');
+    closeDuringFocus = false;
+
     switchDuringCreate = true;
     focusCalls = 0;
     const crossWsRes = await wsMock.handlers.get('atlas.createTerminal')({ workspaceId: 'ws-1' });
@@ -1602,6 +1632,108 @@ test('Gate 6 hardening: CLI args, static system prompt, settings fail-closed, cr
     assert.equal(focusCalls, 0);
   } finally {
     await wsWorker.stop();
+  }
+});
+
+test('Gate 6 Cycle 2: separate aiSuggestCli, settingsGen, onDidChange sync, expectedCli, malformed settings, padded polish cap, and stop during bootstrap', async () => {
+  // P3 #15: raw 12,000-char cap applies before trimming
+  const paddedPolish = await runAiDeepPolish(`${' '.repeat(12_000)}draft`, { cli: 'off' });
+  assert.equal(paddedPolish.ok, false);
+  assert.equal(paddedPolish.error, 'draft_too_long');
+
+  // P1 #1/#2/#3 + P3 #14: upgraded aiPolishCli='codex' does not enable live aiSuggestCli;
+  // delayed readSettings cannot resurrect AI after setAiMode('off'); settings.onDidChange invalidates and broadcasts.
+  let settingsListeners = [];
+  const settingsObj = { aiPolishCli: 'codex', aiSuggestCli: 'off' };
+  let delayedRead = null;
+  let returnMalformed = false;
+  let hangSettings = false;
+  let suggestCalls = 0;
+  const mock = createMockOrca({ settings: settingsObj });
+  mock.orca.settings = {
+    onDidChange(fn) {
+      settingsListeners.push(fn);
+      return { dispose() { settingsListeners = settingsListeners.filter((f) => f !== fn); } };
+    },
+  };
+  const origCall = mock.orca.host.call.bind(mock.orca.host);
+  mock.orca.host.call = async (method, params) => {
+    if (method === 'settings.get') {
+      if (hangSettings) return new Promise(() => {});
+      if (returnMalformed) return { ok: false };
+      if (delayedRead) return delayedRead;
+      return { settings: { ...settingsObj } };
+    }
+    return origCall(method, params);
+  };
+  const worker = await startWorker(mock.orca, {
+    detectCliFn: () => 'claude',
+    aiSuggestFn: async () => {
+      suggestCalls++;
+      return { ok: true, cli: 'claude', suggestions: [{ id: 'ai-0', label: 'Ok', suffix: ' verify.', isAi: true, isStarter: false, lang: 'en' }] };
+    },
+  });
+  try {
+    // Upgraded Deep Polish user remains opted out of automatic live suggestions.
+    assert.equal((await mock.handlers.get('atlas.aiSuggest')({ draft: 'upgrade draft', lang: 'en' })).error, 'cli_disabled');
+    assert.equal(suggestCalls, 0);
+
+    // Enable live suggestions via claude; expectedCli mismatch blocks transmission.
+    assert.equal((await mock.handlers.get('atlas.setAiMode')({ mode: 'claude' })).ok, true);
+    const mismatch = await mock.handlers.get('atlas.aiSuggest')({ draft: 'mismatch check', lang: 'en', expectedCli: 'codex' });
+    assert.equal(mismatch.ok, false);
+    assert.equal(mismatch.error, 'provider_mismatch');
+    assert.equal(suggestCalls, 0);
+
+    // Delayed settings.get returning claude MUST NOT resurrect AI after setAiMode('off') succeeds.
+    let releaseDelayed;
+    delayedRead = new Promise((r) => { releaseDelayed = r; });
+    const staleSuggest = mock.handlers.get('atlas.aiSuggest')({ draft: 'stale read draft', lang: 'en' });
+    await Promise.resolve();
+    assert.equal((await mock.handlers.get('atlas.setAiMode')({ mode: 'off' })).ok, true);
+    releaseDelayed({ settings: { aiPolishCli: 'codex', aiSuggestCli: 'claude' } });
+    await staleSuggest;
+    delayedRead = null;
+    assert.equal((await mock.handlers.get('atlas.aiSuggest')({ draft: 'must stay off', lang: 'en' })).error, 'cli_disabled');
+
+    // External settings.onDidChange broadcasts atlas.settingsChanged and clears cache.
+    const postsBefore = mock.posts.length;
+    settingsObj.aiSuggestCli = 'codex';
+    for (const fn of settingsListeners) fn({ key: 'aiSuggestCli' });
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.ok(mock.posts.slice(postsBefore).some((p) => p.event === 'atlas.settingsChanged' && p.payload.settings.aiSuggestCli === 'codex'));
+
+    // Malformed settings response { ok: false } is never cached as valid and falls back without blocking next fresh read.
+    returnMalformed = true;
+    const badRes = await mock.handlers.get('atlas.aiSuggest')({ draft: 'malformed check', lang: 'en', expectedCli: 'codex' });
+    assert.equal(badRes.ok, true);
+    returnMalformed = false;
+    settingsObj.aiSuggestCli = 'claude';
+    const recovered = await mock.handlers.get('atlas.aiSuggest')({ draft: 'recovered check', lang: 'en', expectedCli: 'claude' });
+    assert.equal(recovered.ok, true);
+
+    // Malformed { settings: null } before any successful read fails closed to 'off'.
+    const freshBadMock = createMockOrca();
+    const freshOrigCall = freshBadMock.orca.host.call.bind(freshBadMock.orca.host);
+    freshBadMock.orca.host.call = async (method, params) => (method === 'settings.get' ? { settings: null } : freshOrigCall(method, params));
+    const freshBadWorker = await startWorker(freshBadMock.orca, { detectCliFn: () => 'claude' });
+    try {
+      const b = await freshBadMock.handlers.get('atlas.bootstrap')({});
+      assert.equal(b.settings.aiSuggestCli, 'off');
+      assert.equal(b.settings.aiPolishCli, 'off');
+    } finally {
+      await freshBadWorker.stop();
+    }
+
+    // P2 #9: stop() settles immediately even when bootstrap is queued behind hanging settings.get.
+    hangSettings = true;
+    const bootHang = mock.handlers.get('atlas.bootstrap')({});
+    await worker.stop();
+    await bootHang;
+  } finally {
+    await worker.stop();
   }
 });
 
@@ -1620,13 +1752,25 @@ test('parseGhostSuggestionsJson preserves embedded fences, fixes English sentenc
   assert.equal(fenceParsed.length, 1);
   assert.ok(fenceParsed[0].suffix.includes('```ts'));
 
-  // P3-3: English sentence-boundary spacing avoids "email.Include" and inserts ". "
+  // P3-3: English sentence-boundary spacing avoids "email.Include" both before and after punctuation
   const spaced = parseGhostSuggestionsJson(
     JSON.stringify({ suggestions: [{ label: 'Examples', suffix: 'Include examples.' }] }),
     'Write an email',
     'en'
   );
   assert.equal(spaced[0].suffix, '. Include examples.');
+  const spacedAfterPeriod = parseGhostSuggestionsJson(
+    JSON.stringify({ suggestions: [{ label: 'Examples', suffix: 'Include examples.' }] }),
+    'Write an email.',
+    'en'
+  );
+  assert.equal(spacedAfterPeriod[0].suffix, ' Include examples.');
+  const spacedAfterQuestion = parseGhostSuggestionsJson(
+    JSON.stringify({ suggestions: [{ label: 'Examples', suffix: 'Include examples.' }] }),
+    'What about this?',
+    'en'
+  );
+  assert.equal(spacedAfterQuestion[0].suffix, ' Include examples.');
 
   const zhParsed = parseGhostSuggestionsJson(
     JSON.stringify({ suggestions: [{ label: ZH_SAMPLES.aiSuggestLabelZh, suffix: `${ZH_SAMPLES.aiSuggestDraftZh}${ZH_SAMPLES.aiSuggestSuffixZh}` }] }),

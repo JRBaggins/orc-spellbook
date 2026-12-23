@@ -50,8 +50,8 @@ export const UI_STRINGS = {
       if (mode === 'codex') return 'AI: Codex';
       return 'AI: Off';
     },
-    aiModeSelectLabel: 'AI suggestion CLI',
-    aiModeToggleTitle: 'Explicitly select opt-in local AI CLI (sends draft + up to 4 built-in pattern titles)',
+    aiModeSelectLabel: 'Live Tab AI suggestion CLI',
+    aiModeToggleTitle: 'Explicitly opt in to live Tab AI suggestions (sends draft + up to 4 built-in pattern titles; independent of Deep Polish CLI)',
     aiModeChanged: (label) => `Switched composer mode to ${label}`,
     aiEnableDetected: (cli) => `Enable ${cli === 'codex' ? 'Codex' : 'Claude'}`,
     aiEnableDetectedTitle: (cli) => `Opt in to ${cli === 'codex' ? 'Codex' : 'Claude'} CLI for live Tab suggestions (sends draft + up to 4 built-in pattern titles)`,
@@ -179,6 +179,7 @@ export const UI_STRINGS = {
     errStorageWrite: 'Storage write failed — no changes were reported saved.',
     errSettingsWriteFailed: 'Could not save AI mode setting — reverted to previous selection.',
     errSettingsUnavailable: 'Settings write API unavailable — AI mode was not changed.',
+    errProviderMismatch: 'Selected AI provider changed in another window or Settings — synced to latest setting.',
     errGeneric: (code) => `Action failed (${code || 'unknown'}).`,
     packTruncatedNotice: 'Some external/custom prompts were omitted from initial load for IPC budget. Use Load more in Library.',
     recentBadge: 'Recent',
@@ -289,8 +290,8 @@ export const UI_STRINGS = {
       if (mode === 'codex') return 'AI：Codex';
       return 'AI：关闭';
     },
-    aiModeSelectLabel: 'AI 联想 CLI',
-    aiModeToggleTitle: '显式选择启用的本地 AI CLI（将发送草稿及最多 4 条内置范式标题）',
+    aiModeSelectLabel: '实时 Tab AI 联想 CLI',
+    aiModeToggleTitle: '显式开启输入时的实时 AI 联想（发送草稿及最多 4 条内置范式标题，与深度润色 CLI 独立）',
     aiModeChanged: (label) => `已切换撰写引擎为 ${label}`,
     aiEnableDetected: (cli) => `启用 ${cli === 'codex' ? 'Codex' : 'Claude'}`,
     aiEnableDetectedTitle: (cli) => `点击启用本地 ${cli === 'codex' ? 'Codex' : 'Claude'} CLI 实时 Tab 联想（将发送草稿及最多 4 条内置范式标题）`,
@@ -418,6 +419,7 @@ export const UI_STRINGS = {
     errStorageWrite: '写入存储失败，未保存任何更改。',
     errSettingsWriteFailed: '无法保存 AI 模式设置，已恢复原选项。',
     errSettingsUnavailable: '当前环境不支持写入设置，AI 模式未变更。',
+    errProviderMismatch: 'AI 引擎已在其他窗口或设置页变更，已同步为最新配置。',
     errGeneric: (code) => `操作失败（${code || '未知错误'}）。`,
     packTruncatedNotice: '受 IPC 预算限制，初始仅加载了部分自定义/外部提示词，可在词库中点击「加载更多」。',
     recentBadge: '最近',
