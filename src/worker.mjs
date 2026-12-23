@@ -78,7 +78,17 @@ const STORAGE_KEYS = {
   migrationPending: 'atlas.migrationPending',
   rollbackLocks: 'atlas.rollbackLocks',
   optOutFences: 'atlas.optOutFences',
+  rollbackLockPrefix: 'atlas.rollbackLock.',
+  optOutFencePrefix: 'atlas.optOutFence.',
 };
+
+function rollbackLockKey(key) {
+  return `${STORAGE_KEYS.rollbackLockPrefix}${key}`;
+}
+
+function optOutFenceKey(key) {
+  return `${STORAGE_KEYS.optOutFencePrefix}${key}`;
+}
 
 let activeWorker = null;
 
@@ -219,10 +229,14 @@ export async function startWorker(
   let pendingSuggestOffWrites = 0;
   let pendingPolishOffWrites = 0;
   const rollbackBlock = { aiSuggestCli: false, aiPolishCli: false };
+  const inheritedLock = { aiSuggestCli: false, aiPolishCli: false };
+  const legacyLockPresent = { aiSuggestCli: false, aiPolishCli: false };
+  const legacyLockState = { aiSuggestCli: false, aiPolishCli: false };
   const walActive = { aiSuggestCli: false, aiPolishCli: false };
   const walClearInFlight = { aiSuggestCli: false, aiPolishCli: false };
   const durableOptOutFence = { aiSuggestCli: 0, aiPolishCli: 0 };
   const committedOptOutFence = { aiSuggestCli: 0, aiPolishCli: 0 };
+  const fenceWriteFailed = { aiSuggestCli: false, aiPolishCli: false };
   const rollbackLockMinReadId = { aiSuggestCli: 0, aiPolishCli: 0 };
   const rollbackInFlight = { aiSuggestCli: 0, aiPolishCli: 0 };
   const activeOptInWrite = { aiSuggestCli: null, aiPolishCli: null };
@@ -231,8 +245,9 @@ export async function startWorker(
   let rollbackLocksLoaded = false;
   let rollbackLocksUnavailable = false;
   let rollbackLocksLoadPromise = null;
-  let lockWriteChain = Promise.resolve();
-  const pendingFenceWrites = new Set();
+  const lockWriteChain = { aiSuggestCli: Promise.resolve(), aiPolishCli: Promise.resolve() };
+  const fenceWriteChain = { aiSuggestCli: Promise.resolve(), aiPolishCli: Promise.resolve() };
+  const pendingFenceWrites = { aiSuggestCli: new Set(), aiPolishCli: new Set() };
   const externalReconciling = { aiSuggestCli: 0, aiPolishCli: 0 };
   const externalChangeSeq = { aiSuggestCli: 0, aiPolishCli: 0 };
   const pendingExternalReads = { aiSuggestCli: new Set(), aiPolishCli: new Set() };
@@ -339,70 +354,129 @@ export async function startWorker(
     return out;
   }
 
+  function parseNonNegativeSafeInt(v) {
+    return typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 ? v : null;
+  }
+
+  function parsePerKeyLock(raw) {
+    if (!isPlainObject(raw)) return null;
+    const lockedRaw = ownProp(raw, 'locked');
+    const locked = lockedRaw === undefined ? false : lockedRaw;
+    if (typeof locked !== 'boolean') return null;
+    const committedRaw = ownProp(raw, 'committedFence');
+    const committedFence = committedRaw === undefined ? 0 : parseNonNegativeSafeInt(committedRaw);
+    if (committedFence === null) return null;
+    return { locked, committedFence };
+  }
+
+  function parsePerKeyFence(raw) {
+    if (!isPlainObject(raw)) return null;
+    const fenceRaw = ownProp(raw, 'fence');
+    const fence = fenceRaw === undefined ? 0 : parseNonNegativeSafeInt(fenceRaw);
+    if (fence === null) return null;
+    return fence;
+  }
+
   function recordConcurrentOptOutFence(key) {
     durableOptOutFence[key]++;
     if (stopped || stopController.signal.aborted) return;
-    const fp = writeStorageStrict(STORAGE_KEYS.optOutFences, {
-      aiSuggestCli: durableOptOutFence.aiSuggestCli,
-      aiPolishCli: durableOptOutFence.aiPolishCli,
-    })
-      .catch(() => {})
-      .finally(() => {
-        pendingFenceWrites.delete(fp);
-      });
-    pendingFenceWrites.add(fp);
+    const run = async () => {
+      if (stopped || stopController.signal.aborted) return { ok: false, error: 'worker_stopped' };
+      const res = await writeStorageStrict(optOutFenceKey(key), { fence: durableOptOutFence[key] });
+      if (!res.ok) {
+        fenceWriteFailed[key] = true;
+        rollbackBlock[key] = true;
+        log(`recordConcurrentOptOutFence(${key}) failed: ${res.error}`);
+      } else {
+        fenceWriteFailed[key] = false;
+      }
+      return res;
+    };
+    const next = fenceWriteChain[key].then(run, run);
+    fenceWriteChain[key] = next.catch(() => {});
+    pendingFenceWrites[key].add(next);
+    next.catch(() => {}).finally(() => pendingFenceWrites[key].delete(next));
   }
 
   async function ensureRollbackLocksLoaded() {
     if (rollbackLocksLoaded) return !rollbackLocksUnavailable;
     if (rollbackLocksLoadPromise) return rollbackLocksLoadPromise;
     rollbackLocksLoadPromise = (async () => {
-      const [locksRes, fencesRes] = await Promise.all([
+      const [
+        sugLockRes,
+        polLockRes,
+        sugFenceRes,
+        polFenceRes,
+        legacyLocksRes,
+        legacyFencesRes,
+      ] = await Promise.all([
+        readStorageStrict(rollbackLockKey('aiSuggestCli'), { locked: false, committedFence: 0 }),
+        readStorageStrict(rollbackLockKey('aiPolishCli'), { locked: false, committedFence: 0 }),
+        readStorageStrict(optOutFenceKey('aiSuggestCli'), { fence: 0 }),
+        readStorageStrict(optOutFenceKey('aiPolishCli'), { fence: 0 }),
         readStorageStrict(STORAGE_KEYS.rollbackLocks, { aiSuggestCli: false, aiPolishCli: false }),
         readStorageStrict(STORAGE_KEYS.optOutFences, { aiSuggestCli: 0, aiPolishCli: 0 }),
       ]);
-      if (!locksRes.ok || !fencesRes.ok) {
-        if (locksRes.error === 'worker_stopped' || fencesRes.error === 'worker_stopped' || stopped) {
+      const allRes = [sugLockRes, polLockRes, sugFenceRes, polFenceRes, legacyLocksRes, legacyFencesRes];
+      if (allRes.some((r) => !r.ok)) {
+        if (allRes.some((r) => r.error === 'worker_stopped') || stopped) {
           rollbackBlock.aiSuggestCli = true;
           rollbackBlock.aiPolishCli = true;
           return false;
         }
-        if (locksRes.error === 'storage_unavailable' && fencesRes.error === 'storage_unavailable') {
-          rollbackLocksLoaded = true;
-          rollbackLocksUnavailable = false;
-          return true;
-        }
+        // Fail closed permanently when lock storage is unavailable or unreadable so existing enabled settings cannot authorize dispatch.
         rollbackLocksUnavailable = true;
+        rollbackLocksLoaded = true;
         rollbackBlock.aiSuggestCli = true;
         rollbackBlock.aiPolishCli = true;
         return false;
       }
-      if (!isPlainObject(locksRes.value) || !isPlainObject(fencesRes.value)) {
+      const parsedSugLock = parsePerKeyLock(sugLockRes.value);
+      const parsedPolLock = parsePerKeyLock(polLockRes.value);
+      const parsedSugFence = parsePerKeyFence(sugFenceRes.value);
+      const parsedPolFence = parsePerKeyFence(polFenceRes.value);
+      const legacyLocksObj = isPlainObject(legacyLocksRes.value) ? legacyLocksRes.value : null;
+      const rawLegacyCommitted = legacyLocksObj ? ownProp(legacyLocksObj, 'committedFence') : null;
+      const parsedLegacyCommitted = !legacyLocksObj
+        ? null
+        : rawLegacyCommitted === undefined
+          ? { aiSuggestCli: 0, aiPolishCli: 0 }
+          : parseFenceMap(rawLegacyCommitted);
+      const parsedLegacyFences = parseFenceMap(legacyFencesRes.value);
+      if (
+        !parsedSugLock ||
+        !parsedPolLock ||
+        parsedSugFence === null ||
+        parsedPolFence === null ||
+        !legacyLocksObj ||
+        !parsedLegacyCommitted ||
+        !parsedLegacyFences
+      ) {
         rollbackLocksUnavailable = true;
+        rollbackLocksLoaded = true;
         rollbackBlock.aiSuggestCli = true;
         rollbackBlock.aiPolishCli = true;
         return false;
       }
-      const rawCommitted = ownProp(locksRes.value, 'committedFence');
-      const parsedCommitted = rawCommitted === undefined
-        ? { aiSuggestCli: 0, aiPolishCli: 0 }
-        : parseFenceMap(rawCommitted);
-      const parsedFences = parseFenceMap(fencesRes.value);
-      if (!parsedCommitted || !parsedFences) {
-        rollbackLocksUnavailable = true;
-        rollbackBlock.aiSuggestCli = true;
-        rollbackBlock.aiPolishCli = true;
-        return false;
-      }
+      const perKeyLocks = { aiSuggestCli: parsedSugLock, aiPolishCli: parsedPolLock };
+      const perKeyFences = { aiSuggestCli: parsedSugFence, aiPolishCli: parsedPolFence };
       let lockedNow = false;
       for (const k of ['aiSuggestCli', 'aiPolishCli']) {
-        durableOptOutFence[k] = Math.max(durableOptOutFence[k], parsedFences[k]);
-        committedOptOutFence[k] = Math.max(committedOptOutFence[k], parsedCommitted[k]);
-        if (ownProp(locksRes.value, k) === true || durableOptOutFence[k] > committedOptOutFence[k]) {
+        const legLocked = ownProp(legacyLocksObj, k) === true;
+        legacyLockPresent[k] = legLocked;
+        legacyLockState[k] = legLocked;
+        const diskLocked = perKeyLocks[k].locked || legLocked;
+        const diskCommitted = Math.max(perKeyLocks[k].committedFence, parsedLegacyCommitted[k]);
+        const diskFence = Math.max(perKeyFences[k], parsedLegacyFences[k]);
+        if (diskLocked || diskFence > diskCommitted) {
           if (!rollbackBlock[k]) lockedNow = true;
           rollbackBlock[k] = true;
+          inheritedLock[k] = true;
           rollbackLockMinReadId[k] = Math.max(rollbackLockMinReadId[k], settingsReadSeq);
         }
+        committedOptOutFence[k] = Math.max(committedOptOutFence[k], diskCommitted);
+        // Never reuse a fence number already committed on disk.
+        durableOptOutFence[k] = Math.max(durableOptOutFence[k], diskFence, committedOptOutFence[k]);
       }
       rollbackLocksLoaded = true;
       rollbackLocksUnavailable = false;
@@ -419,50 +493,54 @@ export async function startWorker(
     return rollbackLocksLoadPromise;
   }
 
-  function writeRollbackLocks(opts = null) {
+  function writeKeyLock(key, opts = null) {
     const run = async () => {
       if (stopped || stopController.signal.aborted) {
         return { ok: false, error: 'worker_stopped' };
       }
-      const clearKey = opts?.clearKey || '';
+      const clear = opts?.clear === true;
       const commitFence = Number.isFinite(opts?.commitFence) ? opts.commitFence : null;
       if (
-        clearKey &&
-        (rollbackInFlight[clearKey] > (opts?.fromRollback ? 1 : 0) ||
-          (commitFence !== null && durableOptOutFence[clearKey] > commitFence) ||
-          (opts?.requireNoRollbackBlock && rollbackBlock[clearKey]))
+        clear &&
+        (rollbackInFlight[key] > (opts?.fromRollback ? 1 : 0) ||
+          fenceWriteFailed[key] ||
+          pendingFenceWrites[key].size > 0 ||
+          (commitFence !== null && durableOptOutFence[key] > commitFence))
       ) {
         return { ok: false, error: 'superseded_by_opt_out' };
       }
-      const nextCommittedFence = {
-        aiSuggestCli: committedOptOutFence.aiSuggestCli,
-        aiPolishCli: committedOptOutFence.aiPolishCli,
-      };
-      if (clearKey && commitFence !== null) {
-        nextCommittedFence[clearKey] = Math.max(nextCommittedFence[clearKey], commitFence);
-      }
-      const payload = {
-        aiSuggestCli: clearKey === 'aiSuggestCli' ? false : Boolean(rollbackBlock.aiSuggestCli || walActive.aiSuggestCli),
-        aiPolishCli: clearKey === 'aiPolishCli' ? false : Boolean(rollbackBlock.aiPolishCli || walActive.aiPolishCli),
-        committedFence: nextCommittedFence,
-      };
-      const res = await writeStorageStrict(STORAGE_KEYS.rollbackLocks, payload);
+      const nextCommitted =
+        clear && commitFence !== null
+          ? Math.max(committedOptOutFence[key], commitFence)
+          : committedOptOutFence[key];
+      const locked = clear ? false : Boolean(rollbackBlock[key] || walActive[key]);
+      const res = await writeStorageStrict(rollbackLockKey(key), { locked, committedFence: nextCommitted });
       if (!res.ok) {
-        log(`writeRollbackLocks failed: ${res.error}`);
+        log(`writeKeyLock(${key}) failed: ${res.error}`);
         return res;
       }
-      rollbackLocksLoaded = true;
-      rollbackLocksUnavailable = false;
-      committedOptOutFence.aiSuggestCli = nextCommittedFence.aiSuggestCli;
-      committedOptOutFence.aiPolishCli = nextCommittedFence.aiPolishCli;
-      if (clearKey) {
-        walActive[clearKey] = false;
-        rollbackBlock[clearKey] = false;
+      committedOptOutFence[key] = nextCommitted;
+      if (clear) {
+        walActive[key] = false;
+        rollbackBlock[key] = false;
+        inheritedLock[key] = false;
+        if (legacyLockPresent[key]) {
+          legacyLockState[key] = false;
+          const legRes = await writeStorageStrict(STORAGE_KEYS.rollbackLocks, {
+            aiSuggestCli: legacyLockState.aiSuggestCli,
+            aiPolishCli: legacyLockState.aiPolishCli,
+            committedFence: {
+              aiSuggestCli: committedOptOutFence.aiSuggestCli,
+              aiPolishCli: committedOptOutFence.aiPolishCli,
+            },
+          });
+          if (legRes.ok) legacyLockPresent[key] = false;
+        }
       }
       return { ok: true };
     };
-    const next = lockWriteChain.then(run, run);
-    lockWriteChain = next.catch(() => {});
+    const next = lockWriteChain[key].then(run, run);
+    lockWriteChain[key] = next.catch(() => {});
     return next;
   }
 
@@ -490,20 +568,19 @@ export async function startWorker(
     return pub;
   }
 
-  function isKeyBlockedForAuth(key) {
+  function isKeyBlockedForAuth(key, { allowUnloaded = false } = {}) {
     const pendingOff = (key === 'aiSuggestCli' ? pendingSuggestOffWrites : pendingPolishOffWrites) > 0;
-    const optIn = activeOptInWrite[key];
-    const supersededOrUnackedOptIn = Boolean(
-      optIn &&
-      (offEpoch[key] > optIn.writeStartOffEpoch || externalChangeSeq[key] > optIn.writeStartExtSeq)
-    );
     return (
+      (!allowUnloaded && !rollbackLocksLoaded) ||
+      rollbackLocksUnavailable ||
       pendingOff ||
       rollbackBlock[key] ||
       rollbackInFlight[key] > 0 ||
+      walActive[key] ||
+      walClearInFlight[key] ||
+      Boolean(activeOptInWrite[key]) ||
       pendingExternalReads[key].size > 0 ||
-      externalReconciling[key] > 0 ||
-      supersededOrUnackedOptIn
+      externalReconciling[key] > 0
     );
   }
 
@@ -513,9 +590,9 @@ export async function startWorker(
       const pendingOff = (k === 'aiSuggestCli' ? pendingSuggestOffWrites : pendingPolishOffWrites) > 0;
       if (pendingOff) return true;
       if (rollbackInFlight[k] > 0) return true;
+      if (walActive[k] || walClearInFlight[k] || Boolean(activeOptInWrite[k])) return true;
       if (pendingExternalReads[k].size > 0) return true;
       if (externalReconciling[k] > 0) return true;
-      if (activeOptInWrite[k] && offEpoch[k] > activeOptInWrite[k].writeStartOffEpoch) return true;
     }
     return false;
   }
@@ -525,7 +602,7 @@ export async function startWorker(
     const pub = effectivePublicSettings(cfg);
     for (const k of ['aiSuggestCli', 'aiPolishCli']) {
       if (rollbackInFlight[k] > 0) return true;
-      if (activeOptInWrite[k] && offEpoch[k] > activeOptInWrite[k].writeStartOffEpoch) return true;
+      if (walActive[k] || walClearInFlight[k] || Boolean(activeOptInWrite[k])) return true;
       if (isKeyBlockedForAuth(k) && pub[k] !== 'off') return true;
     }
     return false;
@@ -549,13 +626,6 @@ export async function startWorker(
       recordConcurrentOptOutFence(key);
     }
     return true;
-  }
-
-  function restoreModeEpochAfterFailedOff(targetKey) {
-    const pendingOff = targetKey === 'aiSuggestCli' ? pendingSuggestOffWrites : pendingPolishOffWrites;
-    if (pendingOff === 0 && settingsLoadedOnce && settingsCache[targetKey] !== 'off' && !rollbackBlock[targetKey]) {
-      modeEpochState[targetKey] = settingsCache[targetKey];
-    }
   }
 
   function flushDeferredBroadcast() {
@@ -2123,10 +2193,11 @@ export async function startWorker(
       return;
     }
     const pub = effectivePublicSettings(cfg);
-    deferredSettingsBroadcast = false;
     const sig = `${cfg._seq}:${offEpoch.aiSuggestCli}:${offEpoch.aiPolishCli}:${pub.aiSuggestCli}:${pub.aiPolishCli}:${pub.language}:${pub.theme}:${pub.defaultStyle}:${pub.customPackPath}`;
-    if (sig === lastBroadcastSig) return;
-    lastBroadcastSig = sig;
+    if (sig === lastBroadcastSig) {
+      deferredSettingsBroadcast = false;
+      return;
+    }
     try {
       orca.panels?.post?.('atlas.settingsChanged', {
         settings: pub,
@@ -2134,8 +2205,10 @@ export async function startWorker(
         offEpoch: publicOffEpoch(),
         detectedAiCli: detectCliFn(),
       });
+      deferredSettingsBroadcast = false;
+      lastBroadcastSig = sig;
     } catch {
-      // panel may be closed
+      deferredSettingsBroadcast = true;
     }
   }
 
@@ -2165,10 +2238,7 @@ export async function startWorker(
     }
     if (!has('settings.set')) {
       if (externalReleaseOff) externalReleaseOff();
-      if (mode === 'off') {
-        restoreModeEpochAfterFailedOff(key);
-        notifyOffEpochSync();
-      }
+      if (mode === 'off') notifyOffEpochSync();
       return { ok: false, error: 'settings_set_unavailable', offEpoch: publicOffEpoch() };
     }
     const releaseOff = externalReleaseOff || beginPendingOffBarrier(key, mode);
@@ -2212,11 +2282,11 @@ export async function startWorker(
       ) {
         return buildSupersededEarly();
       }
-      // Write-Ahead Lock (WAL): durably persist lock=true before non-Off settings.set so crashes, peer unlocks, or dual failures stay locked across restarts.
+      // Write-Ahead Lock (WAL): durably persist per-key lock=true before non-Off settings.set so crashes or dual failures stay locked across restarts.
       const walStartFence = durableOptOutFence[key];
       if (mode !== 'off') {
         walActive[key] = true;
-        const walRes = await writeRollbackLocks();
+        const walRes = await writeKeyLock(key);
         if (!walRes.ok) {
           walActive[key] = false;
           return {
@@ -2230,7 +2300,7 @@ export async function startWorker(
         }
         if (signal?.aborted) {
           walActive[key] = false;
-          await writeRollbackLocks();
+          if (!rollbackBlock[key]) await writeKeyLock(key, { clear: true, commitFence: walStartFence });
           return { ok: false, error: 'aborted' };
         }
         if (isExternalDirty()) {
@@ -2238,12 +2308,12 @@ export async function startWorker(
           if (stopped || stopController.signal.aborted) return { ok: false, error: 'worker_stopped', offEpoch: publicOffEpoch() };
           if (signal?.aborted) {
             walActive[key] = false;
-            await writeRollbackLocks();
+            if (!rollbackBlock[key]) await writeKeyLock(key, { clear: true, commitFence: walStartFence });
             return { ok: false, error: 'aborted' };
           }
           if (reCfg._readFailed) {
             walActive[key] = false;
-            await writeRollbackLocks();
+            if (!rollbackBlock[key]) await writeKeyLock(key, { clear: true, commitFence: walStartFence });
             return { ok: false, error: 'settings_read_failed', offEpoch: publicOffEpoch() };
           }
         }
@@ -2254,7 +2324,7 @@ export async function startWorker(
           durableOptOutFence[key] > walStartFence
         ) {
           walActive[key] = false;
-          if (!stopped) await writeRollbackLocks();
+          if (!stopped && !rollbackBlock[key]) await writeKeyLock(key, { clear: true, commitFence: walStartFence });
           return buildSupersededEarly();
         }
       }
@@ -2263,10 +2333,18 @@ export async function startWorker(
       const writeStartOffEpoch = offEpoch[key];
       const writeStartExtSeq = externalChangeSeq[key];
       if (mode !== 'off') {
-        activeOptInWrite[key] = { writeStartOffEpoch, writeStartExtSeq, externalOffCounted: false };
+        activeOptInWrite[key] = { writeStartOffEpoch, writeStartExtSeq, externalOffCounted: false, externalReadFailed: false };
       }
       try {
-        async function rollbackSupersededOptIn(targetKey, fresh = null, minVerifiedReadId = 0) {
+        function emitMaskedAuthoritativeOff(targetKey) {
+          settingsSeq++;
+          const snap = { ...settingsCache, [targetKey]: 'off', _seq: settingsSeq };
+          settingsCache = { ...settingsCache, _seq: settingsSeq };
+          lastKnownSafeSettings = { ...settingsCache };
+          broadcastSettingsChanged(snap);
+        }
+
+        async function rollbackSupersededOptIn(targetKey, fresh = null, minVerifiedReadId = 0, { unackedWrite = false } = {}) {
           // Immediately lock out authorization and raise read-ordering barrier before awaiting rollback or re-reads.
           rollbackInFlight[targetKey]++;
           rollbackBlock[targetKey] = true;
@@ -2286,22 +2364,24 @@ export async function startWorker(
             polishGen++;
             for (const ac of [...activePolishControllers]) ac.abort('cli_disabled');
           }
+          const keepStickyLock = Boolean(unackedWrite || inheritedLock[targetKey] || fenceWriteFailed[targetKey]);
           try {
-            await writeRollbackLocks();
-            if (pendingFenceWrites.size > 0) {
-              await Promise.allSettled([...pendingFenceWrites]);
+            await writeKeyLock(targetKey);
+            if (pendingFenceWrites[targetKey].size > 0) {
+              await Promise.allSettled([...pendingFenceWrites[targetKey]]);
             }
             if (stopped || stopController.signal.aborted) {
               return { ok: false, error: 'worker_stopped', offEpoch: publicOffEpoch() };
             }
             if (
+              !keepStickyLock &&
               fresh &&
               !fresh._readFailed &&
               fresh._explicitOff?.[targetKey] === true &&
               Number.isFinite(fresh._readId) &&
               fresh._readId > minVerifiedReadId
             ) {
-              const clr = await writeRollbackLocks({ clearKey: targetKey, commitFence: durableOptOutFence[targetKey], fromRollback: true });
+              const clr = await writeKeyLock(targetKey, { clear: true, commitFence: durableOptOutFence[targetKey], fromRollback: true });
               if (clr.ok) broadcastSettingsChanged(fresh);
               return {
                 ok: false,
@@ -2343,20 +2423,26 @@ export async function startWorker(
               freshOff._explicitOff?.[targetKey] === true &&
               Number.isFinite(freshOff._readId) &&
               freshOff._readId > postRbBarrier;
-            let clearedOk = false;
+            if (verifiedOff && !keepStickyLock && !fenceWriteFailed[targetKey] && pendingFenceWrites[targetKey].size === 0) {
+              const clr = await writeKeyLock(targetKey, { clear: true, commitFence: durableOptOutFence[targetKey], fromRollback: true });
+              if (clr.ok) broadcastSettingsChanged(freshOff);
+              return {
+                ok: false,
+                error: 'superseded_by_opt_out',
+                [targetKey]: 'off',
+                offEpoch: publicOffEpoch(),
+                ...(clr.ok ? { settings: effectivePublicSettings(freshOff), settingsGen: freshOff._seq } : {}),
+              };
+            }
             if (verifiedOff) {
-              const clr = await writeRollbackLocks({ clearKey: targetKey, commitFence: durableOptOutFence[targetKey], fromRollback: true });
-              clearedOk = clr.ok;
-              if (clearedOk) broadcastSettingsChanged(freshOff);
+              broadcastSettingsChanged(freshOff);
             }
             return {
               ok: false,
               error: 'superseded_by_opt_out',
               [targetKey]: 'off',
               offEpoch: publicOffEpoch(),
-              ...(verifiedOff && clearedOk
-                ? { settings: effectivePublicSettings(freshOff), settingsGen: freshOff._seq }
-                : {}),
+              ...(verifiedOff ? { settings: effectivePublicSettings(freshOff), settingsGen: freshOff._seq } : {}),
             };
           } finally {
             rollbackInFlight[targetKey] = Math.max(0, rollbackInFlight[targetKey] - 1);
@@ -2371,7 +2457,7 @@ export async function startWorker(
           walClearInFlight[key] = true;
           let clearRes;
           try {
-            clearRes = await writeRollbackLocks({ clearKey: key, commitFence: preClearFence });
+            clearRes = await writeKeyLock(key, { clear: true, commitFence: preClearFence });
           } finally {
             walClearInFlight[key] = false;
           }
@@ -2387,7 +2473,7 @@ export async function startWorker(
             return { done: true, res: await rollbackSupersededOptIn(key) };
           }
           if (!clearRes.ok) {
-            // WAL clear failed (e.g. disk_full): fail closed live so live and restarted states stay consistent.
+            // WAL clear failed (e.g. disk_full): lock live state and broadcast authoritative masked Off with positive settingsGen.
             rollbackBlock[key] = true;
             walActive[key] = false;
             settingsGen++;
@@ -2404,9 +2490,9 @@ export async function startWorker(
               polishGen++;
               for (const ac of [...activePolishControllers]) ac.abort('cli_disabled');
             }
-            settingsCache = { ...settingsCache, at: -Infinity, _seq: -1 };
             activeOptInWrite[key] = null;
-            notifyOffEpochSync();
+            emitMaskedAuthoritativeOff(key);
+            settingsCache = { ...settingsCache, at: -Infinity, _seq: -1 };
             return {
               done: true,
               res: {
@@ -2432,13 +2518,14 @@ export async function startWorker(
               broadcastSettingsChanged(latest);
               flushDeferredBroadcast();
             }
+            const effLatest = effectivePublicSettings(latest);
             return {
               done: true,
               res: {
                 ok: true,
-                aiSuggestCli: latest.aiSuggestCli,
-                aiPolishCli: latest.aiPolishCli,
-                settings: effectivePublicSettings(latest),
+                aiSuggestCli: effLatest.aiSuggestCli,
+                aiPolishCli: effLatest.aiPolishCli,
+                settings: effLatest,
                 settingsGen: latest._readFailed ? -1 : latest._seq,
                 offEpoch: publicOffEpoch(),
                 detectedAiCli: detectCliFn(),
@@ -2483,16 +2570,48 @@ export async function startWorker(
             if (stopped || stopController.signal.aborted) {
               return { ok: false, error: 'worker_stopped', offEpoch: publicOffEpoch() };
             }
-            if (offEpoch[key] > writeStartOffEpoch || isPendingOff() || durableOptOutFence[key] > walStartFence) {
-              return await rollbackSupersededOptIn(key);
+            if (
+              offEpoch[key] > writeStartOffEpoch ||
+              isPendingOff() ||
+              durableOptOutFence[key] > walStartFence ||
+              activeOptInWrite[key]?.externalReadFailed
+            ) {
+              return await rollbackSupersededOptIn(key, null, 0, { unackedWrite: true });
+            }
+            if (externalChangeSeq[key] > writeStartExtSeq) {
+              rollbackBlock[key] = true;
+              walActive[key] = false;
+              await writeKeyLock(key);
+              activeOptInWrite[key] = null;
+              emitMaskedAuthoritativeOff(key);
+              settingsCache = { ...settingsCache, at: -Infinity, _seq: -1 };
+              return { ok: false, error: 'settings_write_failed', offEpoch: publicOffEpoch() };
+            }
+            walClearInFlight[key] = true;
+            try {
+              await writeKeyLock(key, { clear: !rollbackBlock[key], commitFence: walStartFence });
+            } finally {
+              walClearInFlight[key] = false;
+            }
+            if (stopped || stopController.signal.aborted) {
+              return { ok: false, error: 'worker_stopped', offEpoch: publicOffEpoch() };
+            }
+            // Re-check supersession and concurrent visibility after awaited cleanup write.
+            if (
+              offEpoch[key] > writeStartOffEpoch ||
+              isPendingOff() ||
+              durableOptOutFence[key] > walStartFence ||
+              activeOptInWrite[key]?.externalReadFailed ||
+              externalChangeSeq[key] > writeStartExtSeq
+            ) {
+              return await rollbackSupersededOptIn(key, null, 0, { unackedWrite: true });
             }
             walActive[key] = false;
-            await writeRollbackLocks();
+            activeOptInWrite[key] = null;
             releaseOff();
             return { ok: false, error: 'settings_write_failed', offEpoch: publicOffEpoch() };
           }
           releaseOff();
-          restoreModeEpochAfterFailedOff(key);
           notifyOffEpochSync();
           return { ok: false, error: 'settings_write_failed', offEpoch: publicOffEpoch() };
         }
@@ -2505,7 +2624,12 @@ export async function startWorker(
             if (stopped || stopController.signal.aborted) {
               return { ok: false, error: 'worker_stopped', offEpoch: publicOffEpoch() };
             }
-            if (offEpoch[key] > writeStartOffEpoch || isPendingOff() || durableOptOutFence[key] > walStartFence) {
+            if (
+              offEpoch[key] > writeStartOffEpoch ||
+              isPendingOff() ||
+              durableOptOutFence[key] > walStartFence ||
+              activeOptInWrite[key]?.externalReadFailed
+            ) {
               return await rollbackSupersededOptIn(key);
             }
           } finally {
@@ -2515,7 +2639,13 @@ export async function startWorker(
         }
 
         // If an Off arrived while this opt-in write was in flight, roll back the store and fail closed.
-        if (mode !== 'off' && (offEpoch[key] > writeStartOffEpoch || isPendingOff() || durableOptOutFence[key] > walStartFence)) {
+        if (
+          mode !== 'off' &&
+          (offEpoch[key] > writeStartOffEpoch ||
+            isPendingOff() ||
+            durableOptOutFence[key] > walStartFence ||
+            activeOptInWrite[key]?.externalReadFailed)
+        ) {
           return await rollbackSupersededOptIn(key);
         }
 
@@ -2563,18 +2693,25 @@ export async function startWorker(
             const commitReadId = Number.isFinite(fresh?._readId) ? Math.max(writeReadId, fresh._readId) : writeReadId;
             const walDone = await finalizeOptInWalClear(commitReadId);
             if (walDone.done) return walDone.res;
-          } else if (freshExplicitOff && (rollbackBlock[key] || durableOptOutFence[key] > committedOptOutFence[key])) {
-            await writeRollbackLocks({ clearKey: key, commitFence: durableOptOutFence[key] });
+          } else if (
+            freshExplicitOff &&
+            !inheritedLock[key] &&
+            !fenceWriteFailed[key] &&
+            pendingFenceWrites[key].size === 0 &&
+            (rollbackBlock[key] || durableOptOutFence[key] > committedOptOutFence[key])
+          ) {
+            await writeKeyLock(key, { clear: true, commitFence: durableOptOutFence[key] });
           }
           if (!fresh._readFailed) {
             broadcastSettingsChanged(fresh);
             flushDeferredBroadcast();
           }
+          const effFresh = effectivePublicSettings(fresh);
           return {
             ok: true,
-            aiSuggestCli: fresh.aiSuggestCli,
-            aiPolishCli: fresh.aiPolishCli,
-            settings: effectivePublicSettings(fresh),
+            aiSuggestCli: effFresh.aiSuggestCli,
+            aiPolishCli: effFresh.aiPolishCli,
+            settings: effFresh,
             settingsGen: fresh._readFailed ? -1 : fresh._seq,
             offEpoch: publicOffEpoch(),
             detectedAiCli: detectCliFn(),
@@ -2585,8 +2722,13 @@ export async function startWorker(
         if (mode !== 'off') {
           const walDone = await finalizeOptInWalClear(writeReadId);
           if (walDone.done) return walDone.res;
-        } else if (rollbackBlock[key] || durableOptOutFence[key] > committedOptOutFence[key]) {
-          await writeRollbackLocks({ clearKey: key, commitFence: durableOptOutFence[key] });
+        } else if (
+          !inheritedLock[key] &&
+          !fenceWriteFailed[key] &&
+          pendingFenceWrites[key].size === 0 &&
+          (rollbackBlock[key] || durableOptOutFence[key] > committedOptOutFence[key])
+        ) {
+          await writeKeyLock(key, { clear: true, commitFence: durableOptOutFence[key] });
         }
         settingsSeq++;
         settingsCache = {
@@ -2597,11 +2739,12 @@ export async function startWorker(
         lastKnownSafeSettings = { ...settingsCache };
         broadcastSettingsChanged(settingsCache);
         flushDeferredBroadcast();
+        const effCache = effectivePublicSettings(settingsCache);
         return {
           ok: true,
-          aiSuggestCli: settingsCache.aiSuggestCli,
-          aiPolishCli: settingsCache.aiPolishCli,
-          settings: effectivePublicSettings(settingsCache),
+          aiSuggestCli: effCache.aiSuggestCli,
+          aiPolishCli: effCache.aiPolishCli,
+          settings: effCache,
           settingsGen: settingsSeq,
           offEpoch: publicOffEpoch(),
           detectedAiCli: detectCliFn(),
@@ -3000,7 +3143,7 @@ export async function startWorker(
     if (draft.length > MAX_SUGGEST_DRAFT_CHARS) {
       return { ok: false, error: 'draft_too_long', limit: MAX_SUGGEST_DRAFT_CHARS };
     }
-    if (isKeyBlockedForAuth('aiSuggestCli')) {
+    if (isKeyBlockedForAuth('aiSuggestCli', { allowUnloaded: true })) {
       return { ok: false, error: 'cli_disabled' };
     }
 
@@ -3154,7 +3297,7 @@ export async function startWorker(
       }
       return local;
     };
-    if (isKeyBlockedForAuth('aiPolishCli')) {
+    if (isKeyBlockedForAuth('aiPolishCli', { allowUnloaded: true })) {
       return { ok: false, error: 'cli_disabled', fallback: safeFallback() };
     }
 
@@ -3345,6 +3488,9 @@ export async function startWorker(
       return { ok: false, error: 'hold_conflict' };
     }
     const release = beginPendingOffBarrier(key, 'off');
+    if (walActive[key] || activeOptInWrite[key] || walClearInFlight[key]) {
+      recordConcurrentOptOutFence(key);
+    }
     const timer = setTimeout(() => {
       const claimed = claimOptOutHold(holdId, ownerId, key);
       if (claimed) claimed();
@@ -3394,7 +3540,6 @@ export async function startWorker(
     try {
       p = enqueue(() => handleSetAiMode(clean, releaseOff, ctx?.signal, { arrivalSeq, expectedOffEpoch, offRecorded }), 'setAiMode');
     } catch (err) {
-      if (offRecorded) restoreModeEpochAfterFailedOff(key);
       releaseOff();
       throw err;
     }
@@ -3490,7 +3635,13 @@ export async function startWorker(
         .then(async (fresh) => {
           pendingExternalReads.aiSuggestCli.delete(syncP);
           pendingExternalReads.aiPolishCli.delete(syncP);
-          if (stopped || fresh._readFailed) return;
+          if (stopped) return;
+          if (fresh._readFailed) {
+            if (suggestTouched && activeOptInWrite.aiSuggestCli) activeOptInWrite.aiSuggestCli.externalReadFailed = true;
+            if (polishTouched && activeOptInWrite.aiPolishCli) activeOptInWrite.aiPolishCli.externalReadFailed = true;
+            flushDeferredBroadcast();
+            return;
+          }
           if (!rollbackLocksLoaded) await ensureRollbackLocksLoaded();
           if (stopped) return;
           const toPost = !externalSettingsDirty && settingsLoadedOnce && settingsCache._seq >= 0
@@ -3499,7 +3650,14 @@ export async function startWorker(
           broadcastSettingsChanged(toPost);
           flushDeferredBroadcast();
         })
-        .catch(() => {})
+        .catch(() => {
+          pendingExternalReads.aiSuggestCli.delete(syncP);
+          pendingExternalReads.aiPolishCli.delete(syncP);
+          if (stopped) return;
+          if (suggestTouched && activeOptInWrite.aiSuggestCli) activeOptInWrite.aiSuggestCli.externalReadFailed = true;
+          if (polishTouched && activeOptInWrite.aiPolishCli) activeOptInWrite.aiPolishCli.externalReadFailed = true;
+          flushDeferredBroadcast();
+        })
         .finally(() => {
           pendingExternalReads.aiSuggestCli.delete(syncP);
           pendingExternalReads.aiPolishCli.delete(syncP);

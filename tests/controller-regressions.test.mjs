@@ -2549,4 +2549,91 @@ test('Gate 6 Cycle 10 UI: cross-panel Off beats queued opt-in, repeated pack dri
       await w.stop();
     }
   }
+
+  // C16-P2-01: WAL clear failure during paused clear never leaks codex and leaves mounted UI on 'off' / disabled Polish.
+  for (const startMode of ['off', 'claude']) {
+    const store = { language: 'en', theme: 'auto', defaultStyle: 'claude-xml', pasteMode: 'auto', aiSuggestCli: startMode, aiPolishCli: startMode, customPackPath: '' };
+    let onChange = null;
+    let rejectClearSug = null;
+    let rejectClearPol = null;
+    let ctx = null;
+    const posts = [];
+    const handlers = new Map();
+    const orca = {
+      api: { major: 1, minor: 10 },
+      log: () => {},
+      panels: {
+        handle: (k, h) => handlers.set(k, h),
+        post: (ev, payload) => {
+          posts.push({ ev, payload });
+          if (ctx) ctx.emitPlugin(ev, payload);
+        },
+      },
+      events: { on: () => ({ dispose() {} }) },
+      commands: { register: () => ({ dispose() {} }) },
+      storage: {
+        get: async () => null,
+        set: async (k, v) => {
+          if (k === 'atlas.rollbackLock.aiSuggestCli' && v?.locked === false && !rejectClearSug) {
+            return new Promise((_r, rej) => { rejectClearSug = () => rej(new Error('disk_full')); });
+          }
+          if (k === 'atlas.rollbackLock.aiPolishCli' && v?.locked === false && !rejectClearPol) {
+            return new Promise((_r, rej) => { rejectClearPol = () => rej(new Error('disk_full')); });
+          }
+        },
+        delete: async () => {},
+      },
+      settings: { onDidChange: (fn) => { onChange = fn; return { dispose() {} }; } },
+      host: {
+        has: () => true,
+        call: async (m, p) => {
+          if (m === 'settings.get') return { settings: { ...store } };
+          if (m === 'settings.set') { store[p.key] = p.value; return { ok: true }; }
+          if (m === 'workspace.readContext') return { workspaceId: 'ws-1', displayName: 'demo', branch: 'main', terminals: [] };
+          if (m === 'workspace.list') return { workspaces: [{ id: 'ws-1', name: 'demo', branch: 'main', path: '' }] };
+          if (m === 'agents.list') return { agents: [] };
+          if (m === 'terminal.list') return { terminals: [] };
+          return {};
+        },
+      },
+    };
+    const w = await startWorker(orca, { detectCliFn: () => 'codex' });
+    ctx = await mountController({
+      mode: 'tab',
+      handler: (name, input) => handlers.get(name)(input, { panel: { id: `panel-wal-${startMode}`, surface: 'editor', contributionId: 'prompt-atlas' } }),
+    });
+    try {
+      await ctx.flush();
+      ctx.input('#studio-draft', 'wal clear failure draft');
+      const postsBefore = posts.length;
+      const sugP = handlers.get('atlas.setAiMode')({ target: 'suggest', mode: 'codex' });
+      await pause();
+      store.language = 'zh-CN';
+      onChange?.({ key: 'language' });
+      await pause();
+      assert.equal(
+        posts.slice(postsBefore).some((p) => p.ev === 'atlas.settingsChanged' && p.payload?.settings?.aiSuggestCli === 'codex'),
+        false,
+        `${startMode} paused suggest WAL clear must never broadcast codex`
+      );
+      rejectClearSug?.();
+      assert.equal((await sugP).error, 'storage_write_failed');
+      await ctx.flush();
+      await new Promise((r) => realSetTimeout(r, 20));
+      assert.equal(ctx.document.getElementById('ai-mode-select').value, 'off', `${startMode} suggest dropdown must show off`);
+
+      const polP = handlers.get('atlas.setAiMode')({ target: 'polish', mode: 'codex' });
+      await pause();
+      rejectClearPol?.();
+      assert.equal((await polP).error, 'storage_write_failed');
+      await ctx.flush();
+      await new Promise((r) => realSetTimeout(r, 20));
+      assert.equal(ctx.document.querySelector('[data-action="ai-polish"]').disabled, true, `${startMode} polish button must be disabled`);
+      assert.equal((await handlers.get('atlas.aiSuggest')({ draft: 'blocked', expectedCli: 'codex' })).error, 'cli_disabled');
+      assert.equal((await handlers.get('atlas.aiPolish')({ draft: 'blocked', expectedCli: 'codex' })).error, 'cli_disabled');
+    } finally {
+      ctx.cleanup();
+      await w.stop();
+    }
+  }
 });

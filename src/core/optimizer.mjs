@@ -246,9 +246,9 @@ const ENGINEERING_BUILD_ZH = /(实现|构建|开发|编写.{0,12}(程序|脚本|
 const WRITING_NOUN_GUARD_EN = '(?:blog|post|article|essay|memo|report|postmortem|retrospective|pitch|proposal|prd|slides|deck|copywriting|tweet|thread|newsletter|email|summary|outline|review|about|on|of|for|regarding|concerning|explaining|covering|describing|comparing|summarizing|introducing|into|with|from)';
 const WRITING_CODE_OBJ_EN = new RegExp(`\\b(?:write|draft|compose|author)\\s+(?:(?:a|an|the)\\s+)?(?:(?!${WRITING_NOUN_GUARD_EN}(?!-)\\b)[a-z0-9_-]+\\s+){0,2}(?:code|program|script|tool|app|application|utility|function|method|class|module|library|package|service|worker|handler|bot|cli|sdk|plugin|extension|parser|generator|builder|validator|formatter|client|server|sender|mailer|pipeline|cron|api|endpoint|webhook|middleware|migration|schema|daemon|engine|system)\\b(?!-(?:facing|ready|specific|friendly|side|centric|centered|visible|focused|approved)\\b)(?!(?:\\s+(?!(?:to|for|that|which|with|from|into|of|on|in|and|or)\\b)[a-z0-9_-]+)?(?:\\s+|-)(?:emails?|memos?|reports?|articles?|blogs?|essays?|newsletters?|summar(?:y|ies)|outlines?|repl(?:y|ies)|responses?|messages?|letters?|proposals?|pitch(?:es)?|prds?|decks?|slides?|postmortems?|retrospectives?|tweets?|threads?|reviews?|updates?|guides?)\\b)`, 'i');
 const ZH_WRITING_EXCLUDE_AFTER = '(?!\\s*(?:的)?\\s*(?:[A-Za-z0-9_+#.-]+\\s*)?(?:代码|解析|生成|发送|校验|格式化|客户端|服务端|处理|采集|爬虫|服务|接口|脚本|引擎|模块|工具|系统|程序|导出|导入|汇总|推送|自动|器|端))';
-const ZH_WRITING_HEAD = new RegExp(`(?:^|[^编])(?:写|起草|撰写|润色|整理)(?:一个|一份|一篇|一封|一段|几份|几篇)?(?:(?:关于|针对|围绕|有关|介绍|讲解|说明|总结|分析|面向|给)[^，。！？\\n]{0,24}的)?[^，。！？\\n]{0,24}(?:周报|月报|复盘|总结|汇报|演讲稿?|邮件|文章|博客|公众号|文案|提纲|调研报告|分析报告|报告|产品方案|推文|小红书|简历)${ZH_WRITING_EXCLUDE_AFTER}`);
+const ZH_WRITING_HEAD = new RegExp(`(?:^|[^编])(?:写|起草|撰写|润色|整理)(?:一个|一份|一篇|一封|一段|几份|几篇)?(?:(?:关于|针对|围绕|有关|介绍|讲解|说明|总结|分析|面向|给)[^，。！？\\n]{0,24}的)?[^，。！？\\n]{0,24}(?:周报|月报|复盘|总结|汇报|演讲稿?|邮件|文章|博客|公众号|文案|提纲|调研报告|分析报告|报告|产品方案|推文|小红书|简历|教程|指南)${ZH_WRITING_EXCLUDE_AFTER}`);
 const ZH_WRITING_OUTER_CLASSIFIER = new RegExp(`(?:^|[^编])(?:写|起草|撰写|润色|整理)(?:(?:一篇|一封)[^，。！？\\n]{0,36}|(?:一份|一段)(?:(?:关于|针对|围绕|有关|介绍|讲解|说明)[^，。！？\\n]{0,32}|(?:(?!代码|程序|脚本)[^，。！？\\n]){0,28}))(?:文章|博客|邮件|调研报告|分析报告|报告|周报|月报|复盘|总结|文案|演讲稿?|提纲|教程|指南)${ZH_WRITING_EXCLUDE_AFTER}`);
-const WRITING_CODE_OBJ_ZH = /(?:写|编写)[^，。！？\n]{0,24}(?:代码|程序|脚本|函数|类|模块|接口|服务|客户端|服务端|发送器|解析器|生成器|校验器|爬虫|插件|工具)(?!的(?:用法|原理|规范|风格|优化|文章|介绍|教程|对比|评测|分析|总结|博客|复盘|报告|指南|笔记)|(?:规范|风格|优化|文章|教程|指南|笔记|博客))/;
+const WRITING_CODE_OBJ_ZH = /(?:写|编写)[^，。！？\n]{0,24}(?:代码|程序|脚本|函数|类|模块|接口|服务|客户端|服务端|发送器|解析器|生成器|校验器|爬虫|插件|工具)(?!的(?:用法|原理|规范|风格|优化|文章|介绍|教程|对比|评测|分析|总结|博客|复盘|报告|指南|笔记)|(?:规范|风格|文章|教程|指南|笔记|博客))/;
 const PERIODIC_REVIEW_EN = /\b(?:weekly|monthly|quarterly|annual|year[- ]end|performance|peer|self|status|executive)[\s-]+review\b/gi;
 const CODE_REVIEW_EN = /\b(?:code\s+review|pr\s+review|audit|critique|red[- ]team|redteam|findings|pr\s+diff)\b/i;
 
@@ -266,7 +266,7 @@ const SCENARIO_PATTERNS = [
   { id: 'frontend', en: /\b(?:ui|ux|css|html|frontend|page|layout|sidebar|theme|dark\s+mode|animation|playwright|responsive)\b/i, zh: /(前端|界面|页面|排版|样式|视觉|侧栏|主题|截图)/ },
   { id: 'plan', en: /\b(?:plan|spec|architect|architecture|design|interview|grill|grill-me|ticket|tickets|roadmap)\b/i, zh: /(规划|方案|架构|设计|规格|访谈|拷问)/ },
   { id: 'general', en: ENGINEERING_BUILD_EN, zh: ENGINEERING_BUILD_ZH },
-  { id: 'writing', en: /\b(?:blog|article|essay|email|memo|report|postmortem|retrospective|summary|outline|pitch|proposal|prd|slides|deck|copywriting|tweet|(?:x|twitter|social)\s+thread|newsletter|weekly|quarterly)\b/i, zh: /(周报|月报|复盘|总结|汇报|演讲|邮件|文章|公众号|文案|提纲|调研|分析报告|产品方案|推文|小红书|简历)/ },
+  { id: 'writing', en: /\b(?:blog|article|essay|email|memo|report|postmortem|retrospective|summary|outline|pitch|proposal|prd|slides|deck|copywriting|tweet|(?:x|twitter|social)\s+thread|newsletter|weekly|quarterly)\b/i, zh: /(周报|月报|复盘|总结|汇报|演讲|邮件|文章|公众号|文案|提纲|调研|分析报告|产品方案|推文|小红书|简历|指南)/ },
 ];
 
 export function detectScenario(draft) {

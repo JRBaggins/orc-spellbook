@@ -270,6 +270,14 @@ test('writing scenario omits git-worktree boilerplate, buildLineDiff handles reo
   assert.equal(detectScenario(ZH_SAMPLES.zhWriteArticleHowToPythonWeekly), 'writing');
   assert.equal(detectScenario(ZH_SAMPLES.zhWriteSummaryAboutPythonCode), 'writing');
   assert.equal(detectScenario(ZH_SAMPLES.zhWriteBlogAboutCrawlerScript), 'writing');
+  assert.equal(detectScenario(ZH_SAMPLES.zhWritePythonScriptOptWeekly), 'general');
+  assert.equal(detectScenario(ZH_SAMPLES.zhWriteCodeOptWeekly), 'general');
+  assert.equal(detectScenario(ZH_SAMPLES.zhWriteCodeOptWeeklyFlow), 'general');
+  assert.equal(detectScenario(ZH_SAMPLES.zhWritePythonScriptOptGuide), 'writing');
+  for (const style of OPTIMIZATION_STYLES) {
+    const guideOpt = optimizePrompt(ZH_SAMPLES.zhWritePythonScriptOptGuide, { style: style.id, lang: 'zh-CN' });
+    assert.equal(guideOpt.optimizedText.includes(ZH_SAMPLES.dirtyWorktree), false, `${style.id} leaked worktree rule into optimization guide`);
+  }
   assert.equal(detectScenario('Write an email-sending service'), 'general');
   assert.equal(detectScenario('Write an email-parser'), 'general');
   assert.equal(detectScenario('Draft a client quarterly review'), 'writing');
