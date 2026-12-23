@@ -256,6 +256,18 @@ test('writing scenario omits git-worktree boilerplate, buildLineDiff handles reo
   assert.equal(detectScenario(ZH_SAMPLES.zhWritePythonScriptWeeklyReport), 'general');
   assert.equal(detectScenario(ZH_SAMPLES.zhWriteGoScriptWeeklyReport), 'general');
   assert.equal(detectScenario(ZH_SAMPLES.zhWriteSimpleTsCodeWeeklyReport), 'general');
+  assert.equal(detectScenario(ZH_SAMPLES.zhWritePythonOfCodeWeeklyReport), 'general');
+  assert.equal(detectScenario(ZH_SAMPLES.zhWriteGoWrittenScriptWeeklyReport), 'general');
+  assert.equal(detectScenario(ZH_SAMPLES.zhWriteTsCodeForWeeklyReport), 'general');
+  assert.equal(detectScenario(ZH_SAMPLES.zhWritePythonCodeSummarizeWeekly), 'general');
+  assert.equal(detectScenario(ZH_SAMPLES.zhWriteCodeWithPythonForWeekly), 'general');
+  assert.equal(detectScenario(ZH_SAMPLES.zhWriteArticlePythonCodeStyle), 'writing');
+  assert.equal(
+    optimizePrompt(ZH_SAMPLES.zhWriteArticlePythonCodeStyle, { style: 'claude-xml', lang: 'zh-CN' }).optimizedText.includes(ZH_SAMPLES.dirtyWorktree),
+    false
+  );
+  assert.equal(detectScenario(ZH_SAMPLES.zhWriteArticlePythonScriptOpt), 'writing');
+  assert.equal(detectScenario(ZH_SAMPLES.zhWriteArticleHowToPythonWeekly), 'writing');
   assert.equal(detectScenario(ZH_SAMPLES.zhWriteSummaryAboutPythonCode), 'writing');
   assert.equal(detectScenario(ZH_SAMPLES.zhWriteBlogAboutCrawlerScript), 'writing');
   assert.equal(detectScenario('Write an email-sending service'), 'general');

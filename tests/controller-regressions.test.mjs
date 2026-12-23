@@ -2464,4 +2464,89 @@ test('Gate 6 Cycle 10 UI: cross-panel Off beats queued opt-in, repeated pack dri
       await w.stop();
     }
   }
+
+  // C15-P2-01: cold-start language onDidChange while rollback locks are still loading never broadcasts codex or desyncs UI.
+  {
+    const store = { language: 'en', theme: 'auto', defaultStyle: 'claude-xml', pasteMode: 'auto', aiSuggestCli: 'codex', aiPolishCli: 'codex', customPackPath: '' };
+    let onChange = null;
+    let releaseLockGet = null;
+    let ctx = null;
+    const posts = [];
+    const handlers = new Map();
+    const orca = {
+      api: { major: 1, minor: 10 },
+      log: () => {},
+      panels: {
+        handle: (k, h) => handlers.set(k, h),
+        post: (ev, payload) => {
+          posts.push({ ev, payload });
+          if (ctx) ctx.emitPlugin(ev, payload);
+        },
+      },
+      events: { on: () => ({ dispose() {} }) },
+      commands: { register: () => ({ dispose() {} }) },
+      storage: {
+        get: async (k) => {
+          if (k === 'atlas.rollbackLocks') {
+            return new Promise((r) => {
+              releaseLockGet = () => r({ aiSuggestCli: true, aiPolishCli: true });
+            });
+          }
+          return null;
+        },
+        set: async () => {},
+        delete: async () => {},
+      },
+      settings: { onDidChange: (fn) => { onChange = fn; return { dispose() {} }; } },
+      host: {
+        has: () => true,
+        call: async (m) => {
+          if (m === 'settings.get') return { settings: { ...store } };
+          if (m === 'workspace.readContext') return { workspaceId: 'ws-1', displayName: 'demo', branch: 'main', terminals: [] };
+          if (m === 'workspace.list') return { workspaces: [{ id: 'ws-1', name: 'demo', branch: 'main', path: '' }] };
+          if (m === 'agents.list') return { agents: [] };
+          if (m === 'terminal.list') return { terminals: [] };
+          return {};
+        },
+      },
+    };
+    const w = await startWorker(orca, { detectCliFn: () => 'codex' });
+    ctx = await mountController({
+      mode: 'tab',
+      handler: (name, input) => handlers.get(name)(input, { panel: { id: 'panel-cold', surface: 'editor', contributionId: 'prompt-atlas' } }),
+    });
+    try {
+      await pause();
+      store.language = 'zh-CN';
+      onChange?.({ key: 'language' });
+      await pause();
+      assert.equal(
+        posts.some((p) => p.ev === 'atlas.settingsChanged' && (p.payload?.settings?.aiSuggestCli === 'codex' || p.payload?.settings?.aiPolishCli === 'codex')),
+        false,
+        'cold-start onDidChange must never broadcast locked codex before rollback locks finish loading'
+      );
+      releaseLockGet?.();
+      await ctx.flush();
+      await new Promise((r) => realSetTimeout(r, 20));
+      assert.equal(
+        posts.some((p) => p.ev === 'atlas.settingsChanged' && (p.payload?.settings?.aiSuggestCli === 'codex' || p.payload?.settings?.aiPolishCli === 'codex')),
+        false,
+        'zero codex broadcasts allowed even after locks resolve'
+      );
+      assert.equal(ctx.document.getElementById('ai-mode-select').value, 'off');
+      ctx.input('#studio-draft', 'cold start draft');
+      const polishBtn = ctx.document.querySelector('[data-action="ai-polish"]');
+      assert.ok(polishBtn, 'polish button must render with non-empty draft');
+      assert.equal(polishBtn.disabled, true);
+      const sug = await handlers.get('atlas.aiSuggest')({ draft: 'cold start blocked', expectedCli: 'codex' });
+      const pol = await handlers.get('atlas.aiPolish')({ draft: 'cold start blocked', expectedCli: 'codex' });
+      assert.equal(sug.ok, false);
+      assert.equal(sug.error, 'cli_disabled');
+      assert.equal(pol.ok, false);
+      assert.equal(pol.error, 'cli_disabled');
+    } finally {
+      ctx.cleanup();
+      await w.stop();
+    }
+  }
 });
