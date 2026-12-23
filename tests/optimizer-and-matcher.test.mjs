@@ -251,10 +251,13 @@ test('writing scenario omits git-worktree boilerplate, buildLineDiff handles reo
   assert.equal(detectScenario(ZH_SAMPLES.zhReportDbMigrationPlain), 'writing');
   assert.equal(detectScenario('Write code to generate a weekly report'), 'general');
   assert.equal(detectScenario(ZH_SAMPLES.zhWriteCodeWeeklyReport), 'general');
+  assert.equal(detectScenario(ZH_SAMPLES.zhWriteSnippetWeeklyReport), 'general');
   assert.equal(detectScenario('Write an email-sending service'), 'general');
   assert.equal(detectScenario('Write an email-parser'), 'general');
   assert.equal(detectScenario('Draft a client quarterly review'), 'writing');
   assert.equal(detectScenario('Write a client status update'), 'writing');
+  assert.equal(detectScenario('Write a client-facing quarterly review'), 'writing');
+  assert.equal(detectScenario('Write a developer-facing API guide'), 'writing');
   for (const writingDraft of [
     'Write a report on server uptime',
     'Write an article about parser performance',
@@ -264,6 +267,8 @@ test('writing scenario omits git-worktree boilerplate, buildLineDiff handles reo
     'Draft a customer service email',
     'Draft a client quarterly review',
     'Write a client status update',
+    'Write a client-facing quarterly review',
+    'Write a developer-facing API guide',
   ]) {
     const out = optimizePrompt(writingDraft, { style: 'claude-xml', lang: 'en' });
     assert.equal(out.optimizedText.includes('dirty git worktree'), false, `${writingDraft} leaked worktree rule`);

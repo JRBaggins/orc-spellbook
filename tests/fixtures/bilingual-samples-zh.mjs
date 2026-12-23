@@ -64,6 +64,7 @@ export const ZH_SAMPLES = {
   zhReportDbMigration: '写一份关于数据库迁移的调研报告',
   zhReportDbMigrationPlain: '写一份关于数据库迁移的报告',
   zhWriteCodeWeeklyReport: '写代码生成周报',
+  zhWriteSnippetWeeklyReport: '写一段代码生成周报',
   aiThinkingZh: 'AI 联想中',
   aiSuggestDraftZh: '帮我排查Go服务内存泄漏',
   aiSuggestLabelZh: '补充监控',

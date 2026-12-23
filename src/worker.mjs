@@ -76,6 +76,7 @@ const STORAGE_KEYS = {
   customPrefix: 'atlas.custom.',
   recents: 'atlas.recents',
   migrationPending: 'atlas.migrationPending',
+  rollbackLocks: 'atlas.rollbackLocks',
 };
 
 let activeWorker = null;
@@ -217,6 +218,10 @@ export async function startWorker(
   let pendingSuggestOffWrites = 0;
   let pendingPolishOffWrites = 0;
   const rollbackBlock = { aiSuggestCli: false, aiPolishCli: false };
+  let rollbackLocksLoaded = false;
+  let rollbackLocksUnavailable = false;
+  const externalReconciling = { aiSuggestCli: 0, aiPolishCli: 0 };
+  const pendingOffEpochCredits = { aiSuggestCli: 0, aiPolishCli: 0 };
   const externalChangeSeq = { aiSuggestCli: 0, aiPolishCli: 0 };
   const pendingExternalReads = { aiSuggestCli: new Set(), aiPolishCli: new Set() };
   let deferredSettingsBroadcast = false;
@@ -308,12 +313,78 @@ export async function startWorker(
     }
   };
 
+  async function ensureRollbackLocksLoaded() {
+    if (rollbackLocksLoaded) return !rollbackLocksUnavailable;
+    const res = await readStorageStrict(STORAGE_KEYS.rollbackLocks, { aiSuggestCli: false, aiPolishCli: false });
+    if (!res.ok) {
+      if (res.error === 'storage_unavailable') {
+        rollbackLocksLoaded = true;
+        rollbackLocksUnavailable = false;
+        return true;
+      }
+      rollbackLocksUnavailable = true;
+      rollbackBlock.aiSuggestCli = true;
+      rollbackBlock.aiPolishCli = true;
+      return false;
+    }
+    if (!isPlainObject(res.value)) {
+      rollbackLocksUnavailable = true;
+      rollbackBlock.aiSuggestCli = true;
+      rollbackBlock.aiPolishCli = true;
+      return false;
+    }
+    rollbackLocksLoaded = true;
+    rollbackLocksUnavailable = false;
+    if (ownProp(res.value, 'aiSuggestCli') === true) rollbackBlock.aiSuggestCli = true;
+    if (ownProp(res.value, 'aiPolishCli') === true) rollbackBlock.aiPolishCli = true;
+    return true;
+  }
+
+  async function persistRollbackLocks() {
+    const res = await writeStorageStrict(STORAGE_KEYS.rollbackLocks, {
+      aiSuggestCli: rollbackBlock.aiSuggestCli,
+      aiPolishCli: rollbackBlock.aiPolishCli,
+    });
+    if (!res.ok) {
+      log(`persistRollbackLocks failed: ${res.error}`);
+    } else {
+      rollbackLocksLoaded = true;
+      rollbackLocksUnavailable = false;
+    }
+    return res.ok;
+  }
+
+  function effectivePublicSettings(cfg) {
+    const pub = publicSettings(cfg);
+    if (rollbackBlock.aiSuggestCli) pub.aiSuggestCli = 'off';
+    if (rollbackBlock.aiPolishCli) pub.aiPolishCli = 'off';
+    return pub;
+  }
+
+  function isKeyBlockedForAuth(key) {
+    const pendingOff = (key === 'aiSuggestCli' ? pendingSuggestOffWrites : pendingPolishOffWrites) > 0;
+    return pendingOff || rollbackBlock[key] || pendingExternalReads[key].size > 0 || externalReconciling[key] > 0;
+  }
+
+  function accountForOffTransition(key, { consumeCommit = false } = {}) {
+    if (pendingOffEpochCredits[key] > 0) {
+      if (consumeCommit) pendingOffEpochCredits[key]--;
+      return false;
+    }
+    offEpoch[key]++;
+    latestOffArrivalSeq[key] = ++modeArrivalSeq;
+    if (!consumeCommit) pendingOffEpochCredits[key]++;
+    return true;
+  }
+
   function flushDeferredBroadcast() {
     if (stopped || !deferredSettingsBroadcast) return;
-    if (pendingSuggestOffWrites > 0 || pendingPolishOffWrites > 0 || rollbackBlock.aiSuggestCli || rollbackBlock.aiPolishCli) {
+    if (
+      isKeyBlockedForAuth('aiSuggestCli') ||
+      isKeyBlockedForAuth('aiPolishCli')
+    ) {
       return;
     }
-    deferredSettingsBroadcast = false;
     if (!externalSettingsDirty && settingsLoadedOnce && settingsCache._seq >= 0) {
       broadcastSettingsChanged(settingsCache);
     } else {
@@ -412,8 +483,7 @@ export async function startWorker(
     const polishChanged = prevLoaded && prevPolish !== nextPolish;
     if (suggestChanged) {
       if (nextSuggest === 'off') {
-        offEpoch.aiSuggestCli++;
-        latestOffArrivalSeq.aiSuggestCli = ++modeArrivalSeq;
+        accountForOffTransition('aiSuggestCli', { consumeCommit: true });
       }
       suggestWriteGen++;
       suggestGen++;
@@ -428,8 +498,7 @@ export async function startWorker(
     }
     if (polishChanged) {
       if (nextPolish === 'off') {
-        offEpoch.aiPolishCli++;
-        latestOffArrivalSeq.aiPolishCli = ++modeArrivalSeq;
+        accountForOffTransition('aiPolishCli', { consumeCommit: true });
       }
       polishWriteGen++;
       polishGen++;
@@ -512,6 +581,8 @@ export async function startWorker(
         const polishVal = ownProp(raw, 'aiPolishCli');
         const suggestVal = ownProp(raw, 'aiSuggestCli');
         const packVal = ownProp(raw, 'customPackPath');
+        const explicitSuggestOff = suggestVal === 'off';
+        const explicitPolishOff = polishVal === 'off';
         const parsed = {
           at: now(),
           language: ['auto', 'zh-CN', 'en'].includes(langVal) ? langVal : 'auto',
@@ -544,8 +615,18 @@ export async function startWorker(
           externalSettingsDirty = false;
           externalSuggestDirty = false;
           externalPolishDirty = false;
-          if (parsed.aiSuggestCli === 'off' && rollbackBlock.aiSuggestCli) rollbackBlock.aiSuggestCli = false;
-          if (parsed.aiPolishCli === 'off' && rollbackBlock.aiPolishCli) rollbackBlock.aiPolishCli = false;
+          let clearedLock = false;
+          if (rollbackLocksLoaded && !rollbackLocksUnavailable && explicitSuggestOff && rollbackBlock.aiSuggestCli) {
+            rollbackBlock.aiSuggestCli = false;
+            clearedLock = true;
+          }
+          if (rollbackLocksLoaded && !rollbackLocksUnavailable && explicitPolishOff && rollbackBlock.aiPolishCli) {
+            rollbackBlock.aiPolishCli = false;
+            clearedLock = true;
+          }
+          if (clearedLock) {
+            persistRollbackLocks().catch(() => {});
+          }
           // Invalidate/abort affected AI controllers after committing cache so readers never observe stale authorization.
           const { selfSuggestGen, selfPolishGen } = invalidateAiOnModeTransition(
             prevLoaded,
@@ -561,18 +642,23 @@ export async function startWorker(
           return {
             ...settingsCache,
             _seq: settingsSeq,
+            _explicitOff: { aiSuggestCli: explicitSuggestOff, aiPolishCli: explicitPolishOff },
             ...(selfSuggestGen !== undefined ? { _committedSuggestGen: selfSuggestGen } : {}),
             ...(selfPolishGen !== undefined ? { _committedPolishGen: selfPolishGen } : {}),
           };
         }
-        // Preserve external Off observations even when an overlapping opt-in write bumped settingsGen.
+        // Preserve explicit external Off observations even when an overlapping opt-in write bumped settingsGen.
         if (observeExternalOffKeys) {
+          const explicitOffMap = { aiSuggestCli: explicitSuggestOff, aiPolishCli: explicitPolishOff };
+          let bumpedExternal = false;
           for (const k of ['aiSuggestCli', 'aiPolishCli']) {
-            if (observeExternalOffKeys[k] && !bumpedExtOff[k] && parsed[k] === 'off') {
+            if (observeExternalOffKeys[k] && !bumpedExtOff[k] && explicitOffMap[k]) {
               bumpedExtOff[k] = true;
-              offEpoch[k]++;
-              latestOffArrivalSeq[k] = ++modeArrivalSeq;
+              if (accountForOffTransition(k, { consumeCommit: false })) bumpedExternal = true;
             }
+          }
+          if (bumpedExternal) {
+            return safeFallbackSettings({ failClosedAi, readFailed: true });
           }
         }
         // Only unrelated settings shifted: return scoped authorization without leaking unrelated fields or global _seq.
@@ -1113,7 +1199,11 @@ export async function startWorker(
     }
     const gen = workspacesCacheGen;
     const res = await call('workspace.list');
-    const wsFailed = isHostCallErrorEnvelope(res) || !Array.isArray(ownProp(res, 'workspaces'));
+    const badTruncated =
+      isPlainObject(res) &&
+      Object.prototype.hasOwnProperty.call(res, 'truncated') &&
+      typeof ownProp(res, 'truncated') !== 'boolean';
+    const wsFailed = isHostCallErrorEnvelope(res) || badTruncated || !Array.isArray(ownProp(res, 'workspaces'));
     const rows = wsFailed
       ? []
       : ownProp(res, 'workspaces').filter((r) => r && typeof r.id === 'string');
@@ -1178,11 +1268,14 @@ export async function startWorker(
     return obj;
   }
 
-  async function refreshTargets() {
+  async function refreshTargets({ forceWorkspaces = false } = {}) {
     const seq = ++targetRefreshSeq;
-    const ctx = has('workspace.readContext') ? await call('workspace.readContext') : context;
+    const rawCtx = has('workspace.readContext') ? await call('workspace.readContext') : context;
+    const workspaceContextFailed = has('workspace.readContext') && rawCtx !== null && isHostCallErrorEnvelope(rawCtx);
+    const ctx = workspaceContextFailed ? null : rawCtx;
     const hasCtxWsId = Boolean(typeof ctx?.workspaceId === 'string' && ctx.workspaceId.trim());
-    const { rows, truncated } = await listWorkspaces({ force: !hasCtxWsId });
+    const wsList = await listWorkspaces({ force: forceWorkspaces || !hasCtxWsId });
+    const { rows, truncated } = wsList;
     const activeRow = findFocusedWorkspace(rows, ctx, { truncated });
     const nextWorkspace = activeRow
       ? clipWorkspaceForIpc({
@@ -1210,7 +1303,11 @@ export async function startWorker(
       return enforceTargetsBudget({ workspace: lastWorkspace, targets: lastTargets, seq, stale: true }, ANSWER_MAX_BYTES);
     }
 
-    const agentsHasErr = isHostCallErrorEnvelope(agentsRes);
+    const agentsBadTruncated =
+      isPlainObject(agentsRes) &&
+      Object.prototype.hasOwnProperty.call(agentsRes, 'truncated') &&
+      typeof ownProp(agentsRes, 'truncated') !== 'boolean';
+    const agentsHasErr = isHostCallErrorEnvelope(agentsRes) || agentsBadTruncated;
     const rawAgents = Boolean(activeRow?.id) && agentsPresent && !agentsHasErr && Array.isArray(ownProp(agentsRes, 'agents'))
       ? ownProp(agentsRes, 'agents')
       : null;
@@ -1222,10 +1319,14 @@ export async function startWorker(
     const agentsOk = rawAgents !== null && !agentsMalformed;
     const agentsLookupFailed = Boolean(activeRow?.id) && (!agentsPresent || !agentsOk);
     const agentsTruncated = agentsOk && ownProp(agentsRes, 'truncated') === true;
+    const termBadTruncated =
+      isPlainObject(termListRes) &&
+      Object.prototype.hasOwnProperty.call(termListRes, 'truncated') &&
+      typeof ownProp(termListRes, 'truncated') !== 'boolean';
     const terminalListFailed = Boolean(activeRow?.id) && has('terminal.list') && (
-      isHostCallErrorEnvelope(termListRes) || !Array.isArray(ownProp(termListRes, 'terminals'))
+      isHostCallErrorEnvelope(termListRes) || termBadTruncated || !Array.isArray(ownProp(termListRes, 'terminals'))
     );
-    const workspaceListFailed = Boolean(activeRow?.id) && !hasCtxWsId && wsList.failed === true;
+    const workspaceListFailed = workspaceContextFailed || (Boolean(activeRow?.id) && has('workspace.list') && wsList.failed === true);
 
     context = ctx ?? null;
     const targetsById = new Map();
@@ -1316,6 +1417,7 @@ export async function startWorker(
 
   async function buildBootstrap(rawInput = {}) {
     const { forceSettings = false } = asObj(rawInput);
+    if (!rollbackLocksLoaded) await ensureRollbackLocksLoaded();
     const migRes = await ensureCustomIdMigration();
     const cfg = await readSettings(forceSettings);
     let latestCfg = cfg;
@@ -1373,7 +1475,7 @@ export async function startWorker(
       generatedAt: now(),
       catalogVersion: CATALOG_VERSION,
       catalogUpdatedAt: CATALOG_UPDATED_AT,
-      settings: publicSettings(latestCfg),
+      settings: effectivePublicSettings(latestCfg),
       settingsGen: bootSettingsSeq,
       offEpoch: publicOffEpoch(),
       capabilities: {
@@ -1525,7 +1627,7 @@ export async function startWorker(
     }
 
     // Always refresh targets immediately before acting so workspace switches never route stale.
-    const fresh = await refreshTargets();
+    const fresh = await refreshTargets({ forceWorkspaces: true });
     if (stopped || signal?.aborted) return { ok: false, error: stopped ? 'worker_stopped' : 'aborted' };
     if (workspaceEpoch !== arrivalEpoch) {
       return { ok: false, error: 'workspace_changed' };
@@ -1785,15 +1887,33 @@ export async function startWorker(
     };
   }
 
+  function notifyOffEpochSync() {
+    if (stopped) return;
+    if (settingsLoadedOnce && !externalSettingsDirty && settingsCache._seq >= 0) {
+      broadcastSettingsChanged(settingsCache);
+      return;
+    }
+    try {
+      orca.panels?.post?.('atlas.settingsChanged', {
+        settings: effectivePublicSettings(lastKnownSafeSettings),
+        settingsGen: -1,
+        offEpoch: publicOffEpoch(),
+        detectedAiCli: detectCliFn(),
+      });
+    } catch {
+      // panel may be closed
+    }
+  }
+
   function broadcastSettingsChanged(cfg) {
     if (cfg?._readFailed || !Number.isFinite(cfg?._seq) || cfg._seq < 0) return;
     const pub = publicSettings(cfg);
-    // Defer non-Off broadcasts while an opt-out barrier or rollback block is active; replay once cleared.
-    if ((pendingSuggestOffWrites > 0 || rollbackBlock.aiSuggestCli) && pub.aiSuggestCli !== 'off') {
+    // Defer non-Off broadcasts while opt-out barriers, rollback locks, or external reads are unresolved; replay once cleared.
+    if (isKeyBlockedForAuth('aiSuggestCli') && pub.aiSuggestCli !== 'off') {
       deferredSettingsBroadcast = true;
       return;
     }
-    if ((pendingPolishOffWrites > 0 || rollbackBlock.aiPolishCli) && pub.aiPolishCli !== 'off') {
+    if (isKeyBlockedForAuth('aiPolishCli') && pub.aiPolishCli !== 'off') {
       deferredSettingsBroadcast = true;
       return;
     }
@@ -1827,11 +1947,17 @@ export async function startWorker(
       ? meta.expectedOffEpoch
       : null;
     if (!has('settings.set')) {
+      if (mode === 'off' && meta?.creditAdded) {
+        pendingOffEpochCredits[key] = Math.max(0, pendingOffEpochCredits[key] - 1);
+      }
       if (externalReleaseOff) externalReleaseOff();
+      if (mode === 'off') notifyOffEpochSync();
       return { ok: false, error: 'settings_set_unavailable', offEpoch: publicOffEpoch() };
     }
     const releaseOff = externalReleaseOff || beginPendingOffBarrier(key, mode);
+    let credited = Boolean(meta?.creditAdded);
     try {
+      if (!rollbackLocksLoaded) await ensureRollbackLocksLoaded();
       if (stopped || stopController.signal.aborted) {
         return { ok: false, error: 'worker_stopped', offEpoch: publicOffEpoch() };
       }
@@ -1877,24 +2003,19 @@ export async function startWorker(
           return { ok: false, error: 'worker_stopped', offEpoch: publicOffEpoch() };
         }
         if (r.value?.ok !== true) {
+          releaseOff();
+          if (mode === 'off') notifyOffEpochSync();
           return { ok: false, error: 'settings_write_failed', offEpoch: publicOffEpoch() };
         }
       } catch (err) {
         log(`settings.set failed: ${err?.code ?? ''} ${err?.message ?? err}`);
+        releaseOff();
+        if (mode === 'off') notifyOffEpochSync();
         return { ok: false, error: 'settings_write_failed', offEpoch: publicOffEpoch() };
       }
 
-      // Wait for any external onDidChange reads that started while this opt-in write was in flight
-      // before advancing latestCommittedReadId so delayed external Off transitions are never dropped.
-      if (mode !== 'off' && externalChangeSeq[key] > writeStartExtSeq && pendingExternalReads[key].size > 0) {
-        await Promise.allSettled([...pendingExternalReads[key]]);
-        if (stopped || stopController.signal.aborted) {
-          return { ok: false, error: 'worker_stopped', offEpoch: publicOffEpoch() };
-        }
-      }
-
       async function rollbackSupersededOptIn(targetKey, fresh = null) {
-        // Immediately lock out authorization for targetKey before awaiting rollback or re-reads.
+        // Immediately and durably lock out authorization for targetKey before awaiting rollback or re-reads.
         rollbackBlock[targetKey] = true;
         if (targetKey === 'aiSuggestCli') {
           suggestWriteGen++;
@@ -1906,8 +2027,10 @@ export async function startWorker(
           polishGen++;
           for (const ac of [...activePolishControllers]) ac.abort('cli_disabled');
         }
-        if (fresh && !fresh._readFailed && fresh[targetKey] === 'off') {
+        await persistRollbackLocks();
+        if (fresh && !fresh._readFailed && fresh._explicitOff?.[targetKey] === true) {
           rollbackBlock[targetKey] = false;
+          await persistRollbackLocks();
           flushDeferredBroadcast();
           return {
             ok: false,
@@ -1934,8 +2057,9 @@ export async function startWorker(
           return { ok: false, error: 'superseded_by_opt_out', [targetKey]: 'off', offEpoch: publicOffEpoch() };
         }
         const freshOff = await readSettings(true);
-        if (!freshOff._readFailed && freshOff[targetKey] === 'off') {
+        if (!freshOff._readFailed && freshOff._explicitOff?.[targetKey] === true) {
           rollbackBlock[targetKey] = false;
+          await persistRollbackLocks();
           broadcastSettingsChanged(freshOff);
           flushDeferredBroadcast();
         }
@@ -1944,10 +2068,27 @@ export async function startWorker(
           error: 'superseded_by_opt_out',
           [targetKey]: 'off',
           offEpoch: publicOffEpoch(),
-          ...(!freshOff._readFailed && freshOff[targetKey] === 'off'
+          ...(!freshOff._readFailed && freshOff._explicitOff?.[targetKey] === true
             ? { settings: publicSettings(freshOff), settingsGen: freshOff._seq }
             : {}),
         };
+      }
+
+      // Hold externalReconciling continuously across pendingExternalReads and superseding check (zero microtask gap).
+      if (mode !== 'off' && externalChangeSeq[key] > writeStartExtSeq && pendingExternalReads[key].size > 0) {
+        externalReconciling[key]++;
+        try {
+          await Promise.allSettled([...pendingExternalReads[key]]);
+          if (stopped || stopController.signal.aborted) {
+            return { ok: false, error: 'worker_stopped', offEpoch: publicOffEpoch() };
+          }
+          if (offEpoch[key] > writeStartOffEpoch || isPendingOff()) {
+            return await rollbackSupersededOptIn(key);
+          }
+        } finally {
+          externalReconciling[key] = Math.max(0, externalReconciling[key] - 1);
+          flushDeferredBroadcast();
+        }
       }
 
       // If an Off arrived while this opt-in write was in flight, roll back the store and fail closed.
@@ -1992,8 +2133,11 @@ export async function startWorker(
         if (supersededAfterRead) {
           return rollbackSupersededOptIn(key, fresh);
         }
-        if (fresh && !fresh._readFailed && fresh[key] === mode) {
-          rollbackBlock[key] = false;
+        if (fresh && !fresh._readFailed && (mode === 'off' ? fresh._explicitOff?.[key] === true : fresh[key] === mode)) {
+          if (rollbackBlock[key]) {
+            rollbackBlock[key] = false;
+            await persistRollbackLocks();
+          }
         }
         if (!fresh._readFailed) {
           broadcastSettingsChanged(fresh);
@@ -2003,7 +2147,7 @@ export async function startWorker(
           ok: true,
           aiSuggestCli: fresh.aiSuggestCli,
           aiPolishCli: fresh.aiPolishCli,
-          settings: publicSettings(fresh),
+          settings: effectivePublicSettings(fresh),
           settingsGen: fresh._readFailed ? -1 : fresh._seq,
           offEpoch: publicOffEpoch(),
           detectedAiCli: detectCliFn(),
@@ -2011,7 +2155,14 @@ export async function startWorker(
       }
 
       // Preserve settingsCache.at so patching one key never extends the TTL of unrelated fields.
-      rollbackBlock[key] = false;
+      if (rollbackBlock[key]) {
+        rollbackBlock[key] = false;
+        await persistRollbackLocks();
+      }
+      if (mode === 'off' && credited) {
+        credited = false;
+        pendingOffEpochCredits[key] = Math.max(0, pendingOffEpochCredits[key] - 1);
+      }
       settingsSeq++;
       settingsCache = {
         ...settingsCache,
@@ -2027,12 +2178,15 @@ export async function startWorker(
         ok: true,
         aiSuggestCli: settingsCache.aiSuggestCli,
         aiPolishCli: settingsCache.aiPolishCli,
-        settings: publicSettings(settingsCache),
+        settings: effectivePublicSettings(settingsCache),
         settingsGen: settingsSeq,
         offEpoch: publicOffEpoch(),
         detectedAiCli: detectCliFn(),
       };
     } finally {
+      if (mode === 'off' && credited) {
+        pendingOffEpochCredits[key] = Math.max(0, pendingOffEpochCredits[key] - 1);
+      }
       releaseOff();
     }
   }
@@ -2422,7 +2576,7 @@ export async function startWorker(
     if (draft.length > MAX_SUGGEST_DRAFT_CHARS) {
       return { ok: false, error: 'draft_too_long', limit: MAX_SUGGEST_DRAFT_CHARS };
     }
-    if (pendingSuggestOffWrites > 0 || rollbackBlock.aiSuggestCli) {
+    if (isKeyBlockedForAuth('aiSuggestCli')) {
       return { ok: false, error: 'cli_disabled' };
     }
 
@@ -2440,6 +2594,9 @@ export async function startWorker(
           else ac.signal.addEventListener('abort', onAbort, { once: true });
         });
 
+        if (!rollbackLocksLoaded) await ensureRollbackLocksLoaded();
+        if (stopped) return { ok: false, error: 'worker_stopped' };
+        if (isKeyBlockedForAuth('aiSuggestCli')) return { ok: false, error: 'cli_disabled' };
         const cfg = await Promise.race([
           readSettings(true, { failClosedAi: true, scope: 'suggest', excludeAc: ac }).then((s) => ({ ok: true, cfg: s })),
           abortPromise,
@@ -2450,7 +2607,7 @@ export async function startWorker(
           activeGen = settings._committedSuggestGen;
         }
         if (stopped) return { ok: false, error: 'worker_stopped' };
-        if (pendingSuggestOffWrites > 0 || rollbackBlock.aiSuggestCli) return { ok: false, error: 'cli_disabled' };
+        if (isKeyBlockedForAuth('aiSuggestCli')) return { ok: false, error: 'cli_disabled' };
         if (ac.signal.aborted || activeGen !== suggestGen) return buildAbortedAiResult(ac, 'aiSuggestCli');
         if (settings._readFailed) {
           return { ok: false, error: 'settings_read_failed' };
@@ -2491,7 +2648,7 @@ export async function startWorker(
 
         // Synchronous pre-dispatch revalidation immediately before calling provider (no microtask gap).
         if (stopped) return { ok: false, error: 'worker_stopped' };
-        if (pendingSuggestOffWrites > 0 || rollbackBlock.aiSuggestCli) return { ok: false, error: 'cli_disabled' };
+        if (isKeyBlockedForAuth('aiSuggestCli')) return { ok: false, error: 'cli_disabled' };
         if (ac.signal.aborted || activeGen !== suggestGen) return buildAbortedAiResult(ac, 'aiSuggestCli');
         if (externalSuggestDirty || (settingsLoadedOnce && settingsCache.aiSuggestCli !== settings.aiSuggestCli)) {
           const isOff = settingsLoadedOnce && settingsCache.aiSuggestCli === 'off';
@@ -2567,7 +2724,7 @@ export async function startWorker(
       }
       return local;
     };
-    if (pendingPolishOffWrites > 0 || rollbackBlock.aiPolishCli) {
+    if (isKeyBlockedForAuth('aiPolishCli')) {
       return { ok: false, error: 'cli_disabled', fallback: safeFallback() };
     }
 
@@ -2585,6 +2742,11 @@ export async function startWorker(
           else ac.signal.addEventListener('abort', onAbort, { once: true });
         });
 
+        if (!rollbackLocksLoaded) await ensureRollbackLocksLoaded();
+        if (stopped) return { ok: false, error: 'worker_stopped', fallback: safeFallback() };
+        if (isKeyBlockedForAuth('aiPolishCli')) {
+          return { ok: false, error: 'cli_disabled', fallback: safeFallback() };
+        }
         const cfgRes = await Promise.race([
           readSettings(true, { failClosedAi: true, scope: 'polish', excludeAc: ac }).then((s) => ({ ok: true, cfg: s })),
           abortPromise,
@@ -2596,7 +2758,7 @@ export async function startWorker(
         }
         const style = typeof input?.style === 'string' && input.style ? input.style : cfg.defaultStyle;
         const lang = typeof input?.lang === 'string' && input.lang ? input.lang : 'en';
-        if (pendingPolishOffWrites > 0 || rollbackBlock.aiPolishCli) {
+        if (isKeyBlockedForAuth('aiPolishCli')) {
           return { ok: false, error: 'cli_disabled', fallback: safeFallback(style, lang) };
         }
         if (stopped || ac.signal.aborted || startPolishGen !== polishGen) {
@@ -2779,7 +2941,10 @@ export async function startWorker(
     const expectedOffEpoch = Number.isInteger(clean.expectedOffEpoch) && clean.expectedOffEpoch >= 0
       ? clean.expectedOffEpoch
       : null;
+    let creditAdded = false;
     if (!stopped && mode === 'off' && key) {
+      creditAdded = true;
+      pendingOffEpochCredits[key]++;
       latestOffArrivalSeq[key] = arrivalSeq;
       offEpoch[key]++;
     }
@@ -2789,8 +2954,9 @@ export async function startWorker(
       : () => {});
     let p;
     try {
-      p = enqueue(() => handleSetAiMode(clean, releaseOff, ctx?.signal, { arrivalSeq, expectedOffEpoch }), 'setAiMode');
+      p = enqueue(() => handleSetAiMode(clean, releaseOff, ctx?.signal, { arrivalSeq, expectedOffEpoch, creditAdded }), 'setAiMode');
     } catch (err) {
+      if (creditAdded) pendingOffEpochCredits[key] = Math.max(0, pendingOffEpochCredits[key] - 1);
       releaseOff();
       throw err;
     }
@@ -2879,8 +3045,11 @@ export async function startWorker(
       if (polishTouched) pendingExternalReads.aiPolishCli.add(syncP);
       syncP
         .then((fresh) => {
+          pendingExternalReads.aiSuggestCli.delete(syncP);
+          pendingExternalReads.aiPolishCli.delete(syncP);
           if (stopped || fresh._readFailed) return;
           broadcastSettingsChanged(fresh);
+          flushDeferredBroadcast();
         })
         .catch(() => {})
         .finally(() => {

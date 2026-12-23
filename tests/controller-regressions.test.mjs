@@ -2283,25 +2283,32 @@ test('Gate 6 Cycle 10 UI: cross-panel Off beats queued opt-in, repeated pack dri
     }
   }
 
-  // P2-01 + P2-02: failed Off updates client epoch so next Codex selection succeeds; panel's own stalled Off does not cancel newer Codex selection.
+  // P2-01 + P2-02 + C13-P2-01 + C13-P2-02: failed Off broadcasts epoch to Panel B so Panel B can opt in;
+  // panel's own stalled Off WITH settings.onDidChange echo still bumps epoch by +1 and preserves newer Codex selection.
   {
     const store = { language: 'en', theme: 'auto', defaultStyle: 'claude-xml', pasteMode: 'auto', aiSuggestCli: 'claude', aiPolishCli: 'off', customPackPath: '' };
     const writes = [];
     let failFirstOff = true;
     let releaseSecondOff = null;
-    let ctx;
+    let onSettingsChange = null;
+    let ctxA;
+    const posts = [];
     const handlers = new Map();
+    const ctxBReq = { panel: { id: 'panel-B', surface: 'editor', contributionId: 'prompt-atlas' } };
     const orca = {
       api: { major: 1, minor: 10 },
       log: () => {},
       panels: {
         handle: (k, h) => handlers.set(k, h),
-        post: (ev, payload) => { if (ctx) ctx.emitPlugin(ev, payload); },
+        post: (ev, payload) => {
+          posts.push({ ev, payload });
+          if (ctxA) ctxA.emitPlugin(ev, payload);
+        },
       },
       events: { on: () => ({ dispose() {} }) },
       commands: { register: () => ({ dispose() {} }) },
       storage: { get: async () => null, set: async () => {}, delete: async () => {} },
-      settings: { onDidChange: () => ({ dispose() {} }) },
+      settings: { onDidChange: (fn) => { onSettingsChange = fn; return { dispose() {} }; } },
       host: {
         has: () => true,
         call: async (m, p) => {
@@ -2313,9 +2320,16 @@ test('Gate 6 Cycle 10 UI: cross-panel Off beats queued opt-in, repeated pack dri
               return { ok: false };
             }
             if (p.value === 'off' && !releaseSecondOff) {
-              return new Promise((r) => { releaseSecondOff = () => { store[p.key] = p.value; r({ ok: true }); }; });
+              return new Promise((r) => {
+                releaseSecondOff = () => {
+                  store[p.key] = p.value;
+                  onSettingsChange?.({ key: p.key });
+                  r({ ok: true });
+                };
+              });
             }
             store[p.key] = p.value;
+            onSettingsChange?.({ key: p.key });
             return { ok: true };
           }
           if (m === 'workspace.readContext') return { workspaceId: 'ws-1', displayName: 'demo', branch: 'main', terminals: [] };
@@ -2327,39 +2341,44 @@ test('Gate 6 Cycle 10 UI: cross-panel Off beats queued opt-in, repeated pack dri
       },
     };
     const w = await startWorker(orca, { detectCliFn: () => null });
-    ctx = await mountController({
+    ctxA = await mountController({
       mode: 'tab',
       handler: (name, input) => handlers.get(name)(input, { panel: { id: 'panel-A', surface: 'editor', contributionId: 'prompt-atlas' } }),
     });
     try {
-      await ctx.flush();
-      const sel = ctx.document.getElementById('ai-mode-select');
-      // P2-01: failed Off reverts to Claude and syncs epoch so immediate Codex opt-in succeeds.
-      sel.value = 'off';
-      sel.dispatchEvent(new Event('change', { bubbles: true }));
-      await ctx.flush();
-      assert.equal(sel.value, 'claude');
+      await ctxA.flush();
+      const selA = ctxA.document.getElementById('ai-mode-select');
+      // C13-P2-02: Panel A's failed Off broadcasts updated epoch so Panel B's explicit Codex opt-in succeeds.
+      selA.value = 'off';
+      selA.dispatchEvent(new Event('change', { bubbles: true }));
+      await ctxA.flush();
+      assert.equal(selA.value, 'claude');
       assert.equal(store.aiSuggestCli, 'claude');
-      sel.value = 'codex';
-      sel.dispatchEvent(new Event('change', { bubbles: true }));
-      await ctx.flush();
-      assert.equal(sel.value, 'codex');
+      const epochPost = posts.filter((p) => p.ev === 'atlas.settingsChanged').at(-1);
+      assert.ok(epochPost?.payload?.offEpoch?.aiSuggestCli >= 1);
+      const panelBRes = await handlers.get('atlas.setAiMode')(
+        { mode: 'codex', target: 'suggest', expectedOffEpoch: epochPost.payload.offEpoch.aiSuggestCli },
+        ctxBReq
+      );
+      assert.equal(panelBRes.ok, true);
+      await ctxA.flush();
       assert.equal(store.aiSuggestCli, 'codex');
+      assert.equal(selA.value, 'codex');
 
-      // P2-02: stalled own Off followed by Codex on same panel promotes epoch and writes Codex.
-      sel.value = 'off';
-      sel.dispatchEvent(new Event('change', { bubbles: true }));
+      // C13-P2-01 + P2-02: stalled own Off with settings.onDidChange echo followed by Codex on Panel A promotes +1 and writes Codex.
+      selA.value = 'off';
+      selA.dispatchEvent(new Event('change', { bubbles: true }));
       await pause();
-      sel.value = 'codex';
-      sel.dispatchEvent(new Event('change', { bubbles: true }));
+      selA.value = 'codex';
+      selA.dispatchEvent(new Event('change', { bubbles: true }));
       await pause();
       releaseSecondOff();
-      await ctx.flush();
+      await ctxA.flush();
       await new Promise((r) => realSetTimeout(r, 20));
       assert.equal(store.aiSuggestCli, 'codex');
-      assert.equal(sel.value, 'codex');
+      assert.equal(selA.value, 'codex');
     } finally {
-      ctx.cleanup();
+      ctxA.cleanup();
       await w.stop();
     }
   }
