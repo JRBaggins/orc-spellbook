@@ -905,4 +905,87 @@ Feature Flag 与灰度计划：{{rollout_scope}}
     tags: ['Addy', '上线门禁', '错误预算', '灰度回滚'],
     originNote: '改编自 addyosmani/agent-skills/skills/shipping-and-launch/SKILL.md。',
   },
+  'addy-x-anti-comprehension-debt': {
+    title: 'Addy Osmani 消除「理解债」合入前速览简报',
+    summary: '合入大段 AI 生成改动前，用一页纸讲清核心不变量、失效模式、回滚成本与最该逐行细看的 3 处。',
+    whenToUse: '准备合入大量 Agent 产出的功能或重构、自己还没逐行读完代码时。',
+    avoidWhen: '一眼就能看懂的三行微小修改。',
+    prompt: `在我合入 **{{diff_scope}}** 之前，帮我清空**理解债**，写一份诚实紧凑的工程速览简报（上限 1 页，禁止宣传腔）。
+
+基于真实 diff 和测试，只覆盖 5 点：
+1. **心智模型**：1 张极简 ASCII 图或 4 条流程，说明数据怎么进、怎么变、怎么落盘。
+2. **承重不变量**：哪 3-5 条规则一破就会线上出事，标出精确 \`file:line\` 归属。
+3. **失效模式与爆炸半径**：异常输入、局部故障、超时或并发下哪里最先断？属于单向门还是可轻松回滚的双向门？
+4. **最该亲眼细看处**：排名前 3 个必须逐行精读的代码块及原因。
+5. **验证缺口**：已跑过的精确检查 vs 仍未测到的部分。`,
+    variables: [
+      { name: 'diff_scope', label: '待合入的 PR 或分支改动', placeholder: '当前分支相对 main 的改动' },
+    ],
+    anatomy: [
+      { label: '理解比敲字更稀缺', explanation: '呼应 Addy 核心论断：写代码已极便宜，理解与证明才是瓶颈。' },
+      { label: '注意力精准导航', explanation: '把宝贵的人类评审精力集中到风险最高的前 3 处代码块。' },
+      { label: '单双向门风险识别', explanation: '一眼揪出难以回滚的迁移与协议变更。' },
+    ],
+    tags: ['Addy', '理解债', '代码审查', '不变量', 'X爆款'],
+    originNote: '提炼自 Addy Osmani (@addyosmani) 关于消除 AI 理解债与验证正确性的文章。',
+  },
+  'addy-x-risk-tiered-pr-triage': {
+    title: 'Addy Osmani 风险分级 Agent PR 分流审查',
+    summary: '把大量并行 AI PR 按 5 项硬信号分成低/中/高三档风险，让人工审查精力聚焦高危接缝。',
+    whenToUse: '并行跑出大批 Agent PR、逐行平等通读已不现实时。',
+    avoidWhen: '单个微小的文档错字提交。',
+    prompt: `对 **{{pr_batch}}** 按 **低 / 中 / 高（LOW / MED / HIGH）** 合并风险分级，让人类审查安全扩容。
+
+按 5 项硬信号给每个 PR 打分：
+1. **契约与数据影响**：DB schema、迁移、公开 API、鉴权、计费或密钥。
+2. **爆炸半径**：共享核心库 vs 隔离叶子 UI/测试。
+3. **验证深度**：真实 E2E/属性/差分验证 vs 浅层 Mock 单测 vs 无测试。
+4. **可逆性**：是否有开关/易回滚 vs 单向状态变更。
+5. **改动诚实度**：有无 skip 测试、放宽超时、\`@ts-ignore\`/\`eslint-disable\` 或不明删除？
+
+输出排序表：\`PR | 风险档位 | 关键风险信号 | 缺失验证 | 建议审查动作\`。
+- **LOW**：绿灯 CI + 快速抽查即可合入。
+- **MED**：人工定点精读被标红代码块。
+- **HIGH**：完整人工精读 + 独立对抗审查后再合。`,
+    variables: [
+      { name: 'pr_batch', label: 'PR 列表或分支集合', placeholder: '待审 PR #102-#118' },
+    ],
+    anatomy: [
+      { label: '审查精力按风险配比', explanation: '用量化风险分流取代不可持续的平均用力通读。' },
+      { label: '拦截隐形放水信号', explanation: '抓出藏在绿灯 CI 背后的静默注释与跳过测试。' },
+      { label: '明确分级动作', explanation: '把风险评分直接映射到清晰的合入动作。' },
+    ],
+    tags: ['Addy', 'PR分流', '风险分级', '审查扩容', 'X爆款'],
+    originNote: '提炼自 Addy Osmani (@addyosmani) 关于规模化 Agentic Code Review 的分享。',
+  },
+  'addy-x-stop-overprompting-audit': {
+    title: 'Addy Osmani 停止过度提示 → 验证驱动升级',
+    summary: '删掉“一步步思考”“别犯错”等过时唠叨，替换为精准上下文与可一键跑通的确定性校验。',
+    whenToUse: '老提示词又长又啰嗦、充满情绪叮嘱，却依然产出不稳定时。',
+    avoidWhen: '本身已经简洁清晰且带可执行验收命令的短提示词。',
+    prompt: `按 Addy Osmani **“停止过度提示，把力气花在上下文和验证上”** 的原则，体检并精简这条提示词。
+
+现有提示词：
+{{legacy_prompt}}
+
+步骤：
+1. **删除过时废话**：砍掉情绪鸡汤与微管理套话（“你是世界级大师”“一步步思考”“绝不犯错”“深呼吸”）——现代强模型原生已具备这些能力。
+2. **补实真正上下文**：写明具体输入文件、项目约定与明确不做清单，替代空洞形容词。
+3. **挂上 1 步确定性校验**：
+   - 一条命令可跑、无需人工点来点去
+   - 明确通过/失败与可诊断报错
+   - 快速且稳定（从**单测 / E2E 用户流 / 属性不变量 / 新旧差分**中择优）。
+
+输出：(1) 删除的噪音行，(2) 精简版提示词，(3) 推荐挂接的校验方式。`,
+    variables: [
+      { name: 'legacy_prompt', label: '冗长啰嗦的旧提示词', placeholder: '粘贴塞满叮嘱套话的旧提示词…' },
+    ],
+    anatomy: [
+      { label: '清除时代残余废话', explanation: '释放被早期模型习惯占据的宝贵注意力预算。' },
+      { label: '一步可校验标准', explanation: '把提示词调优转为自动闭环自纠错。' },
+      { label: '多元验证菜单', explanation: '提醒不要把浅层单测误当成 E2E/属性/差分全覆盖。' },
+    ],
+    tags: ['Addy', '去过度提示', '验证驱动', '上下文精简', 'X爆款'],
+    originNote: '提炼自 Addy Osmani (@addyosmani) 关于过度提示 vs 验证闭环的公开文章。',
+  },
 };

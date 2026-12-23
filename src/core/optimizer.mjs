@@ -111,6 +111,17 @@ const EN_META = {
       verification: 'Verify the output includes a one-line essence, a plain-speech analogy, and where the analogy breaks.',
       structure: 'Present concisely as: (1) Essence, (2) Image/Story, (3) Insight, (4) Analogy Boundary.',
     },
+    writing: {
+      context: 'Anchor every claim in concrete facts, data, or source notes supplied; flag any missing evidence instead of fabricating stats.',
+      constraints: 'Write crisply for the target audience; cut corporate filler, buzzwords, and unsupported superlatives.',
+      constraintsList: [
+        'Write crisply for the target audience; eliminate filler and empty buzzwords.',
+        'Anchor every metric or claim in real supplied context; never invent citations.',
+      ],
+      alignment: 'Before drafting, confirm audience, core takeaway, and target length if ambiguous.',
+      verification: 'Verify the draft opens with the main takeaway, supports each point with concrete specifics, and ends with clear next actions.',
+      structure: 'Organize cleanly as: (1) Key Takeaway, (2) Supporting Evidence, (3) Decisions / Risks, (4) Next Actions.',
+    },
   },
   styles: {
     'claude-xml': {
@@ -231,6 +242,7 @@ const SCENARIO_PATTERNS = [
   { id: 'harness', en: /\b(?:system\s+prompt|claude\.md|agents\.md|cursorrules|prefix\s+cache|cache|caching|xml|json\s+schema|meta-prompt|prompt)\b/i, zh: /(提示词|缓存|规则)/ },
   { id: 'frontend', en: /\b(?:ui|ux|css|html|frontend|page|layout|sidebar|theme|dark\s+mode|animation|playwright|responsive)\b/i, zh: /(前端|界面|页面|排版|样式|视觉|侧栏|主题|截图)/ },
   { id: 'plan', en: /\b(?:plan|spec|architect|architecture|design|interview|grill|grill-me|ticket|tickets|roadmap)\b/i, zh: /(规划|方案|架构|设计|规格|访谈|拷问)/ },
+  { id: 'writing', en: /\b(?:blog|article|email|memo|report|postmortem|retrospective|summary|outline|pitch|proposal|prd|slides|deck|copywriting|tweet|thread|newsletter|essay|weekly|quarterly)\b/i, zh: /(周报|月报|复盘|总结|汇报|演讲|邮件|文章|公众号|文案|提纲|调研|分析报告|产品方案|推文|小红书|简历)/ },
 ];
 
 export function detectScenario(draft) {
@@ -439,7 +451,7 @@ export function computeGhostSuggestions(draft, { lang = 'en' } = {}) {
   return out;
 }
 
-function buildLineDiff(beforeText, afterText) {
+export function buildLineDiff(beforeText, afterText) {
   const beforeLines = String(beforeText || '').split('\n').map((l) => l.trimEnd());
   const afterLines = String(afterText || '').split('\n').map((l) => l.trimEnd());
   const beforeSet = new Set(beforeLines.filter((l) => l.trim().length > 0));
@@ -572,7 +584,7 @@ export function optimizePrompt(draft, { style = 'claude-xml', lang = 'en' } = {}
       `# Karpathy 4-Pillar Guardrails`,
       `1. **Think Before Coding**: ${alignLine}`,
       `2. **Simplicity First**: ${constraintList[0] || dc.simplicity}`,
-      `3. **Surgical Changes**: ${scenario === 'humanities' ? (constraintList[1] || constraintList[0]) : `${dc.surgical} ${dc.worktree}`}`,
+      `3. **Surgical Changes**: ${scenario === 'humanities' || scenario === 'writing' ? (constraintList[1] || constraintList[0]) : `${dc.surgical} ${dc.worktree}`}`,
       `4. **Goal-Driven Execution**: ${verifyLine}${extraConstraint}`,
       ``,
       `# ${L.contextHeader}`,
@@ -618,7 +630,11 @@ export function optimizePrompt(draft, { style = 'claude-xml', lang = 'en' } = {}
       `(execute-task ${safeQuoted})`,
     ].join('\n');
   } else {
-    const grillSteps = scenario === 'humanities' ? pack.humanitiesGrillSteps : pack.defaultGrillSteps;
+    const grillSteps = scenario === 'humanities'
+      ? pack.humanitiesGrillSteps
+      : scenario === 'writing'
+        ? (pack.writingGrillSteps || pack.humanitiesGrillSteps)
+        : pack.defaultGrillSteps;
     optimizedText = [
       `### ${L.requestBlock}`,
       text,

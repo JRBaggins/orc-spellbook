@@ -23,7 +23,12 @@ import {
   validatePrompt,
   validatePromptPack,
 } from './data/schema.mjs';
-import { runAiDeepPolish } from './node/ai-polish.mjs';
+import {
+  MAX_SUGGEST_DRAFT_CHARS,
+  detectAvailableCli,
+  runAiDeepPolish,
+  runAiGhostSuggest,
+} from './node/ai-polish.mjs';
 import { copyTextWithSystemClipboard } from './node/clipboard.mjs';
 import { createCustomPackLoader } from './node/custom-pack-loader.mjs';
 
@@ -134,9 +139,22 @@ function compactPromptListForIpc(list, maxItems) {
   return list.slice(0, maxItems);
 }
 
+const asObj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
+
+const VALID_AI_MODES = new Set(['auto', 'claude', 'codex', 'off']);
+const SUGGEST_CACHE_LIMIT = 40;
+
 export async function startWorker(
   orca,
-  { now = () => Date.now(), home, notifyMs = 400, aiPolishFn = runAiDeepPolish, copyFn = copyTextWithSystemClipboard } = {}
+  {
+    now = () => Date.now(),
+    home,
+    notifyMs = 400,
+    aiPolishFn = runAiDeepPolish,
+    aiSuggestFn = runAiGhostSuggest,
+    detectCliFn = detectAvailableCli,
+    copyFn = copyTextWithSystemClipboard,
+  } = {}
 ) {
   const packLoader = createCustomPackLoader({ home, reservedIds: RESERVED_BUILTIN_IDS });
 
@@ -146,7 +164,7 @@ export async function startWorker(
     theme: 'auto',
     defaultStyle: 'claude-xml',
     pasteMode: 'auto',
-    aiPolishCli: 'off',
+    aiPolishCli: 'auto',
     customPackPath: '',
   };
   let workspacesCache = { at: -Infinity, rows: [] };
@@ -209,7 +227,7 @@ export async function startWorker(
         ? raw.defaultStyle
         : 'claude-xml',
       pasteMode: ['auto', 'bracketed', 'single-line'].includes(raw.pasteMode) ? raw.pasteMode : 'auto',
-      aiPolishCli: ['off', 'codex', 'claude'].includes(raw.aiPolishCli) ? raw.aiPolishCli : 'off',
+      aiPolishCli: VALID_AI_MODES.has(raw.aiPolishCli) ? raw.aiPolishCli : 'auto',
       customPackPath: typeof raw.customPackPath === 'string' ? raw.customPackPath.trim() : '',
     };
     return settingsCache;
@@ -855,7 +873,8 @@ export async function startWorker(
     }
   }
 
-  async function buildBootstrap({ forceSettings = false } = {}) {
+  async function buildBootstrap(rawInput = {}) {
+    const { forceSettings = false } = asObj(rawInput);
     const migRes = await ensureCustomIdMigration();
     const cfg = await readSettings(forceSettings);
     const [customRes, favRes, recRes, packResult, targetState] = await Promise.all([
@@ -892,9 +911,12 @@ export async function startWorker(
       capabilities: {
         canSendTerminal: has('terminal.sendText'),
         canFocusTerminal: has('terminal.focus'),
+        canCreateTerminal: has('terminal.create'),
         canLaunchAgent: has('agent.launch'),
         canStore: has('storage.set') || Boolean(orca.storage?.set),
+        canWriteSettings: has('settings.set'),
       },
+      detectedAiCli: detectCliFn(),
       workspace: targetState.workspace,
       targets: targetState.targets,
       seq: targetState.seq,
@@ -920,7 +942,8 @@ export async function startWorker(
     return payload;
   }
 
-  async function handleListPromptsPage(input = {}) {
+  async function handleListPromptsPage(rawInput = {}) {
+    const input = asObj(rawInput);
     const migRes = await ensureCustomIdMigration();
     if (!migRes.ok) return { ok: false, error: migRes.error || 'migration_failed' };
     const source = input?.source === 'pack' ? 'pack' : 'custom';
@@ -955,7 +978,8 @@ export async function startWorker(
     return out;
   }
 
-  async function handleGetPrompt(input = {}) {
+  async function handleGetPrompt(rawInput = {}) {
+    const input = asObj(rawInput);
     const id = typeof input?.id === 'string' ? input.id.trim() : '';
     if (!id) return { ok: false, error: 'missing_id' };
     const builtin = BUILTIN_PROMPTS.find((p) => p.id === id);
@@ -981,7 +1005,8 @@ export async function startWorker(
     return v.ok ? { ok: true, prompt: v.prompt } : { ok: false, error: v.error };
   }
 
-  async function handlePush(input = {}, arrivalEpoch = workspaceEpoch) {
+  async function handlePush(rawInput = {}, arrivalEpoch = workspaceEpoch) {
+    const input = asObj(rawInput);
     const rawText = typeof input?.text === 'string' ? input.text : '';
     if (!rawText.trim()) return { ok: false, error: 'empty_prompt' };
 
@@ -1096,7 +1121,8 @@ export async function startWorker(
     };
   }
 
-  async function handleLaunchAgent(input = {}, arrivalEpoch = workspaceEpoch) {
+  async function handleLaunchAgent(rawInput = {}, arrivalEpoch = workspaceEpoch) {
+    const input = asObj(rawInput);
     const rawText = sanitizeTerminalText(typeof input?.text === 'string' ? input.text : '').trim();
     if (!rawText) return { ok: false, error: 'empty_prompt' };
     if (rawText.length > MAX_LAUNCH_PROMPT_CHARS) {
@@ -1159,7 +1185,84 @@ export async function startWorker(
     };
   }
 
-  async function handleSaveCustomPrompt(input = {}) {
+  async function handleCreateTerminal(rawInput = {}, arrivalEpoch = workspaceEpoch) {
+    const input = asObj(rawInput);
+    if (workspaceEpoch !== arrivalEpoch) {
+      return { ok: false, error: 'workspace_changed' };
+    }
+    if (!has('terminal.create')) {
+      return { ok: false, error: 'terminal_create_unavailable' };
+    }
+
+    const fresh = await refreshTargets();
+    if (workspaceEpoch !== arrivalEpoch) {
+      return { ok: false, error: 'workspace_changed' };
+    }
+    if (fresh?.stale) {
+      return { ok: false, error: 'targets_stale' };
+    }
+    const requestedWs = typeof input.workspaceId === 'string' && input.workspaceId.trim() ? input.workspaceId.trim() : '';
+    const activeWsId = fresh.workspace?.id || '';
+    if (requestedWs && (!activeWsId || requestedWs !== activeWsId)) {
+      return { ok: false, error: 'workspace_changed', ...(activeWsId ? { workspaceId: activeWsId } : {}) };
+    }
+    if (!activeWsId) {
+      return { ok: false, error: 'no_workspace' };
+    }
+
+    const title = typeof input.title === 'string' && input.title.trim() ? clipText(input.title.trim(), 64) : 'Prompt Atlas';
+    const created = await call('terminal.create', { workspaceId: activeWsId, title });
+    if (!created?.terminalId) {
+      return { ok: false, error: 'create_failed' };
+    }
+    if (has('terminal.focus')) {
+      await call('terminal.focus', { terminalId: created.terminalId });
+    }
+    const after = await refreshTargets();
+    if (workspaceEpoch !== arrivalEpoch) {
+      return { ok: false, error: 'workspace_changed' };
+    }
+    const targets = Array.isArray(after?.targets) ? [...after.targets] : [];
+    if (!targets.some((t) => t.terminalId === created.terminalId)) {
+      targets.push({
+        terminalId: created.terminalId,
+        label: title,
+        agent: null,
+        state: 'terminal',
+        isAgent: false,
+        supportsBracketedPaste: false,
+        workspaceId: activeWsId,
+        priority: 3,
+      });
+    }
+    return {
+      ok: true,
+      terminalId: created.terminalId,
+      workspace: after?.workspace || fresh.workspace,
+      targets,
+      seq: after?.seq ?? fresh.seq,
+    };
+  }
+
+  async function handleSetAiMode(rawInput = {}) {
+    const input = asObj(rawInput);
+    const mode = typeof input.mode === 'string' ? input.mode.trim() : '';
+    if (!VALID_AI_MODES.has(mode)) {
+      return { ok: false, error: 'invalid_mode' };
+    }
+    settingsCache = {
+      ...settingsCache,
+      aiPolishCli: mode,
+      at: now(),
+    };
+    if (has('settings.set')) {
+      await call('settings.set', { key: 'aiPolishCli', value: mode });
+    }
+    return { ok: true, aiPolishCli: mode, detectedAiCli: detectCliFn() };
+  }
+
+  async function handleSaveCustomPrompt(rawInput = {}) {
+    const input = asObj(rawInput);
     const migRes = await ensureCustomIdMigration();
     if (!migRes.ok) return { ok: false, error: migRes.error || 'migration_failed' };
     const mode = input?.mode === 'create' || input?.mode === 'edit' ? input.mode : 'upsert';
@@ -1266,7 +1369,8 @@ export async function startWorker(
     return response;
   }
 
-  async function handleDeleteCustomPrompt(input = {}) {
+  async function handleDeleteCustomPrompt(rawInput = {}) {
+    const input = asObj(rawInput);
     const migRes = await ensureCustomIdMigration();
     if (!migRes.ok) return { ok: false, error: migRes.error || 'migration_failed' };
     const id = typeof input?.id === 'string' ? input.id.trim() : '';
@@ -1331,7 +1435,8 @@ export async function startWorker(
     return response;
   }
 
-  async function handleToggleFavorite(input = {}) {
+  async function handleToggleFavorite(rawInput = {}) {
+    const input = asObj(rawInput);
     const migRes = await ensureCustomIdMigration();
     if (!migRes.ok) return { ok: false, error: migRes.error || 'migration_failed' };
     const rawId = typeof input?.id === 'string' ? input.id.trim() : '';
@@ -1349,7 +1454,8 @@ export async function startWorker(
     return { ok: true, favorites: next, favorited: !exists };
   }
 
-  async function handleImportPack(input = {}) {
+  async function handleImportPack(rawInput = {}) {
+    const input = asObj(rawInput);
     const migRes = await ensureCustomIdMigration();
     if (!migRes.ok) return { ok: false, error: migRes.error || 'migration_failed' };
     const rawPack = input?.pack;
@@ -1481,7 +1587,8 @@ export async function startWorker(
     return response;
   }
 
-  async function handleRecordUsage(input = {}) {
+  async function handleRecordUsage(rawInput = {}) {
+    const input = asObj(rawInput);
     const migRes = await ensureCustomIdMigration();
     if (!migRes.ok) return { ok: false, error: migRes.error || 'migration_failed' };
     const rawId = typeof input?.id === 'string' ? input.id.trim() : '';
@@ -1495,8 +1602,109 @@ export async function startWorker(
 
   const activePolishControllers = new Set();
   const activePolishPromises = new Set();
+  const activeSuggestPromises = new Set();
+  let activeSuggestController = null;
+  const suggestCache = new Map();
 
-  async function handleAiPolish(input = {}) {
+  function rememberSuggestCache(key, value) {
+    if (suggestCache.has(key)) suggestCache.delete(key);
+    suggestCache.set(key, value);
+    while (suggestCache.size > SUGGEST_CACHE_LIMIT) {
+      const oldestKey = suggestCache.keys().next().value;
+      if (oldestKey === undefined) break;
+      suggestCache.delete(oldestKey);
+    }
+  }
+
+  async function handleAiSuggest(rawInput = {}) {
+    const input = asObj(rawInput);
+    if (stopped) {
+      return { ok: false, error: 'worker_stopped' };
+    }
+    const cfg = await readSettings();
+    if (stopped) {
+      return { ok: false, error: 'worker_stopped' };
+    }
+    if (cfg.aiPolishCli === 'off') {
+      return { ok: false, error: 'cli_disabled' };
+    }
+
+    const draft = typeof input.draft === 'string' ? input.draft : '';
+    const trimmed = draft.trim();
+    if (!trimmed) return { ok: false, error: 'empty_draft' };
+    if (trimmed.length < 4) return { ok: false, error: 'draft_too_short' };
+    if (trimmed.length > MAX_SUGGEST_DRAFT_CHARS) {
+      return { ok: false, error: 'draft_too_long', limit: MAX_SUGGEST_DRAFT_CHARS };
+    }
+
+    const style = typeof input.style === 'string' && input.style ? input.style : cfg.defaultStyle;
+    const lang = typeof input.lang === 'string' && input.lang ? input.lang : 'en';
+    const relatedTitles = Array.isArray(input.relatedTitles)
+      ? input.relatedTitles.filter((t) => typeof t === 'string' && t.trim()).slice(0, 4)
+      : [];
+    const cacheKey = `${cfg.aiPolishCli}\0${style}\0${lang}\0${draft}`;
+    if (suggestCache.has(cacheKey)) {
+      const cached = suggestCache.get(cacheKey);
+      rememberSuggestCache(cacheKey, cached);
+      return { ok: true, cli: cached.cli, suggestions: cached.suggestions, cached: true };
+    }
+
+    if (activeSuggestController) {
+      activeSuggestController.abort();
+      activeSuggestController = null;
+    }
+    const ac = new AbortController();
+    activeSuggestController = ac;
+
+    let onAbort = null;
+    const work = (async () => {
+      try {
+        const abortPromise = new Promise((resolve) => {
+          onAbort = () => resolve({ ok: false, error: stopped ? 'worker_stopped' : 'aborted' });
+          if (ac.signal.aborted) onAbort();
+          else ac.signal.addEventListener('abort', onAbort, { once: true });
+        });
+        const suggestPromise = Promise.resolve()
+          .then(() =>
+            aiSuggestFn(draft, {
+              cli: cfg.aiPolishCli,
+              style,
+              lang,
+              relatedTitles,
+              signal: ac.signal,
+            })
+          )
+          .catch((err) => {
+            if (stopped || ac.signal.aborted) return { ok: false, error: stopped ? 'worker_stopped' : 'aborted' };
+            log(`aiSuggest threw: ${err?.message ?? err}`);
+            return { ok: false, error: 'cli_exception' };
+          });
+        const res = await Promise.race([suggestPromise, abortPromise]);
+        if (stopped) return { ok: false, error: 'worker_stopped' };
+        if (ac.signal.aborted) return { ok: false, error: 'aborted' };
+        if (!res?.ok || !Array.isArray(res.suggestions) || res.suggestions.length === 0) {
+          return { ok: false, error: res?.error || 'suggest_failed' };
+        }
+        const usedCli = res.cli || cfg.aiPolishCli;
+        const payload = { ok: true, cli: usedCli, suggestions: res.suggestions, cached: false };
+        if (exceedsIpcBudget(payload)) {
+          return { ok: false, error: 'output_too_large' };
+        }
+        rememberSuggestCache(cacheKey, { cli: usedCli, suggestions: res.suggestions });
+        return payload;
+      } finally {
+        if (onAbort) ac.signal.removeEventListener('abort', onAbort);
+        if (activeSuggestController === ac) activeSuggestController = null;
+        activeSuggestPromises.delete(work);
+      }
+    })();
+
+    activeSuggestPromises.add(work);
+    return work;
+  }
+
+  async function handleAiPolish(rawInput = {}) {
+    const input = asObj(rawInput);
     if (stopped) {
       return { ok: false, error: 'worker_stopped' };
     }
@@ -1549,7 +1757,7 @@ export async function startWorker(
         if (!res?.ok || !res.text) {
           return { ok: false, error: res?.error || 'cli_failed', fallback: safeFallback() };
         }
-        const out = { ok: true, cli: cfg.aiPolishCli, optimizedText: res.text };
+        const out = { ok: true, cli: res.cli || cfg.aiPolishCli, optimizedText: res.text };
         if (exceedsIpcBudget(out)) {
           return { ok: false, error: 'output_too_large', fallback: safeFallback() };
         }
@@ -1614,13 +1822,19 @@ export async function startWorker(
     const arrivalEpoch = workspaceEpoch;
     return enqueue(() => handleLaunchAgent(input, arrivalEpoch), 'launchAgent');
   }));
-  register(() => orca.panels?.handle('atlas.copyFallback', (input) => copyFn(String(input?.text ?? ''))));
+  register(() => orca.panels?.handle('atlas.createTerminal', (input) => {
+    const arrivalEpoch = workspaceEpoch;
+    return enqueue(() => handleCreateTerminal(input, arrivalEpoch), 'createTerminal');
+  }));
+  register(() => orca.panels?.handle('atlas.setAiMode', (input) => enqueue(() => handleSetAiMode(input), 'setAiMode')));
+  register(() => orca.panels?.handle('atlas.copyFallback', (input) => copyFn(String(asObj(input).text ?? ''))));
   register(() => orca.panels?.handle('atlas.saveCustomPrompt', (input) => enqueue(() => handleSaveCustomPrompt(input), 'saveCustom')));
   register(() => orca.panels?.handle('atlas.deleteCustomPrompt', (input) => enqueue(() => handleDeleteCustomPrompt(input), 'deleteCustom')));
   register(() => orca.panels?.handle('atlas.toggleFavorite', (input) => enqueue(() => handleToggleFavorite(input), 'toggleFavorite')));
   register(() => orca.panels?.handle('atlas.importPack', (input) => enqueue(() => handleImportPack(input), 'importPack')));
   register(() => orca.panels?.handle('atlas.recordUsage', (input) => enqueue(() => handleRecordUsage(input), 'recordUsage')));
   register(() => orca.panels?.handle('atlas.aiPolish', (input) => handleAiPolish(input)));
+  register(() => orca.panels?.handle('atlas.aiSuggest', (input) => handleAiSuggest(input)));
 
   register(() => orca.commands?.register('promptAtlas.summary', () => enqueue(async () => {
     const customRes = await readCustomPromptsStrict();
@@ -1635,10 +1849,13 @@ export async function startWorker(
     ].join('\n');
   }, 'summary')));
 
-  register(() => orca.events?.on('agent.status.changed', () => {
-    // Invalidate target snapshot immediately and schedule debounced refresh.
-    targetRefreshSeq++;
-    lastTargets = [];
+  register(() => orca.events?.on('agent.status.changed', (payload) => {
+    // Ignore status ticks from unrelated workspaces so background agents never churn target refreshes.
+    const activeWsId = lastWorkspace?.id;
+    if (activeWsId && payload && typeof payload === 'object') {
+      const evtWs = payload.workspaceListId || payload.workspaceId || '';
+      if (evtWs && evtWs !== activeWsId) return;
+    }
     scheduleTargetsNotify();
   }));
   register(() => orca.events?.on('workspace.changed', (payload) => {
@@ -1660,15 +1877,22 @@ export async function startWorker(
     targets: refreshTargets,
     push: handlePush,
     launchAgent: handleLaunchAgent,
+    createTerminal: handleCreateTerminal,
+    setAiMode: handleSetAiMode,
     saveCustomPrompt: handleSaveCustomPrompt,
     deleteCustomPrompt: handleDeleteCustomPrompt,
     toggleFavorite: handleToggleFavorite,
     importPack: handleImportPack,
     recordUsage: handleRecordUsage,
     aiPolish: handleAiPolish,
+    aiSuggest: handleAiSuggest,
     async stop() {
       stopped = true;
       clearTimeout(notifyTimer);
+      if (activeSuggestController) {
+        activeSuggestController.abort();
+        activeSuggestController = null;
+      }
       for (const ac of [...activePolishControllers]) {
         ac.abort();
       }
@@ -1680,7 +1904,7 @@ export async function startWorker(
         }
       }
       await chain;
-      await Promise.allSettled([...activePolishPromises]);
+      await Promise.allSettled([...activePolishPromises, ...activeSuggestPromises]);
     },
   };
 }

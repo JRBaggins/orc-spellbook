@@ -2,13 +2,13 @@
 
 **Prompt Atlas** is a local-first Orca plugin for learning, organizing, composing, and pushing battle-tested prompts directly into coding agents and terminals.
 
-It ships with **528 curated prompts** across **14 source groups** and **7 scenarios** (combining direct documentation and pinned GitHub repository adaptations from Anthropic cookbooks/courses/official plugins, OpenAI cookbooks/skills, Codex, Fabric, Superpowers, clearly labeled third-party reverse-engineered references, retrospectives, and community syntheses, with full English and Simplified Chinese parity), a **ChatGPT-style inline `Tab` ghost-text optimizer**, **semantic pattern matching**, a **6-style deterministic rewriter**, **continuous prompt pack updates**, and a **quiet, macOS-craft Magpie-inspired UI** that works seamlessly in both the 420px right sidebar panel and a full-tab `.promptatlas` studio.
+It ships with **552 curated prompts** across **14 source groups** and **7 scenarios** (combining direct documentation and pinned GitHub repository adaptations from Anthropic cookbooks/courses/official plugins, OpenAI cookbooks/skills, Codex, Fabric, Superpowers, clearly labeled third-party reverse-engineered references, retrospectives, and community syntheses including X shares from Poteto, Karpathy, Thariq, Tibo, Matt, and Addy, with full English and Simplified Chinese parity), a **live AI inline `Tab` ghost-text optimizer** (with instant local fallback), **semantic pattern matching**, a **6-style deterministic rewriter**, **continuous prompt pack updates**, and a **quiet, macOS-craft Magpie-inspired UI** that works seamlessly in both the 420px right sidebar panel and a full-tab `.promptatlas` studio.
 
 ---
 
 ## Key Features
 
-### 1. Curated 528-Prompt Library (14 Sources × 7 Scenarios)
+### 1. Curated 552-Prompt Library (14 Sources × 7 Scenarios)
 
 Built-in prompts combine direct adaptations from official docs and open repositories (with pinned commit SHA links where upstream `main`/`master` paths move), clearly labeled third-party reverse-engineered references (such as `asgeirtj/system_prompts_leaks`), and curated community syntheses. Most prompts include `{{variable}}` slots (3 are ready-to-use zero-variable templates), annotated with **When to Use / Avoid When / Why It Works / Source & Attribution** notes and direct jump links, kept strictly under Orca's `4,096`-character push ceiling, and maintained in full EN/zh-CN parity (`src/data/catalog/*.mjs` + `src/data/catalog/zh/*.mjs`).
 
@@ -18,10 +18,10 @@ Built-in prompts combine direct adaptations from official docs and open reposito
 - **OpenAI & Codex Source** (`openai-docs`, 28) — OpenAI prompting adaptations (including a community 3-strike guardrail adaptation) and Codex CLI Rust repository templates pinned to commit `c38b2e9ba6`.
 - **OpenAI Cookbook & Skills** (`openai-cookbook`, 96) — Adaptations from `openai/openai-cookbook` (`4daef60675` — GPT-5/4.1/o-series prompting guides, evals, Agents SDK, Codex workflows) and `openai/skills` (`49f948faa9`).
 - **CC Internals & Claude Design** (`claude-code-internals`, 32) — Adaptations of Claude Code source prompts (including `/insights` facet extraction, chunk summary, narrative synthesis, 9-section compaction, Auto-Dream, bundled skills, built-in agents) and third-party reverse-engineered Claude Design specs (`asgeirtj/system_prompts_leaks`).
-- **Addy Osmani (`@addyosmani`)** (`addy-osmani`, 24) — Production engineering skills, anti-rationalization tables, and loop engineering from `addyosmani/agent-skills`.
-- **Matt Pocock & Shumer** (`matt`, 28) — Full workflow skills from `mattpocock/skills` plus Matt Shumer `unslop`, `autonomous-researcher`, and `Claude-of-Duty` patterns.
-- **Poteto (`@poteto`)** (`poteto`, 30) — Lauren Tan's workflows and core principles from `backnotprop/pstack` and `poteto/noodle`.
-- **Tibo · Karpathy · Thariq** (`thought-leaders`, 16) — Playbooks from Tibo Sottiaux, Andrej Karpathy, and Thariq Shihipar.
+- **Addy Osmani (`@addyosmani`)** (`addy-osmani`, 27) — Production engineering skills, anti-rationalization tables, loop engineering from `addyosmani/agent-skills`, and X shares on comprehension debt, risk-tiered PR triage, and verification-first prompting.
+- **Matt Pocock & Shumer** (`matt`, 32) — Full workflow skills from `mattpocock/skills` (including `/grill-with-docs` and AFK/Ralph loop) plus Matt Shumer `unslop`, `autonomous-researcher`, `Claude-of-Duty`, and reflection/first-principles X patterns.
+- **Poteto (`@poteto`)** (`poteto`, 36) — Lauren Tan's workflows and core principles from `backnotprop/pstack`, `poteto/noodle`, and her viral "be a little delusional" X prompts (`100x faster`, `delete half`, `property tests`, `prove invariants`, cross-model red-team).
+- **Tibo · Karpathy · Thariq** (`thought-leaders`, 27) — Playbooks and X shares from Tibo Sottiaux (bounded parallel subagents, persistent autonomous mode, cache layout), Andrej Karpathy (4 pillars, autoresearch, LLM Wiki, voice-ramble distill, deep reading, microgpt essence), and Thariq Shihipar (`AskUserQuestion` interview, `implementation-notes.html`, action-space audit, verify loop).
 - **X / Community Viral** (`x-viral`, 40) — Battle-tested reasoning, writing, product, research, debugging, SQL forensics, threat-modeling, and architecture critique prompts widely shared on X.
 - **Retrospectives & Reflection** (`retro-reflection`, 40) — Daily/weekly/monthly/quarterly/project/SRE postmortems, `danielmiessler/Fabric` (`6a95da89f3`) reflection patterns, and `obra/superpowers` (`522986dabe`) session-diagnosis audits.
 - **Fabric & Superpowers** (`community-patterns`, 44) — Open-source engineering, spec, review, debugging, and analysis workflows adapted from `obra/superpowers` (`522986dabe`) and `danielmiessler/Fabric` (`6a95da89f3`).
@@ -54,19 +54,19 @@ A bilingual BM25 + concept-boost matcher (`src/core/matcher.mjs`) surfaces match
 
 ### 4. Direct Copy, Push to Input, Push & Submit, and Launch Agent
 
-- **Target Selector** shows live agents and terminals in the active workspace with safe status dots and workspace labels sized cleanly for typical repository names (with ellipsis fallback for unusually long names).
+- **Target Selector** shows live agents and terminals in the active workspace with safe status dots and workspace labels sized cleanly for typical repository names (with ellipsis fallback for unusually long names). When no PTY terminal is open (e.g., Orca native structured chat, which Host API 1.10 does not expose for direct composer typing), Push auto-copies the prompt for instant `⌘V` and offers a 1-click `+ Terminal` action.
 - **Copy** copies rendered prompts via native clipboard with safe fallback.
-- **Push to Input** inserts sanitized prompts without auto-submitting (uses bracketed paste only on confirmed coding-agent TUIs; flattens safely to a single line on unconfirmed shells).
+- **Push to Input** inserts sanitized prompts without auto-submitting (uses bracketed paste only on confirmed coding-agent TUIs; flattens safely to a single line on unconfirmed shells). When no terminal is open, it copies cleanly with clear guidance.
 - **Push & Submit** strictly sends `enter: true` only when explicitly clicked.
-- **Launch Agent** opens a new agent session seeded with the active prompt (enforcing Orca's 4,096-character limit).
+- **Launch Agent** opens a new Claude Code or Codex CLI agent session seeded with the active prompt (enforcing Orca's 4,096-character limit).
 
-### 5. Optional Read-Only AI Deep Polish
+### 5. Live Read-Only AI Ghost-Text & AI Deep Polish
 
-When `aiPolishCli` is set to `codex` or `claude` (default is `off`), clicking **AI Deep Polish** invokes the selected CLI in read-only mode with:
-- strict style allowlist,
-- minimal per-CLI environment allowlist (`OPENAI_API_KEY` / `CODEX_HOME` for Codex, `ANTHROPIC_API_KEY` / `CLAUDE_CONFIG_DIR` for Claude),
-- explicit `12,000`-character draft rejection (no silent truncation),
-- process-group timeout termination and bounded output reads.
+When `aiPolishCli` is set to `auto` (default), `claude`, or `codex`, Prompt Atlas auto-detects installed local CLIs (even under minimal Electron worker `PATH`), runs debounced read-only AI completions for inline `Tab` ghost text, and powers **AI Deep Polish** with Clean & Diff views:
+- strict style allowlist and explicit persona/greeting override so user `CLAUDE.md` style rules never bleed into raw prompt outputs,
+- zero tools, zero MCP servers, zero hooks (`--tools ''`, `--strict-mcp-config`, `--settings '{"disableAllHooks":true}'` for Claude; `--ignore-rules --sandbox read-only --ephemeral --no-subagents -c mcp_servers={}` for Codex),
+- minimal per-CLI environment allowlist (`OPENAI_*` / `CODEX_HOME` for Codex, `ANTHROPIC_*` / `CLAUDE_CONFIG_DIR` for Claude; never cross-leaking provider keys or reading credential files),
+- single-flight abort + LRU cache for ghost suggestions, explicit `12,000`-character polish draft rejection, and honest `AI` vs `Local` fallback badges.
 
 ### 6. Dual-Mode Offline UI (Panel + Full-Tab Studio)
 
@@ -132,7 +132,7 @@ Prompts can be expanded in three ways:
 | `theme` | `auto` | `auto`, `light`, `dark` | Color palette (`auto` follows system/Orca theme) |
 | `defaultStyle` | `claude-xml` | `claude-xml`, `openai-structured`, `karpathy-surgical`, `poteto-evidence`, `matt-grill`, `lijigang-lisp` | Default rewrite framework in Studio |
 | `pasteMode` | `auto` | `auto`, `bracketed`, `single-line` | Multi-line insertion mode for Push to Input |
-| `aiPolishCli` | `off` | `off`, `codex`, `claude` | Optional user-triggered read-only AI polish CLI |
+| `aiPolishCli` | `auto` | `auto`, `claude`, `codex`, `off` | Local read-only AI CLI for live Tab suggestions and AI Deep Polish |
 | `customPackPath` | `""` | file path | Local JSON prompt pack merged into library |
 
 ---
@@ -195,7 +195,7 @@ orc-prompt-atlas/
 ├── src/
 │   ├── worker.mjs                # Trusted worker entrypoint & IPC handlers
 │   ├── core/                     # Optimizer, matcher, templates, terminal sanitizer
-│   ├── data/                     # Schema, aggregators, 528-prompt modular catalog (catalog/*.mjs + catalog/zh/*.mjs)
+│   ├── data/                     # Schema, aggregators, 552-prompt modular catalog (catalog/*.mjs + catalog/zh/*.mjs)
 │   └── node/                     # Custom pack loader, clipboard, optional AI polish CLI
 ├── view/                         # Zero-dependency offline HTML/CSS/JS frontend
 └── tests/                        # Pure node:test unit & worker-contract suites

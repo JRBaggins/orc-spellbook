@@ -825,4 +825,120 @@ export const MATT_ZH = {
     tags: ['自主科研', '多代理实验', '假设验证', '基准测试'],
     originNote: '改编自 mshumer/autonomous-researcher/orchestrator.py 与 agent.py。',
   },
+  'matt-pocock-x-grill-with-docs': {
+    title: 'Matt Pocock /grill-with-docs（边拷问边沉淀词汇表与 ADR）',
+    summary: '在 /grill-me 基础上，边按决策树分轮追问，边实时落盘 GLOSSARY.md 术语表与编号 ADR 决策记录。',
+    whenToUse: '新业务域或架构调整，最怕概念漂移与事后忘记“当初为何这么定”时。',
+    avoidWhen: '模块内部早已完全定型的极小视觉微调。',
+    prompt: `对 {{idea}} 执行 **/grill-with-docs**。
+
+规则：
+1. 先阅读已有 \`GLOSSARY.md\`、\`docs/adr/\` 与相关源码；只要我的用词与文档定义冲突就立刻指出。
+2. **按决策树分轮追问**：把当前所有前提已确定的决策一次性编号抛出，每个标出推荐默认值；能读仓库确认的事实别拿来问我。
+3. **决策锁定即刻落盘**：
+   - 共识术语写入 \`GLOSSARY.md\`（按需懒创建）。
+   - 非显而易见的取舍写入 \`docs/adr/NNNN-slug.md\`（背景、决策、备选、后果）。
+4. 禁止提前写生产代码。等决策树前沿清空后，输出锁定摘要、更新文档清单与下一张推荐工单。`,
+    variables: [
+      { name: 'idea', label: '需求或架构设想', placeholder: '新增带冲突检测与撤销的共享工作区预设。' },
+    ],
+    anatomy: [
+      { label: '文档边聊边落盘', explanation: '趁推理记忆最清晰时固化 ADR，避免事后补编。' },
+      { label: '词汇表冲突报警', explanation: '防止同一词混用悄然制造出两套重复概念。' },
+      { label: '零提前编码', explanation: '把心智模型锁死后再开始写第一行实现。' },
+    ],
+    tags: ['Matt', 'grill-with-docs', 'ADR', '词汇表', 'X爆款'],
+    originNote: '改编自 Matt Pocock (@mattpocockuk) 在 X 与 mattpocock/skills 演进出的 /grill-with-docs。',
+  },
+  'matt-pocock-x-ralph-afk-loop': {
+    title: 'Matt Pocock 离席自主循环（AFK / Ralph）',
+    summary: '按依赖一次只挑一张垂直工单，严格 TDD 实现、跑全量验证、原子提交，并在红线处安全停机。',
+    whenToUse: '需求已切成带测试的独立小工单，准备离开键盘让 Agent 自动推进时。',
+    avoidWhen: '还没拆分的模糊想法，或没有确定性验收命令的工单。',
+    prompt: `针对 {{tickets_source}} 执行 **AFK / Ralph 自主循环**，最多运行 **{{max_iterations}}** 轮。
+
+单轮铁律：
+1. 阅读 {{tickets_source}} 与近期 git log，仅挑选**优先级最高的一张未阻塞工单**（禁止跳序或打包多张）。
+2. 用严格 TDD 实现该工单（先写红测试 → 最小改动变绿 → 必要时轻重构）。
+3. 运行验证套件（{{verify_cmd}}），红灯必先修根因再往下走。
+4. 更新进度并做**一次原子提交**（注明工单 ID）。
+5. 追加 3 行面包屑记录（完成内容、验证命令输出、阻塞/下一步）。
+
+停机规则：遇 (a) 全部完成、(b) 需凭据或破坏性授权、(c) 同一阻塞连续失败 3 轮时立刻停止。严禁弱化测试伪造绿灯。`,
+    variables: [
+      { name: 'tickets_source', label: '工单清单文件', placeholder: 'tasks/prd-tickets.md' },
+      { name: 'verify_cmd', label: '全量验证命令', placeholder: 'npm test && npm run typecheck' },
+      { name: 'max_iterations', label: '最大循环轮次', placeholder: '5', defaultValue: '5' },
+    ],
+    anatomy: [
+      { label: '一轮只吃一张单', explanation: '死死锁住爆炸半径，让每个原子提交都秒级可回滚。' },
+      { label: '面包屑日志抗压缩', explanation: '你回来 60 秒就能完整复盘整段离席运行。' },
+      { label: '反作弊停机线', explanation: '杜绝篡改测试凑通过，遇真阻碍稳妥刹车。' },
+    ],
+    tags: ['Matt', 'Ralph循环', '离席自主', 'TDD', 'X爆款'],
+    originNote: '改编自 Matt Pocock (@mattpocockuk) 在 X 与 AI Hero 普及的 AFK / Ralph 自主循环工作流。',
+  },
+  'matt-shumer-x-self-critique-reflection': {
+    title: 'Matt Shumer <thinking> + <reflection> 自我纠错',
+    summary: '在单轮回复内强制分离初步推理、苛刻自我挑刺与洁净终稿，显著减少疏漏与想当然。',
+    whenToUse: '复杂技术权衡、重要邮件/方案、逻辑数学推理或高风险决策时。',
+    avoidWhen: '简单事实查询，额外反思只会拖慢响应。',
+    prompt: `用严格的三段标签自检法解决 **{{problem}}**：
+
+<thinking>
+逐步推演问题，写明前提假设、竞争方案并得出初稿结论。
+</thinking>
+
+<reflection>
+切换成**苛刻的怀疑派评审**，死盯 \`<thinking>\` 里的初稿：
+- 哪条假设最脆弱或缺乏支撑？
+- 什么边界情况、反例或隐藏成本会击穿当前结论？
+- 是否存在更简单、锋利或准确的路径？
+明确列出真实缺陷与修正办法（严禁敷衍说“看起来没问题”）。
+</reflection>
+
+<output>
+只输出吸纳全部 \`<reflection>\` 修正后的清爽终稿，零废话。
+</output>`,
+    variables: [
+      { name: 'problem', label: '待分析的问题或决策', placeholder: '本地优先同步工具（5 万行数据）在 SQLite WAL 和 Postgres 间如何选型？' },
+    ],
+    anatomy: [
+      { label: '同轮角色切换', explanation: '逼模型在锁定终稿前主动攻击自己刚写下的草稿。' },
+      { label: '禁止敷衍自夸', explanation: '杜绝毫无价值的“检查无误”式走过场。' },
+      { label: '终稿纯净隔离', explanation: '草稿与挑刺过程不污染可直接复制的最终答案。' },
+    ],
+    tags: ['Matt', '自我反思', 'XML标签', '推理纠错', 'X爆款'],
+    originNote: '改编自 Matt Shumer (@mattshumer_) 在 X 广为传播的 reflection 自我纠错提示词模式。',
+  },
+  'matt-shumer-x-hard-problem-solver': {
+    title: 'Matt Shumer 第一性原理难题攻坚',
+    summary: '严禁博客式泛泛总结，逼出底层瓶颈、三种真正互斥的假设、最狠边界压测与一天可证伪实验。',
+    whenToUse: '卡住的架构死结、产品增长瓶颈或教科书套话毫无帮助的开放难题。',
+    avoidWhen: '解法显而易见的常规 CRUD 需求。',
+    prompt: `这是一道**棘手且非直觉的难题**——给我你最严密的推理，**不要**给我博客式泛泛总结。
+
+问题：
+{{problem}}
+
+真实约束与上下文：
+{{constraints}}
+
+交付：
+1. **重塑真正瓶颈**：剥去热词，直指主导该问题的 1-2 个物理、经济或算法硬约束。
+2. **3 个真正互斥的假设/设计**（而非一个安全想法的微小变种），附各自失败条件与判断错的代价。
+3. **最狠边界压测**：展示流行的“标准教科书答案”会在 {{constraints}} 下哪里当场断裂。
+4. **最锋利推荐 + 1 天可证伪实验**：拍板押注哪个方向，以及成本最低的验证实验。`,
+    variables: [
+      { name: 'problem', label: '棘手问题描述', placeholder: '在大型 monorepo 上超过 30 轮对话后 Agent 准确率骤降。' },
+      { name: 'constraints', label: '真实硬约束', placeholder: '单任务成本 <$0.30、单轮 <20s、不做自定义微调。' },
+    ],
+    anatomy: [
+      { label: '禁绝博客空话', explanation: '直接跳过科普铺垫切入核心因果与约束。' },
+      { label: '三方案互斥对决', explanation: '阻止模型过早塌缩到一个保守的折中套话。' },
+      { label: '1 天证伪测试', explanation: '把高谈阔论瞬间落地为低成本实证行动。' },
+    ],
+    tags: ['Matt', '第一性原理', '难题攻坚', '实验验证', 'X爆款'],
+    originNote: '提炼自 Matt Shumer (@mattshumer_) 在 X 分享的高强度难题攻坚提示词风格。',
+  },
 };

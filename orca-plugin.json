@@ -5,7 +5,7 @@
   "id": "orc-prompt-atlas",
   "name": "Prompt Atlas",
   "version": "0.1.0",
-  "description": "528 curated prompts adapted from official docs and GitHub cookbooks/courses/skills (Anthropic, Claude Code official plugins, OpenAI, Codex), labeled reverse-engineered refs, Fabric, Superpowers, retrospectives, Addy Osmani, Matt Pocock & Shumer, Poteto, Li Jigang, Liu Xiaopai, and X syntheses, with Tab ghost-text optimization, semantic matching, pinned source links, and 1-click Copy or Push to Orca inputs.",
+  "description": "552 curated prompts adapted from official docs and GitHub cookbooks/courses/skills (Anthropic, Claude Code official plugins, OpenAI, Codex), labeled reverse-engineered refs, Fabric, Superpowers, retrospectives, Addy Osmani, Matt Pocock & Shumer, Poteto, Li Jigang, Liu Xiaopai, and X syntheses (including Poteto delusional/100x prompts and Karpathy/Thariq/Tibo/Matt/Addy X shares), with live AI Tab ghost-text suggestions, semantic matching, pinned source links, and 1-click Copy or Push to Orca inputs.",
   "author": {
     "name": "Prompt Atlas"
   },
@@ -151,18 +151,20 @@
       {
         "key": "aiPolishCli",
         "title": "Optional AI deep polish CLI",
-        "description": "Invoked only when you explicitly click AI Deep Polish. Off keeps everything 100% local and instant.",
+        "description": "Local read-only AI CLI used for live Tab ghost-text suggestions and AI Deep Polish. Auto detects Claude or Codex CLI; Off uses instant local rules only.",
         "type": "string",
-        "default": "off",
+        "default": "auto",
         "enum": [
-          "off",
+          "auto",
+          "claude",
           "codex",
-          "claude"
+          "off"
         ],
         "enumLabels": [
-          "Off (instant local optimizer only)",
-          "Codex CLI (read-only)",
-          "Claude CLI (plan/read-only)"
+          "Auto (Claude CLI -> Codex CLI, read-only)",
+          "Claude CLI (read-only, no tools/hooks)",
+          "Codex CLI (read-only, no MCP)",
+          "Off (local heuristic only)"
         ]
       },
       {

@@ -50,4 +50,10 @@ export const ZH_SAMPLES = {
   judgeMixedCoverage: '遗漏部分专家事实同时夹带无依据新增',
   judgeNonSubstantive: '无害外围差异',
   legacyZhSearchTerms: ['缓存优化', '盲审循环', '提示词优化'],
+  queryPotetoDelusional: '土豆姐 百倍优化 大胆 妄想',
+  queryKarpathyWiki: 'Karpathy 知识库 LLM Wiki',
+  writingDraftZh: '帮我写一份季度产品复盘报告',
+  aiSuggestDraftZh: '帮我排查Go服务内存泄漏',
+  aiSuggestLabelZh: '补充监控',
+  aiSuggestSuffixZh: '，先贴出 pprof heap 与 goroutine 快照。',
 };

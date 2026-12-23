@@ -1133,4 +1133,168 @@ Execution protocol:
     version: '1.0',
     origin: 'builtin',
   },
+
+  // 29. matt-pocock-x-grill-with-docs
+  {
+    id: 'matt-pocock-x-grill-with-docs',
+    title: 'Matt Pocock /grill-with-docs (Living Glossary + ADRs)',
+    sourceId: 'matt',
+    author: 'Matt Pocock',
+    authorHandle: '@mattpocockuk',
+    category: 'plan-spec',
+    difficulty: 'intermediate',
+    bestModels: ['Claude Opus 4.6', 'Claude Sonnet 4.6', 'GPT-6.3-Astra'],
+    summary: 'Evolves /grill-me by interviewing in rounds while updating GLOSSARY.md and numbered ADRs live as decisions crystallize.',
+    whenToUse: 'New domain features or architectural changes where vocabulary drift and forgotten decisions hurt future sessions.',
+    avoidWhen: 'Tiny cosmetic edits inside a completely settled module.',
+    prompt: `Run **/grill-with-docs** on: {{idea}}
+
+Rules:
+1. Read existing \`GLOSSARY.md\`, \`docs/adr/\`, and relevant source files first. Challenge any term I use that conflicts with documented definitions.
+2. Walk the design tree **in rounds**: ask every currently answerable decision at once (numbered, with your recommended default marked clearly). Do NOT ask questions you can answer by reading the repo.
+3. **Write docs live as decisions lock**:
+   - Record settled ubiquitous terms in \`GLOSSARY.md\` (create lazily only when needed).
+   - Record non-obvious trade-offs in \`docs/adr/NNNN-slug.md\` (Context, Decision, Alternatives, Consequences).
+4. Do NOT write production code yet. Once the frontier is empty, print the locked summary, touched docs, and recommended next ticket.`,
+    variables: [
+      { name: 'idea', label: 'Feature or architecture idea', placeholder: 'Add shared workspace presets with conflict detection and undo.' },
+    ],
+    anatomy: [
+      { label: 'Docs written inline', explanation: 'Captures ADRs and terminology while reasoning is fresh instead of reconstructing them later.' },
+      { label: 'Conflict checks against glossary', explanation: 'Prevents overloaded words from quietly spawning duplicate concepts.' },
+      { label: 'Zero premature coding', explanation: 'Locks shared mental models before a single line of implementation runs.' },
+    ],
+    tags: ['matt-pocock', 'grill-with-docs', 'adr', 'glossary', 'planning', 'x-viral'],
+    originNote: 'Adapted from Matt Pocock (@mattpocockuk) mattpocock/skills evolution of /grill-me shared on X.',
+    sourceUrl: 'https://github.com/mattpocock/skills',
+    version: '1.0',
+    origin: 'builtin',
+  },
+
+  // 30. matt-pocock-x-ralph-afk-loop
+  {
+    id: 'matt-pocock-x-ralph-afk-loop',
+    title: 'Matt Pocock AFK / Ralph Autonomous Ticket Loop',
+    sourceId: 'matt',
+    author: 'Matt Pocock',
+    authorHandle: '@mattpocockuk',
+    category: 'build-code',
+    difficulty: 'advanced',
+    bestModels: ['Claude Opus 4.6', 'GPT-6.3-Astra', 'Claude Sonnet 4.6'],
+    summary: 'Runs a disciplined unattended loop picking the next unblocked vertical ticket, executing strict TDD, verifying, and committing atomically.',
+    whenToUse: 'Stepping away from the keyboard ("AFK") once specs are sliced into small independent vertical tickets with green tests.',
+    avoidWhen: 'Unsliced vague ideas or tickets lacking deterministic verification commands.',
+    prompt: `Run an **AFK / Ralph autonomous loop** against {{tickets_source}} for up to **{{max_iterations}}** iterations.
+
+Per-iteration protocol (strict, repeatable):
+1. Read {{tickets_source}} and recent git log to pick the **single highest-priority unblocked ticket** (never skip ahead or bundle multiple tickets).
+2. Implement ONLY that ticket using strict TDD (failing test -> minimal green edit -> refactor if helpful).
+3. Run the repo verification suite ({{verify_cmd}}). If red, fix the root cause before moving on.
+4. Update progress/ticket status and make **one atomic commit** referencing the ticket ID.
+5. Append a 3-line breadcrumb to the progress note (done, proof command output, blocker/next).
+
+Stop rules: halt immediately on (a) all tickets done, (b) credential/destructive approval needed, or (c) 3 consecutive failed attempts on the same blocker. Never fake green or weaken tests.`,
+    variables: [
+      { name: 'tickets_source', label: 'Tickets / backlog file', placeholder: 'tasks/prd-tickets.md' },
+      { name: 'verify_cmd', label: 'Full verification command', placeholder: 'npm test && npm run typecheck' },
+      { name: 'max_iterations', label: 'Max loop iterations', placeholder: '5', defaultValue: '5' },
+    ],
+    anatomy: [
+      { label: 'One ticket per iteration', explanation: 'Bounds blast radius and keeps every atomic commit trivial to bisect or revert.' },
+      { label: 'Fresh-state breadcrumb log', explanation: 'Survives compaction and lets you audit the entire AFK run in 60 seconds.' },
+      { label: 'Anti-cheat stop gates', explanation: 'Forbids weakening checks while halting cleanly on genuine blockers.' },
+    ],
+    tags: ['matt-pocock', 'ralph', 'afk-loop', 'tdd', 'autonomous', 'x-viral'],
+    originNote: 'Adapted from Matt Pocock (@mattpocockuk) AFK / Ralph autonomous loop workflow popularized on X and AI Hero.',
+    sourceUrl: 'https://x.com/mattpocockuk',
+    version: '1.0',
+    origin: 'builtin',
+  },
+
+  // 31. matt-shumer-x-self-critique-reflection
+  {
+    id: 'matt-shumer-x-self-critique-reflection',
+    title: 'Matt Shumer <thinking> + <reflection> Self-Correction',
+    sourceId: 'matt',
+    author: 'Matt Shumer',
+    authorHandle: '@mattshumer_',
+    category: 'debug-verify',
+    difficulty: 'starter',
+    bestModels: ['Claude Opus 4.6', 'Claude Sonnet 4.6', 'GPT-6.3-Astra'],
+    summary: 'Separates initial reasoning, explicit adversarial self-critique, and clean polished output in one structured pass.',
+    whenToUse: 'Complex technical analysis, high-stakes emails/specs, math/logic problems, or tricky trade-off decisions.',
+    avoidWhen: 'Simple factual lookups where extra reflection adds latency without gain.',
+    prompt: `Solve **{{problem}}** using a strict three-tag self-correction pass:
+
+<thinking>
+Work through the problem step by step. State assumptions, competing hypotheses, and derive a draft answer.
+</thinking>
+
+<reflection>
+Switch into a **harsh skeptical reviewer** inspecting your draft inside \`<thinking>\`:
+- Which assumption is weakest or unsupported?
+- What edge case, counterexample, or hidden cost would break this answer?
+- Is there a simpler, sharper, or more accurate path?
+List concrete flaws and how you will fix them (do NOT just say "looks good").
+</reflection>
+
+<output>
+Deliver ONLY the corrected, crisp, final answer incorporating every fix from \`<reflection>\`. Zero filler.
+</output>`,
+    variables: [
+      { name: 'problem', label: 'Problem or decision', placeholder: 'Choose between SQLite WAL and Postgres for a local-first sync tool with 50k rows.' },
+    ],
+    anatomy: [
+      { label: 'Role switch mid-turn', explanation: 'Forces the model to hunt flaws in its own draft before locking the final output.' },
+      { label: 'Anti-rubber-stamp rule', explanation: 'Bars generic "looks good" reflections that catch zero defects.' },
+      { label: 'Clean <output> isolation', explanation: 'Delivers a crisp copy-ready final answer separated from internal scratchpad.' },
+    ],
+    tags: ['matt-shumer', 'reflection', 'self-critique', 'xml', 'reasoning', 'x-viral'],
+    originNote: 'Adapted from Matt Shumer (@mattshumer_) viral reflection-prompting pattern shared on X.',
+    sourceUrl: 'https://x.com/mattshumer_',
+    version: '1.0',
+    origin: 'builtin',
+  },
+
+  // 32. matt-shumer-x-hard-problem-solver
+  {
+    id: 'matt-shumer-x-hard-problem-solver',
+    title: 'Matt Shumer First-Principles Hard-Problem Escalator',
+    sourceId: 'matt',
+    author: 'Matt Shumer',
+    authorHandle: '@mattshumer_',
+    category: 'plan-spec',
+    difficulty: 'intermediate',
+    bestModels: ['Claude Opus 4.6', 'GPT-6.3-Astra', 'Gemini Pro'],
+    summary: 'Bans surface summaries on hard ambiguous problems, demanding competing hypotheses, stress tests, and an executable next artifact.',
+    whenToUse: 'Stuck architecture knots, product bottlenecks, or open research questions where default LLM answers read like blog fluff.',
+    avoidWhen: 'Straightforward CRUD tickets with obvious solutions.',
+    prompt: `This is a **hard, non-obvious problem**—give me your highest-rigor reasoning, NOT a generic blog summary.
+
+Problem:
+{{problem}}
+
+Hard constraints / context:
+{{constraints}}
+
+Deliver:
+1. **Reframe the real bottleneck**: Strip buzzwords; state the 1-2 physical, economic, or algorithmic limits dominating this problem.
+2. **3 genuinely competing hypotheses / designs** (not minor variations of one safe idea), with exact failure conditions and cost of being wrong for each.
+3. **Stress-test against nastiest edge cases**: Show where the popular "textbook" answer breaks under {{constraints}}.
+4. **Sharpest recommendation + falsifiable 1-day test**: Name the winning bet and the single cheapest experiment that proves or kills it fast.`,
+    variables: [
+      { name: 'problem', label: 'Hard problem statement', placeholder: 'Agent accuracy drops sharply after 30 turns on large monorepos.' },
+      { name: 'constraints', label: 'Real constraints', placeholder: 'Must stay under $0.30/task and <20s per turn; no custom model training.' },
+    ],
+    anatomy: [
+      { label: 'Anti-blog-fluff mandate', explanation: 'Pushes models off rehearsed introductory prose straight into real mechanics.' },
+      { label: '3 distinct bets', explanation: 'Prevents premature collapse onto one safe consensus answer.' },
+      { label: '1-day falsification test', explanation: 'Turns strategy talk into concrete empirical learning immediately.' },
+    ],
+    tags: ['matt-shumer', 'first-principles', 'strategy', 'hard-problems', 'x-viral'],
+    originNote: 'Community synthesis inspired by Matt Shumer (@mattshumer_) high-rigor problem-solving prompts shared on X.',
+    sourceUrl: 'https://x.com/mattshumer_',
+    version: '1.0',
+    origin: 'builtin',
+  },
 ];

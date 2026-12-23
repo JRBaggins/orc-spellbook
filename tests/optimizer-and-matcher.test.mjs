@@ -3,6 +3,7 @@ import test from 'node:test';
 import { extractConcepts, matchRelatedPrompts } from '../src/core/matcher.mjs';
 import {
   OPTIMIZATION_STYLES,
+  buildLineDiff,
   computeGhostSuggestions,
   detectScenario,
   getDimensionClause,
@@ -206,4 +207,28 @@ test('matchRelatedPrompts finds Li Jigang humanities and engineering prompts acc
   const hitAuthor = matchRelatedPrompts('zeta', [delim]);
   assert.equal(hitAuthor.length, 1);
   assert.ok(hitTitle[0].score > hitAuthor[0].score, `Expected title score (${hitTitle[0].score}) > author score (${hitAuthor[0].score})`);
+});
+
+test('writing scenario omits git-worktree boilerplate, buildLineDiff diffs AI text, and matcher hits Poteto 100x & Karpathy wiki', () => {
+  assert.equal(detectScenario('Write a quarterly report memo for executives'), 'writing');
+  assert.equal(detectScenario(ZH_SAMPLES.writingDraftZh), 'writing');
+  for (const style of OPTIMIZATION_STYLES) {
+    const enOpt = optimizePrompt('Write a weekly summary memo for leadership', { style: style.id, lang: 'en' });
+    assert.equal(enOpt.optimizedText.includes('dirty git worktree'), false, `${style.id} leaked worktree rule into writing`);
+    assert.equal(enOpt.optimizedText.includes('Keep diffs surgical'), false, `${style.id} leaked surgical diff into writing`);
+    const zhOpt = optimizePrompt(ZH_SAMPLES.writingDraftZh, { style: style.id, lang: 'zh-CN' });
+    assert.equal(zhOpt.optimizedText.includes(ZH_SAMPLES.dirtyWorktree), false, `${style.id} leaked zh worktree rule into writing`);
+  }
+
+  const diff = buildLineDiff('line A\nline B', 'line A\nline C');
+  assert.ok(diff.some((d) => d.type === 'removed' && d.text === 'line B'));
+  assert.ok(diff.some((d) => d.type === 'added' && d.text === 'line C'));
+  assert.ok(diff.some((d) => d.type === 'same' && d.text === 'line A'));
+
+  const catalog = getLocalizedCatalog('en').prompts;
+  const zhCatalog = getLocalizedCatalog('zh-CN').prompts;
+  assert.ok(matchRelatedPrompts('delusional 100x faster', catalog, { limit: 5 }).some((h) => h.prompt.id === 'poteto-x-delusional-100x-faster'));
+  assert.ok(matchRelatedPrompts(ZH_SAMPLES.queryPotetoDelusional, zhCatalog, { limit: 5 }).some((h) => h.prompt.id === 'poteto-x-delusional-100x-faster'));
+  assert.ok(matchRelatedPrompts('karpathy llm wiki obsidian', catalog, { limit: 5 }).some((h) => h.prompt.id === 'leader-karpathy-x-llm-wiki'));
+  assert.ok(matchRelatedPrompts(ZH_SAMPLES.queryKarpathyWiki, zhCatalog, { limit: 5 }).some((h) => h.prompt.id === 'leader-karpathy-x-llm-wiki'));
 });

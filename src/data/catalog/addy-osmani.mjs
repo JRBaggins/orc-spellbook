@@ -1149,4 +1149,117 @@ Anti-rationalization: Reject "works in staging", "no need for a flag", and Frida
     version: '1.0',
     origin: 'builtin',
   },
+  {
+    id: 'addy-x-anti-comprehension-debt',
+    title: 'Addy Osmani Anti-Comprehension-Debt Briefing',
+    sourceId: 'addy-osmani',
+    author: 'Addy Osmani',
+    authorHandle: '@addyosmani',
+    category: 'debug-verify',
+    difficulty: 'intermediate',
+    bestModels: ['Claude Opus 4.6', 'Claude Sonnet 4.6', 'GPT-6.3-Astra'],
+    summary: 'Eliminates comprehension debt on large AI-authored diffs by briefing invariants, failure modes, and rollback paths before merge.',
+    whenToUse: 'Before merging a large feature or refactor generated mostly by an agent when you have not read every line yet.',
+    avoidWhen: 'Trivial 3-line fixes already clear at a glance.',
+    prompt: `Before I merge **{{diff_scope}}**, erase my **comprehension debt** with a crisp, honest engineering briefing (max 1 page; zero marketing fluff).
+
+Read the actual diff and tests, then cover ONLY:
+1. **Mental Model**: 1 tiny ASCII diagram or 4-bullet flow showing what data enters, changes, and persists.
+2. **Load-Bearing Invariants**: The 3-5 rules that MUST stay true or production breaks, with exact \`file:line\` owners.
+3. **Failure Modes & Blast Radius**: What breaks first under bad input, partial failure, timeout, or concurrency—and whether this is a one-way or two-way rollback door.
+4. **Where My Eyes Matter Most**: Rank the top 3 hunks I should personally read line by line (and explain why).
+5. **Proof Check**: Exact tests/checks run vs what remains untested.`,
+    variables: [
+      { name: 'diff_scope', label: 'PR or branch diff', placeholder: 'current branch changes against main' },
+    ],
+    anatomy: [
+      { label: 'Comprehension over raw speed', explanation: 'Mirrors Addy\'s thesis: writing code is cheap now; proving and understanding it is the real bottleneck.' },
+      { label: 'Line-by-line attention routing', explanation: 'Focuses scarce human review time onto the 3 highest-risk hunks.' },
+      { label: 'Door reversibility check', explanation: 'Flags hard-to-revert migrations and contract changes immediately.' },
+    ],
+    tags: ['addy-osmani', 'comprehension-debt', 'code-review', 'invariants', 'x-viral'],
+    originNote: 'Community synthesis inspired by Addy Osmani (@addyosmani) essays on comprehension debt and AI-era code verification.',
+    sourceUrl: 'https://addyosmani.com/',
+    version: '1.0',
+    origin: 'builtin',
+  },
+  {
+    id: 'addy-x-risk-tiered-pr-triage',
+    title: 'Addy Osmani Risk-Tiered Agentic PR Triage',
+    sourceId: 'addy-osmani',
+    author: 'Addy Osmani',
+    authorHandle: '@addyosmani',
+    category: 'debug-verify',
+    difficulty: 'intermediate',
+    bestModels: ['Claude Opus 4.6', 'GPT-6.3-Astra', 'Claude Sonnet 4.6'],
+    summary: 'Sorts high-volume AI pull requests into Low / Medium / High risk tiers so human reviewers scrutinize dangerous seams first.',
+    whenToUse: 'Reviewing a batch of parallel agent PRs when reading every single line equally does not scale.',
+    avoidWhen: 'One tiny isolated docs commit.',
+    prompt: `Triage **{{pr_batch}}** into **Low / Medium / High** merge-risk tiers so human scrutiny scales safely.
+
+Score every PR against 5 deterministic risk signals:
+1. **Contract & Data Impact**: DB schema, migrations, public APIs, auth/authZ, billing, or secrets.
+2. **Blast Radius**: Shared core libs vs isolated leaf UI/tests.
+3. **Verification Depth**: Real E2E/property/differential proof vs shallow mocked unit tests vs none.
+4. **Reversibility**: Behind feature flag / clean revert vs one-way state mutation.
+5. **Diff Integrity**: Any skipped tests, widened timeouts, \`@ts-ignore\`/\`eslint-disable\`, or unexplained deletions?
+
+Output a ranked table: \`PR | Tier (LOW/MED/HIGH) | Key Risk Signal | Missing Proof | Recommended Review Action\`.
+- **LOW**: Eligible for quick spot-check + green CI.
+- **MED**: Targeted human check of flagged hunks.
+- **HIGH**: Full manual review + fresh adversarial pass before merge.`,
+    variables: [
+      { name: 'pr_batch', label: 'PR list or branch set', placeholder: 'open PRs #102-#118' },
+    ],
+    anatomy: [
+      { label: 'Attention allocation', explanation: 'Replaces impossible line-by-line parity with calibrated risk triage.' },
+      { label: 'Anti-weakening signal', explanation: 'Catches silenced checkers and skipped tests hiding inside green CI.' },
+      { label: 'Tiered action rubric', explanation: 'Matches review intensity cleanly to real production blast radius.' },
+    ],
+    tags: ['addy-osmani', 'pr-triage', 'risk-tiers', 'agentic-review', 'x-viral'],
+    originNote: 'Community synthesis inspired by Addy Osmani (@addyosmani) writing on scaling agentic code review.',
+    sourceUrl: 'https://addyosmani.com/',
+    version: '1.0',
+    origin: 'builtin',
+  },
+  {
+    id: 'addy-x-stop-overprompting-audit',
+    title: 'Addy Osmani Stop-Overprompting & Verification Upgrade',
+    sourceId: 'addy-osmani',
+    author: 'Addy Osmani',
+    authorHandle: '@addyosmani',
+    category: 'system-harness',
+    difficulty: 'starter',
+    bestModels: ['Claude Opus 4.6', 'Claude Sonnet 4.6', 'GPT-6.3-Astra'],
+    summary: 'Strips outdated micromanagement filler ("think step by step", "don\'t make mistakes") and replaces it with crisp context and a 1-step check.',
+    whenToUse: 'Legacy prompts feel bloated, nagging, and still deliver inconsistent results on modern frontier models.',
+    avoidWhen: 'Short crisp prompts that already carry clear context and executable checks.',
+    prompt: `Audit and streamline this prompt using Addy Osmani's **"stop overprompting; invest in context and verification"** principle.
+
+Existing prompt:
+{{legacy_prompt}}
+
+Steps:
+1. **Strip outdated filler**: Remove nagging pep-talk ("you are a world-class genius", "think step by step", "never make mistakes", "take a deep breath") and micro-managed instructions modern models already handle natively.
+2. **Sharpen real context**: Specify exact input files, domain conventions, and non-goals instead of vague adjectives.
+3. **Design a 1-step deterministic verification check** matching the task:
+   - Single command, zero manual clicks
+   - Binary pass/fail output with diagnostic failure message
+   - Fast & deterministic (choose from **Unit**, **E2E user flow**, **Property invariant**, or **Differential old-vs-new**).
+
+Output: (1) Removed noise lines, (2) Streamlined final prompt, (3) Recommended verification check.`,
+    variables: [
+      { name: 'legacy_prompt', label: 'Bloated or nagging prompt', placeholder: 'Paste an old prompt packed with behavioral pep-talk...' },
+    ],
+    anatomy: [
+      { label: 'Deletes modern-era no-ops', explanation: 'Frees attention budget wasted on cargo-cult rules from early 2023 models.' },
+      { label: '1-step verifiable check bar', explanation: 'Turns prompt quality into an automatic self-correction loop.' },
+      { label: 'Diverse test strategy menu', explanation: 'Reminds engineers not to mistake shallow unit mocks for E2E/property/differential proof.' },
+    ],
+    tags: ['addy-osmani', 'overprompting', 'verification-loop', 'context', 'x-viral'],
+    originNote: 'Community synthesis inspired by Addy Osmani (@addyosmani) posts on overprompting vs verification loops.',
+    sourceUrl: 'https://addyosmani.com/',
+    version: '1.0',
+    origin: 'builtin',
+  },
 ];

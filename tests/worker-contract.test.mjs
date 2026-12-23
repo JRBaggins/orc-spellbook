@@ -6,9 +6,17 @@ import test from 'node:test';
 import { PASTE_END, PASTE_START } from '../src/core/terminal-paste.mjs';
 import { BUILTIN_PROMPTS } from '../src/data/catalog.mjs';
 import { MAX_STORAGE_VALUE_BYTES } from '../src/data/schema.mjs';
-import { buildMinimalEnv, buildPolishInstruction, runAiDeepPolish } from '../src/node/ai-polish.mjs';
+import {
+  buildMinimalEnv,
+  buildPolishInstruction,
+  parseGhostSuggestionsJson,
+  resolveCliBinary,
+  runAiDeepPolish,
+  runAiGhostSuggest,
+} from '../src/node/ai-polish.mjs';
 import { createCustomPackLoader } from '../src/node/custom-pack-loader.mjs';
 import { countJsonObjects, startWorker } from '../src/worker.mjs';
+import { ZH_SAMPLES } from './fixtures/bilingual-samples-zh.mjs';
 
 function createMockOrca({
   settings = {},
@@ -32,11 +40,13 @@ function createMockOrca({
     'workspace.readContext',
     'workspace.list',
     'terminal.list',
+    'terminal.create',
     'terminal.focus',
     'terminal.sendText',
     'agents.list',
     'agent.launch',
     'settings.get',
+    'settings.set',
     'storage.get',
     'storage.set',
     'storage.delete',
@@ -118,6 +128,11 @@ function createMockOrca({
         }
         if (method === 'terminal.focus') {
           return focusOverride ? focusOverride(params) : { focused: true };
+        }
+        if (method === 'terminal.create') return { terminalId: 'term-created-1' };
+        if (method === 'settings.set') {
+          settings[params.key] = params.value;
+          return { ok: true };
         }
         if (method === 'terminal.sendText') return { accepted: acceptSend };
         if (method === 'agent.launch') return { terminalId: 'term-new-agent' };
@@ -1330,5 +1345,132 @@ test('cleanup-only retry preserves replacement mapping and skips double-remappin
     assert.equal(mock.storage.has('atlas.migrationPending'), false);
   } finally {
     await w2.stop();
+  }
+});
+
+test('worker accepts null IPC inputs safely, ignores unrelated agent status ticks, creates terminals, persists AI mode, and manages aiSuggest single-flight + LRU cache', async () => {
+  const mock = createMockOrca();
+  let suggestCalls = 0;
+  let firstAbort = null;
+  let releaseFirst = null;
+  const worker = await startWorker(mock.orca, {
+    notifyMs: 500,
+    detectCliFn: () => 'claude',
+    aiSuggestFn: async (draft, { signal }) => {
+      suggestCalls++;
+      if (draft === 'first-slow-draft') {
+        firstAbort = signal;
+        await new Promise((resolve) => {
+          releaseFirst = resolve;
+          signal?.addEventListener('abort', resolve, { once: true });
+        });
+        if (signal?.aborted) return { ok: false, error: 'aborted' };
+      }
+      return {
+        ok: true,
+        cli: 'claude',
+        suggestions: [{ id: 'ai-0', label: 'Sharp check', suffix: ' and verify with benchmarks.', isStarter: false, isAi: true, lang: 'en' }],
+      };
+    },
+  });
+
+  try {
+    // Null IPC input must not throw TypeError.
+    const boot = await mock.handlers.get('atlas.bootstrap')(null);
+    assert.equal(boot.settings.aiPolishCli, 'auto');
+    assert.equal(boot.detectedAiCli, 'claude');
+    assert.equal(boot.capabilities.canCreateTerminal, true);
+    assert.equal(boot.capabilities.canWriteSettings, true);
+    assert.equal((await mock.handlers.get('atlas.push')(null)).error, 'empty_prompt');
+    assert.equal((await mock.handlers.get('atlas.aiSuggest')(null)).error, 'empty_draft');
+
+    // Unrelated workspace agent.status.changed must not bump targetRefreshSeq or abort active push.
+    const seqBefore = boot.seq;
+    mock.events.get('agent.status.changed')({ workspaceListId: 'ws-other', state: 'working' });
+    const pushOk = await mock.handlers.get('atlas.push')({ text: 'hello' });
+    assert.equal(pushOk.ok, true);
+    const tAfter = await mock.handlers.get('atlas.targets')();
+    assert.equal(tAfter.seq, seqBefore + 2);
+
+    // Same-workspace agent.status.changed must not clear lastTargets either.
+    mock.events.get('agent.status.changed')({ workspaceListId: 'ws-1', state: 'waiting' });
+    const pushSame = await mock.handlers.get('atlas.push')({ text: 'still ok', terminalId: 'term-waiting' });
+    assert.equal(pushSame.ok, true);
+
+    // atlas.createTerminal creates terminal and synthesizes it into targets if not yet listed.
+    const created = await mock.handlers.get('atlas.createTerminal')({ workspaceId: 'ws-1' });
+    assert.equal(created.ok, true);
+    assert.equal(created.terminalId, 'term-created-1');
+    assert.ok(created.targets.some((t) => t.terminalId === 'term-created-1'));
+    const staleCreate = await mock.handlers.get('atlas.createTerminal')({ workspaceId: 'ws-wrong' });
+    assert.equal(staleCreate.ok, false);
+    assert.equal(staleCreate.error, 'workspace_changed');
+
+    // Single-flight abort: second suggest cancels first.
+    const p1 = mock.handlers.get('atlas.aiSuggest')({ draft: 'first-slow-draft', lang: 'en' });
+    await Promise.resolve();
+    const p2 = mock.handlers.get('atlas.aiSuggest')({ draft: 'second-fast-draft', lang: 'en' });
+    const [r1, r2] = await Promise.all([p1, p2]);
+    assert.equal(firstAbort?.aborted, true);
+    assert.equal(r1.ok, false);
+    assert.equal(r1.error, 'aborted');
+    assert.equal(r2.ok, true);
+    assert.equal(r2.cached, false);
+
+    // Identical draft hits LRU cache without spawning CLI again.
+    const callsBefore = suggestCalls;
+    const r3 = await mock.handlers.get('atlas.aiSuggest')({ draft: 'second-fast-draft', lang: 'en' });
+    assert.equal(r3.ok, true);
+    assert.equal(r3.cached, true);
+    assert.equal(suggestCalls, callsBefore);
+
+    // atlas.setAiMode persists setting and disables aiSuggest when set to off.
+    const setOff = await mock.handlers.get('atlas.setAiMode')({ mode: 'off' });
+    assert.equal(setOff.ok, true);
+    assert.equal(setOff.aiPolishCli, 'off');
+    const disabled = await mock.handlers.get('atlas.aiSuggest')({ draft: 'another draft here', lang: 'en' });
+    assert.equal(disabled.ok, false);
+    assert.equal(disabled.error, 'cli_disabled');
+    assert.equal((await mock.handlers.get('atlas.setAiMode')({ mode: 'invalid' })).error, 'invalid_mode');
+  } finally {
+    if (releaseFirst) releaseFirst();
+    await worker.stop();
+  }
+});
+
+test('parseGhostSuggestionsJson strips fences/echoes and resolveCliBinary discovers custom bin dirs', async () => {
+  const raw = '```json\n{"suggestions":[{"label":"Add profiling","suffix":"make this faster by profiling CPU hotspots first."},{"label":"Add profiling","suffix":"make this faster by profiling CPU hotspots first."}]}\n```';
+  const parsed = parseGhostSuggestionsJson(raw, 'make this faster', 'en');
+  assert.equal(parsed.length, 1);
+  assert.equal(parsed[0].isAi, true);
+  assert.equal(parsed[0].suffix, ' by profiling CPU hotspots first.');
+
+  const zhParsed = parseGhostSuggestionsJson(
+    JSON.stringify({ suggestions: [{ label: ZH_SAMPLES.aiSuggestLabelZh, suffix: `${ZH_SAMPLES.aiSuggestDraftZh}${ZH_SAMPLES.aiSuggestSuffixZh}` }] }),
+    ZH_SAMPLES.aiSuggestDraftZh,
+    'zh-CN'
+  );
+  assert.equal(zhParsed.length, 1);
+  assert.equal(zhParsed[0].suffix, ZH_SAMPLES.aiSuggestSuffixZh);
+
+  const shortRes = await runAiGhostSuggest('hi', { cli: 'auto' });
+  assert.equal(shortRes.ok, false);
+  assert.equal(shortRes.error, 'draft_too_short');
+
+  const tmp = await mkdtemp(join(tmpdir(), 'atlas-bin-'));
+  try {
+    const binDir = join(tmp, '.local', 'bin');
+    const { mkdir, chmod } = await import('node:fs/promises');
+    await mkdir(binDir, { recursive: true });
+    const fakeClaude = join(binDir, 'claude');
+    await writeFile(fakeClaude, '#!/bin/sh\necho ok\n');
+    await chmod(fakeClaude, 0o755);
+    assert.equal(resolveCliBinary('claude', { env: { PATH: '/nonexistent' }, home: tmp }), fakeClaude);
+    const childEnv = buildMinimalEnv('claude', { PATH: '/usr/bin:/bin', OPENAI_API_KEY: 'oai', ANTHROPIC_BASE_URL: 'http://127.0.0.1:9999' }, { binDir });
+    assert.ok(childEnv.PATH.startsWith(binDir));
+    assert.equal(childEnv.ANTHROPIC_BASE_URL, 'http://127.0.0.1:9999');
+    assert.equal(childEnv.OPENAI_API_KEY, undefined);
+  } finally {
+    await rm(tmp, { recursive: true, force: true });
   }
 });

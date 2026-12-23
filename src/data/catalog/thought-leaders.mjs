@@ -647,4 +647,424 @@ State explicitly whether I should run \`/compact\`, \`/clear\`, or \`/rewind\` n
     version: '1.0',
     origin: 'builtin',
   },
+
+  // =========================================================================
+  // Iteration 6 X-Shared Prompts — Karpathy (+4), Thariq (+4), Tibo (+3)
+  // =========================================================================
+  {
+    id: 'leader-karpathy-x-llm-wiki',
+    title: 'Karpathy LLM Wiki (Compile Sources into Markdown Vault)',
+    sourceId: 'thought-leaders',
+    author: 'Andrej Karpathy',
+    authorHandle: '@karpathy',
+    category: 'system-harness',
+    difficulty: 'intermediate',
+    bestModels: ['Claude Opus 4.6', 'Claude Sonnet 4.6', 'GPT-6.3-Astra'],
+    summary: 'Turns an agent into a knowledge compiler maintaining an interlinked Markdown wiki instead of stateless per-query RAG.',
+    whenToUse: 'Building a compounding research vault, paper collection, or product knowledge base inside Obsidian or a git repo.',
+    avoidWhen: 'One-off lookup of a single short PDF you will never revisit.',
+    prompt: `Set up and operate a persistent **LLM Wiki** inside {{vault_path}} (following Andrej Karpathy's idea: *"Obsidian is the IDE; the LLM is the programmer; the wiki is the codebase"*).
+
+Layout:
+- \`raw/\` — Immutable source docs (articles, papers, transcripts). Never alter files here.
+- \`wiki/\` — Interlinked Markdown pages (entities, concepts, syntheses, comparisons) using \`[[page-name]]\` links, owned and maintained by you.
+- \`index.md\` — One-line summary map of every wiki page (read this first on every task).
+- \`log.md\` — Append-only chronological log of every ingest, query, and lint pass.
+
+Supported operations (requested action: {{operation}}):
+- **INGEST**: Read each new source in \`raw/\` completely, extract core claims, create/update entity & concept pages in \`wiki/\`, flag contradictions with older claims, and update \`index.md\` + \`log.md\`.
+- **QUERY**: Answer strictly from compiled \`wiki/\` pages (citing \`[[links]]\`), filing genuinely valuable synthesis answers back into \`wiki/\`.
+- **LINT**: Detect broken \`[[links]]\`, orphaned pages, outdated notes, and contradictions; propose clean repairs.
+
+Inspect {{vault_path}} first and draft the concise \`CLAUDE.md\` / \`AGENTS.md\` rules before running {{operation}}.`,
+    variables: [
+      { name: 'vault_path', label: 'Vault / folder path', placeholder: '~/knowledge/research-vault' },
+      { name: 'operation', label: 'Operation (SETUP | INGEST | QUERY | LINT)', placeholder: 'SETUP', defaultValue: 'SETUP' },
+    ],
+    anatomy: [
+      { label: 'Compile vs RAG', explanation: 'Pays reading cost once to build compounding cross-linked knowledge instead of re-chunking raw docs every query.' },
+      { label: 'Immutable raw/ boundary', explanation: 'Guarantees original sources never drift or get overwritten by agent summaries.' },
+      { label: 'Explicit INGEST/QUERY/LINT', explanation: 'Keeps long-running knowledge bases coherent, linked, and contradiction-aware.' },
+    ],
+    tags: ['karpathy', 'llm-wiki', 'obsidian', 'knowledge-base', 'pkm', 'x-viral'],
+    originNote: 'Adapted from Andrej Karpathy\'s April 2026 LLM Wiki GitHub Gist idea file.',
+    sourceUrl: 'https://gist.github.com/karpathy',
+    version: '1.0',
+    origin: 'builtin',
+  },
+  {
+    id: 'leader-karpathy-x-ramble-distill',
+    title: 'Karpathy 10-Minute Voice Ramble -> Clean Spec',
+    sourceId: 'thought-leaders',
+    author: 'Andrej Karpathy',
+    authorHandle: '@karpathy',
+    category: 'plan-spec',
+    difficulty: 'starter',
+    bestModels: ['Claude Opus 4.6', 'Claude Sonnet 4.6', 'GPT-6.3-Astra'],
+    summary: 'Extracts structured requirements, implicit constraints, and sharp open questions from a messy voice brain-dump.',
+    whenToUse: 'After dictating a long unstructured stream-of-consciousness note where editing prose manually feels slow.',
+    avoidWhen: 'You already have a polished written PRD or small 1-sentence ticket.',
+    prompt: `Below is a raw, unstructured **voice ramble / brain dump**. Do NOT jump into implementation yet—extract the real signal cleanly while preserving every subtle constraint or preference I mentioned in passing.
+
+Raw transcript:
+{{ramble_transcript}}
+
+Output (tight, zero filler):
+1. **Core Goal (2 lines)**: What I actually want built or solved, in crisp plain words.
+2. **Hard Constraints & Tastes**: Every negative constraint, edge case, UX preference, or non-goal buried inside the ramble.
+3. **Structured Spec**: Organized into Goals, Key Flows/Components, Data/Interfaces, and Non-Goals.
+4. **Contradictions & Gaps**: Anywhere my ramble contradicted itself or left a critical decision vague—phrase as at most 5 numbered questions with recommended defaults.
+
+Wait for my quick confirmation before writing code.`,
+    variables: [
+      { name: 'ramble_transcript', label: 'Raw voice transcript / brain dump', placeholder: 'Paste raw dictated thoughts here...' },
+    ],
+    anatomy: [
+      { label: 'High-bandwidth input', explanation: 'Turns messy voice dumps into dense context without forcing manual outlining first.' },
+      { label: 'Buried-constraint recovery', explanation: 'Rescues side remarks ("oh yeah, definitely don\'t touch X") that hurried typing usually drops.' },
+      { label: 'Contradiction surfacing', explanation: 'Catches shifting mid-ramble decisions before code hardens them.' },
+    ],
+    tags: ['karpathy', 'voice-ramble', 'brain-dump', 'spec', 'alignment', 'x-viral'],
+    originNote: 'Inspired by Andrej Karpathy\'s X workflow sharing long voice-ramble prompts for high-context mind melds.',
+    sourceUrl: 'https://x.com/karpathy',
+    version: '1.0',
+    origin: 'builtin',
+  },
+  {
+    id: 'leader-karpathy-x-deep-reading',
+    title: 'Karpathy Deep-Reading & Paper Companion',
+    sourceId: 'thought-leaders',
+    author: 'Andrej Karpathy',
+    authorHandle: '@karpathy',
+    category: 'humanities-thinking',
+    difficulty: 'intermediate',
+    bestModels: ['Claude Opus 4.6', 'Claude Sonnet 4.6', 'GPT-6.3-Astra'],
+    summary: 'Studies a dense paper or book chapter via first-principles breakdown, historical lineage, steel-manned critiques, and active quizzes.',
+    whenToUse: 'Truly mastering a technical paper, classic textbook chapter, or foundational essay instead of skimming a shallow summary.',
+    avoidWhen: 'Quickly scanning release notes or grabbing a single API parameter.',
+    prompt: `Act as my **deep-reading companion** for {{source_title}}. Help me genuinely understand it from first principles—do NOT give a shallow TL;DR.
+
+Section / excerpt to study:
+{{excerpt}}
+
+Walk through these 5 layers:
+1. **Core Problem & Context**: What specific pain or prior limitation existed right before this work?
+2. **First-Principles Mechanics**: Rebuild the central mechanism step by step in plain speech (plus 1 tiny toy numeric or code trace so I can feel the math/logic move).
+3. **Hidden Assumptions & Steel-Man Critique**: What must be true for the argument to hold? Give the strongest informed objection.
+4. **Connections**: 2-3 adjacent ideas or systems sharing the same structural shape (verified references only—cut anything uncertain).
+5. **Active Comprehension Check**: Ask me 3 sharp "what breaks if we remove X?" questions and wait for my answers before moving on.`,
+    variables: [
+      { name: 'source_title', label: 'Paper / book chapter', placeholder: 'Attention Is All You Need — Section 3.2' },
+      { name: 'excerpt', label: 'Excerpt or core claim', placeholder: 'Paste the paragraph, formula, or key section...' },
+    ],
+    anatomy: [
+      { label: 'Toy trace grounding', explanation: 'Turns abstract notation into concrete intuition you can mentally execute.' },
+      { label: 'Steel-manned counter-view', explanation: 'Prevents passive nodding by exposing real assumptions and failure limits.' },
+      { label: 'Active retrieval quiz', explanation: 'Converts passive reading into tested understanding via counterfactual questions.' },
+    ],
+    tags: ['karpathy', 'deep-reading', 'papers', 'first-principles', 'learning', 'x-viral'],
+    originNote: 'Community adaptation inspired by Andrej Karpathy\'s X notes on reading papers and books deeply with LLMs.',
+    sourceUrl: 'https://x.com/karpathy',
+    version: '1.0',
+    origin: 'builtin',
+  },
+  {
+    id: 'leader-karpathy-x-micro-essence',
+    title: 'Karpathy Atomic First-Principles Essence (microgpt Style)',
+    sourceId: 'thought-leaders',
+    author: 'Andrej Karpathy',
+    authorHandle: '@karpathy',
+    category: 'build-code',
+    difficulty: 'advanced',
+    bestModels: ['Claude Opus 4.6', 'GPT-6.3-Astra'],
+    summary: 'Distills a complex algorithm or subsystem into a tiny dependency-free runnable file capturing the pure essence.',
+    whenToUse: 'Learning a complex system, verifying an architectural idea, or stripping away framework magic to see how it really works.',
+    avoidWhen: 'Shipping production services requiring auth, observability, and hardened dependencies.',
+    prompt: `Distill **{{concept_or_system}}** down to its pure **atomic essence** in {{language}} (inspired by Karpathy's \`microgpt.py\` ethos: everything else is just efficiency).
+
+Target line budget: ~{{line_budget}} lines, **zero external dependencies**, single self-contained file.
+
+Rules:
+1. Include ONLY the irreducible core mechanics (no framework wrappers, CLI polish, logging scaffolding, or performance hacks).
+2. Keep every variable name transparent and annotate *why* each non-obvious step exists in 1 short line.
+3. End with a built-in deterministic smoke run (\`main\`) printing observable output proving the mechanism genuinely executes end to end.
+4. After the file, list in 3 bullets what production systems add purely for speed, scale, or safety (so the boundary between essence and plumbing stays crystal clear).`,
+    variables: [
+      { name: 'concept_or_system', label: 'Algorithm or subsystem', placeholder: 'RAFT leader election + log replication simulator' },
+      { name: 'language', label: 'Language', placeholder: 'Python 3', defaultValue: 'Python 3' },
+      { name: 'line_budget', label: 'Target lines', placeholder: '200', defaultValue: '200' },
+    ],
+    anatomy: [
+      { label: 'Zero-dependency purity', explanation: 'Eliminates library black boxes so every single line of logic is inspectable.' },
+      { label: 'Executable proof run', explanation: 'Forces real working semantics rather than illustrative pseudocode.' },
+      { label: 'Essence vs plumbing split', explanation: 'Teaches cleanly which parts are fundamental theory vs scale optimizations.' },
+    ],
+    tags: ['karpathy', 'microgpt', 'first-principles', 'minimalism', 'learning', 'x-viral'],
+    originNote: 'Inspired by Andrej Karpathy\'s single-file minimal implementation philosophy (microgpt / minbpe / llm.c).',
+    sourceUrl: 'https://x.com/karpathy',
+    version: '1.0',
+    origin: 'builtin',
+  },
+  {
+    id: 'leader-thariq-x-ask-user-interview',
+    title: 'Thariq Reverse-Interview Spec (AskUserQuestion)',
+    sourceId: 'thought-leaders',
+    author: 'Thariq Shihipar',
+    authorHandle: '@trq212',
+    category: 'plan-spec',
+    difficulty: 'starter',
+    bestModels: ['Claude Opus 4.6', 'Claude Sonnet 4.6', 'GPT-6.3-Astra'],
+    summary: 'Reads a rough spec and relentlessly interviews you for unknown unknowns before writing the final spec for a clean build session.',
+    whenToUse: 'Right after jotting a brief 1-paragraph SPEC.md, before burning tokens building the wrong edge cases.',
+    avoidWhen: 'Fully specified bug fixes with unambiguous repro steps.',
+    prompt: `Read {{spec_path}} and **interview me in detail** (using interactive structured questions / \`AskUserQuestion\` if available) about literally anything ambiguous, risky, or unstated—especially the "unknown unknowns" I haven't thought of yet.
+
+Rules:
+1. Do NOT write implementation code in this session.
+2. Skip trivial questions you can answer by reading the codebase yourself.
+3. Ask sharp, non-obvious questions covering technical tradeoffs, UI/UX edge cases, failure recovery, permissions, state transitions, and explicit v1 non-goals.
+4. Keep interviewing round by round until we reach genuine completeness (not just 3 polite questions).
+5. When aligned, overwrite/finalize {{spec_path}} with a crisp, self-contained spec ready to execute in a **fresh clean session**.`,
+    variables: [
+      { name: 'spec_path', label: 'Draft spec file path', placeholder: 'SPEC.md', defaultValue: 'SPEC.md' },
+    ],
+    anatomy: [
+      { label: 'Unknown-unknown discovery', explanation: 'Targets the exact blind spots humans miss in one-line feature briefs.' },
+      { label: 'Multi-round completeness', explanation: 'Pushes past superficial 3-question check-ins until real tradeoffs lock.' },
+      { label: 'Fresh-session handoff', explanation: 'Separates messy spec discovery from crisp implementation execution.' },
+    ],
+    tags: ['thariq', 'trq212', 'claude-code', 'interview', 'askuserquestion', 'x-viral'],
+    originNote: 'Adapted from Thariq Shihipar (@trq212) viral X workflow using AskUserQuestion to finish SPEC.md.',
+    sourceUrl: 'https://x.com/trq212',
+    version: '1.0',
+    origin: 'builtin',
+  },
+  {
+    id: 'leader-thariq-x-impl-notes-html',
+    title: 'Thariq Live implementation-notes.html White-Box Log',
+    sourceId: 'thought-leaders',
+    author: 'Thariq Shihipar',
+    authorHandle: '@trq212',
+    category: 'build-code',
+    difficulty: 'intermediate',
+    bestModels: ['Claude Opus 4.6', 'Claude Sonnet 4.6', 'GPT-6.3-Astra'],
+    summary: 'Turns silent agent decisions into a clean visual implementation-notes.html report as the spec gets built.',
+    whenToUse: 'Multi-step spec implementations where you want effortless human review of hidden tradeoffs and spec deviations.',
+    avoidWhen: 'Tiny 5-line edits where the diff already explains everything.',
+    prompt: `Implement {{spec_path}} and, **while you work**, keep a running \`{{notes_file}}\` (clean standalone HTML with inline CSS—zero external CDN, crisp scannable sections).
+
+Update \`{{notes_file}}\` continuously with:
+1. **Decisions Not in Spec**: Every silent gap you filled, the default chosen, and alternatives rejected.
+2. **Things You Had to Change**: Unexpected codebase realities or existing files modified beyond the original plan.
+3. **Trade-offs & Known Limits**: Honest compromises made for speed, simplicity, or compatibility.
+4. **Review Hotspots**: Exact \`file:line\` pointers and what I should inspect closely first.
+5. **Verification Evidence**: Commands executed and concise pass/fail results.
+
+Keep final chat reply terse and link \`{{notes_file}}\` plus {{verify_cmd}} outcome.`,
+    variables: [
+      { name: 'spec_path', label: 'Spec file to implement', placeholder: 'SPEC.md', defaultValue: 'SPEC.md' },
+      { name: 'notes_file', label: 'HTML notes path', placeholder: 'implementation-notes.html', defaultValue: 'implementation-notes.html' },
+      { name: 'verify_cmd', label: 'Verification command', placeholder: 'npm test' },
+    ],
+    anatomy: [
+      { label: 'White-boxing silent choices', explanation: 'Exposes the exact assumptions an autonomous agent makes between tool calls.' },
+      { label: 'HTML visual scannability', explanation: 'Makes reviewing tradeoffs, diffs, and hotspots far faster than scrolling raw chat logs.' },
+      { label: 'Running update mandate', explanation: 'Captures context while fresh rather than fabricating retrospective summaries at the end.' },
+    ],
+    tags: ['thariq', 'trq212', 'implementation-notes', 'html', 'white-box', 'x-viral'],
+    originNote: 'Adapted from Thariq Shihipar (@trq212) viral X prompt maintaining implementation-notes.html during builds.',
+    sourceUrl: 'https://x.com/trq212',
+    version: '1.0',
+    origin: 'builtin',
+  },
+  {
+    id: 'leader-thariq-x-see-like-an-agent',
+    title: 'Thariq "Seeing Like an Agent" Tool & Action-Space Audit',
+    sourceId: 'thought-leaders',
+    author: 'Thariq Shihipar',
+    authorHandle: '@trq212',
+    category: 'system-harness',
+    difficulty: 'advanced',
+    bestModels: ['Claude Opus 4.6', 'GPT-6.3-Astra'],
+    summary: 'Audits an agent\'s tools, error messages, state transitions, and cache prefix stability from inside the model\'s point of view.',
+    whenToUse: 'An agent repeatedly misuses tools, loops on ambiguous errors, or suffers cache misses across mode switches.',
+    avoidWhen: 'One-off static prompts with zero tool definitions.',
+    prompt: `Audit **{{agent_harness}}** from the model's point of view (**"Seeing Like an Agent"**).
+
+Inspect tool schemas, system prompt sections, error strings, and state transitions, then answer:
+1. **Action-Space Friction**: Which tools overlap, carry confusing parameters, or return terse/unhelpful errors that force blind retries?
+2. **State-Transition Design**: Are mode switches (e.g., plan vs execute) needlessly swapping system prompts or models—breaking prompt caching—instead of using clean tool calls or reminders?
+3. **Context Rot Hotspots**: Which tool outputs dump noisy walls of text into main history instead of returning terse pointers or delegating to a subagent?
+4. **Prompt-Cache Boundary**: Separate static cacheable instructions from dynamic per-turn session data cleanly.
+
+Output a prioritized table: \`Friction | What the Agent Sees Today | Recommended Tool/Harness Fix | Expected Token or Accuracy Gain\`.`,
+    variables: [
+      { name: 'agent_harness', label: 'Agent tools / harness path', placeholder: 'src/agent/tools/ and src/agent/prompt.ts' },
+    ],
+    anatomy: [
+      { label: 'Model-centric UX lens', explanation: 'Fixes confusing schemas and errors directly instead of piling scolding rules into prompts.' },
+      { label: 'Cache-safe state transitions', explanation: 'Protects prefix-cache hit rates when shifting modes like Plan -> Build.' },
+      { label: 'Noise-containment check', explanation: 'Catches chatty tool outputs silently eroding attention quality.' },
+    ],
+    tags: ['thariq', 'trq212', 'claude-code', 'tool-design', 'prompt-caching', 'x-viral'],
+    originNote: 'Distilled from Thariq Shihipar (@trq212) "Lessons from Building Claude Code: Seeing like an Agent."',
+    sourceUrl: 'https://x.com/trq212',
+    version: '1.0',
+    origin: 'builtin',
+  },
+  {
+    id: 'leader-thariq-x-verify-loop-design',
+    title: 'Thariq Gather -> Act -> Verify Self-Correction Loop',
+    sourceId: 'thought-leaders',
+    author: 'Thariq Shihipar',
+    authorHandle: '@trq212',
+    category: 'debug-verify',
+    difficulty: 'intermediate',
+    bestModels: ['Claude Opus 4.6', 'Claude Sonnet 4.6', 'GPT-6.3-Astra'],
+    summary: 'Structures an agent task explicitly around targeted context gathering, scoped action, and fast deterministic verification.',
+    whenToUse: 'Complex tasks where agents tend to either guess before reading or stop right after editing without checking.',
+    avoidWhen: 'Pure brainstorming questions with no verifiable artifact.',
+    prompt: `Execute **{{task}}** using a strict **Gather -> Act -> Verify** loop:
+
+1. **Gather Context (no edits yet)**:
+   - Read only the files, callers, tests, and config directly relevant to {{task}}.
+   - Summarize confirmed facts in 3-5 bullets; do not dump raw file contents.
+2. **Take Targeted Action**:
+   - Make the smallest clean edit satisfying the task and matching existing repo idioms.
+   - Keep a short inline note of any assumption you had to make.
+3. **Verify Work (mandatory self-correction)**:
+   - Run {{verify_cmd}} (plus any targeted reproduction check).
+   - If it fails, inspect the exact error, fix the root cause, and re-run (pause and report after 3 failed cycles instead of thrashing).
+
+Close with: (a) what changed, (b) exact verification command & output, (c) remaining uncertainties.`,
+    variables: [
+      { name: 'task', label: 'Task to execute', placeholder: 'Fix duplicated toast stack when rapid push clicks fail.' },
+      { name: 'verify_cmd', label: 'Fast deterministic check', placeholder: 'npm test' },
+    ],
+    anatomy: [
+      { label: 'Explicit 3-phase cadence', explanation: 'Enforces the classic Claude Code core loop cleanly without heavy ceremony.' },
+      { label: '3-cycle thrash breaker', explanation: 'Stops endless retry spirals when an external issue blocks progress.' },
+      { label: 'Observed-only closeout', explanation: 'Replaces optimistic summaries with exact command proof.' },
+    ],
+    tags: ['thariq', 'trq212', 'claude-code', 'verify-loop', 'self-correction', 'x-viral'],
+    originNote: 'Distilled from Thariq Shihipar (@trq212) Claude Code agent-loop talks and X notes.',
+    sourceUrl: 'https://x.com/trq212',
+    version: '1.0',
+    origin: 'builtin',
+  },
+  {
+    id: 'leader-tibo-x-parallel-subagents-swarm',
+    title: 'Tibo High-Concurrency Subagents (AGENTS.md Turbo Rule)',
+    sourceId: 'thought-leaders',
+    author: 'Tibo Sottiaux',
+    authorHandle: '@thsottiaux',
+    category: 'system-harness',
+    difficulty: 'advanced',
+    bestModels: ['GPT-6.3-Astra', 'gpt-5.2-codex', 'Claude Opus 4.6'],
+    summary: 'Bounded, production-safe adaptation of Tibo\'s viral Codex parallel-subagents AGENTS.md prompt with explicit cap and ownership rules.',
+    whenToUse: 'Speeding up large multi-module audits, migrations, or parallel test suites when you want controlled fan-out.',
+    avoidWhen: 'Tight token budgets or sequential edits competing on the same file.',
+    prompt: `Proactively look for ways to complete **{{goal}}** faster by spawning parallel subagents whenever beneficial—without waiting for explicit step-by-step approval or sacrificing quality.
+
+Guardrails (unlike the reckless 128-subagent meme, stay bounded and cost-aware):
+- **Concurrency cap**: Spawn at most **{{max_subagents}}** parallel subagents at once.
+- **Disjoint ownership**: Every writer subagent owns a strictly non-overlapping slice of files. Keep readers read-only.
+- **Compact brief + return contract**: Give each subagent exact file pointers, one deliverable, and a <=15-line evidence return shape.
+- **No blind trust**: Independently verify integrated outputs by running {{verify_cmd}} before finishing.
+
+State your planned slice table briefly, fan out in parallel, merge/reconcile cleanly, and report verified output plus any subagent dropouts.`,
+    variables: [
+      { name: 'goal', label: 'Parallelizable goal', placeholder: 'Audit all 12 API routes for authZ gaps and missing input validation' },
+      { name: 'max_subagents', label: 'Max concurrent subagents', placeholder: '6', defaultValue: '6' },
+      { name: 'verify_cmd', label: 'Final verification command', placeholder: 'npm test' },
+    ],
+    anatomy: [
+      { label: 'Quota-safe cap', explanation: 'Captures Tibo\'s parallel-speed thesis while preventing runaway usage from unbounded fan-out.' },
+      { label: 'Non-overlapping slices', explanation: 'Prevents parallel workers from clobbering each other\'s diffs.' },
+      { label: 'Coordinator verification', explanation: 'Makes parallel speed worthless without final integrated proof.' },
+    ],
+    tags: ['tibo', 'thsottiaux', 'codex', 'subagents', 'agents-md', 'x-viral'],
+    originNote: 'Bounded adaptation of Tibo Sottiaux (@thsottiaux) viral X post on proactive parallel Codex subagents ("don\'t do this at home — destroys usage").',
+    sourceUrl: 'https://x.com/thsottiaux',
+    version: '1.0',
+    origin: 'builtin',
+  },
+  {
+    id: 'leader-tibo-x-persistent-autonomous-run',
+    title: 'Tibo Persistent-Mode Autonomous Delivery Contract',
+    sourceId: 'thought-leaders',
+    author: 'Tibo Sottiaux',
+    authorHandle: '@thsottiaux',
+    category: 'build-code',
+    difficulty: 'advanced',
+    bestModels: ['GPT-6.3-Astra', 'gpt-5.2-codex', 'Claude Opus 4.6'],
+    summary: 'Equips an autonomous coding run with a clear done predicate, checkpoint cadence, and strict stop conditions so it drives end-to-end.',
+    whenToUse: 'Long multi-step Codex or Claude runs where you want full completion instead of timid mid-way check-ins.',
+    avoidWhen: 'Ambiguous design tasks needing interactive human product taste first.',
+    prompt: `Operate in **persistent autonomous mode** until **{{deliverable}}** is genuinely complete and verified.
+
+Done predicate (all must hold):
+{{done_criteria}}
+
+Working agreement:
+- Do NOT stop early just to summarize partial progress or ask permission for routine, reversible engineering steps.
+- Resolve facts directly by reading the repo and running tools.
+- Maintain a brief live checklist of remaining milestones; verify each milestone with real execution before advancing.
+- **Stop ONLY if**: (a) an irreversible destructive action or missing credential requires human consent, (b) the same blocker fails 3 consecutive genuinely distinct attempts, or (c) the spec contains an irreconcilable contradiction.
+
+Finish with one concise closeout: completed milestones, exact verification outputs, and any residual risks or skipped checks.`,
+    variables: [
+      { name: 'deliverable', label: 'End-to-end deliverable', placeholder: 'Implement pagination, tests, and empty states for the audit log view' },
+      { name: 'done_criteria', label: 'Exact done predicate', placeholder: 'All unit tests pass, build exits 0, zero console errors across desktop and mobile.' },
+    ],
+    anatomy: [
+      { label: 'Anti-premature-stop rule', explanation: 'Eliminates frustrating pauses that hand half-finished chores back to the human.' },
+      { label: 'Objective done predicate', explanation: 'Gives the model an unambiguous stopping bar instead of fuzzy "looks good."' },
+      { label: 'Hard safety stop gates', explanation: 'Keeps persistence safe around credentials, destructive ops, and dead-end loops.' },
+    ],
+    tags: ['tibo', 'thsottiaux', 'codex', 'persistent-mode', 'autonomy', 'x-viral'],
+    originNote: 'Community adaptation inspired by Tibo Sottiaux (@thsottiaux) Codex persistent-mode and autonomous delivery shares.',
+    sourceUrl: 'https://x.com/thsottiaux',
+    version: '1.0',
+    origin: 'builtin',
+  },
+  {
+    id: 'leader-tibo-x-prompt-cache-fast-loop',
+    title: 'Tibo Prompt-Cache-Friendly Fast Iteration Layout',
+    sourceId: 'thought-leaders',
+    author: 'Tibo Sottiaux',
+    authorHandle: '@thsottiaux',
+    category: 'system-harness',
+    difficulty: 'intermediate',
+    bestModels: ['GPT-6.3-Astra', 'Claude Opus 4.6', 'Claude Sonnet 4.6'],
+    summary: 'Splits static invariant prefix from volatile turn deltas so high-speed multi-turn agent loops hit cache and stay crisp.',
+    whenToUse: 'Designing custom agent loops, CI bots, or heavy coding sessions experiencing slow latency or soaring token bills.',
+    avoidWhen: 'Single-turn one-off questions with no repeated prefix.',
+    prompt: `Refactor **{{prompt_or_harness}}** for **maximum prompt-cache hit rate and turn speed**.
+
+Separate every element strictly into two zones:
+1. **Frozen Static Prefix (top — byte-identical across turns)**:
+   - Core role, invariants, tool schemas (deterministic sorted order), repository conventions, and static exemplars.
+   - Remove timestamps, random UUIDs, dynamic counts, or volatile filenames from this zone!
+2. **Volatile Delta Suffix (bottom — changes every turn)**:
+   - Active timestamp, \`git status\`, latest diff/error, current user request, and ephemeral session notes.
+
+Deliver:
+- Exact before/after layout diagram marking the **cache boundary**.
+- Every cache-busting dynamic token caught and relocated downward.
+- Recommended verification check (token usage / cached-prefix ratio across 3 consecutive turns).`,
+    variables: [
+      { name: 'prompt_or_harness', label: 'Prompt builder or agent loop', placeholder: 'src/worker/system-prompt.ts' },
+    ],
+    anatomy: [
+      { label: 'Frozen-prefix discipline', explanation: 'Even one dynamic timestamp at line 3 invalidates 90% of downstream prompt cache.' },
+      { label: 'Deterministic tool ordering', explanation: 'Eliminates subtle JSON key/array churn across rebuilds.' },
+      { label: 'Measurable cache ratio', explanation: 'Turns prompt hygiene into a verifiable latency and cost metric.' },
+    ],
+    tags: ['tibo', 'thsottiaux', 'codex', 'prompt-caching', 'latency', 'x-viral'],
+    originNote: 'Community synthesis inspired by Tibo Sottiaux (@thsottiaux) Codex speed and prompt-caching notes on X.',
+    sourceUrl: 'https://x.com/thsottiaux',
+    version: '1.0',
+    origin: 'builtin',
+  },
 ];

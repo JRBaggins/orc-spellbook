@@ -1,4 +1,4 @@
-// Curated Prompt Atlas built-in catalog (528 curated prompts: official docs, pinned repositories, labeled reverse-engineered refs, and community syntheses across 14 source groups & 7 scenarios).
+// Curated Prompt Atlas built-in catalog (552 curated prompts: official docs, pinned repositories, labeled reverse-engineered refs, and community syntheses across 14 source groups & 7 scenarios).
 // All identifiers, comments, and default copy remain English-only.
 // Simplified Chinese overlays live exclusively in ./catalog-i18n-zh.mjs and ./catalog/zh/*.mjs.
 import { ANTHROPIC_DOCS_PROMPTS } from './catalog/anthropic-docs.mjs';
@@ -23,8 +23,8 @@ import { LI_JIGANG_PROMPTS } from './catalog/li-jigang.mjs';
 import { LIU_XIAOPAI_PROMPTS } from './catalog/liu-xiaopai.mjs';
 import { ZH_CATALOG } from './catalog-i18n-zh.mjs';
 
-export const CATALOG_VERSION = '2026.12.3';
-export const CATALOG_UPDATED_AT = '2026-12-22';
+export const CATALOG_VERSION = '2026.12.4';
+export const CATALOG_UPDATED_AT = '2026-12-23';
 
 export const CATEGORIES = [
   {

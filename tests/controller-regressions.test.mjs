@@ -592,3 +592,114 @@ test('pack rescan failure preserves packTotal, Load more button, and renders an 
     ctx.cleanup();
   }
 });
+
+test('Push auto-copies cleanly with + Terminal action when targets are empty (native chat mode)', async () => {
+  const copied = [];
+  const ctx = await mountController({
+    mode: 'panel',
+    handler: async (name, input) => {
+      if (name === 'atlas.bootstrap') return makeBootstrap({ targets: [] });
+      if (name === 'atlas.copyFallback') {
+        copied.push(input.text);
+        return { ok: true };
+      }
+      if (name === 'atlas.createTerminal') {
+        return {
+          ok: true,
+          terminalId: 'term-new-1',
+          workspace: { id: 'ws-1', name: 'orc-prompt-atlas' },
+          targets: [{ terminalId: 'term-new-1', label: 'Prompt Atlas', state: 'terminal', isAgent: false, supportsBracketedPaste: false }],
+          seq: 5,
+        };
+      }
+      return { ok: true };
+    },
+  });
+  try {
+    assert.ok(ctx.document.querySelector('[data-action="create-terminal"]'));
+    ctx.input('#studio-draft', 'Explain event loop internals clearly');
+    ctx.click('[data-action="push-draft"]');
+    await ctx.flush();
+    assert.deepEqual(copied, ['Explain event loop internals clearly']);
+    assert.equal(ctx.document.querySelector('#toast-root .toast.error'), null);
+    assert.match(ctx.document.getElementById('toast-root').textContent, /native chat|copied/i);
+    assert.ok(ctx.document.getElementById('toast-action-btn'));
+
+    // Clicking + Terminal inside target bar creates and auto-selects the new terminal.
+    ctx.click('[data-action="create-terminal"]');
+    await ctx.flush();
+    const sel = ctx.document.getElementById('target-select');
+    assert.ok(sel);
+    assert.equal(sel.value, 'term-new-1');
+  } finally {
+    ctx.cleanup();
+  }
+});
+
+test('AI Deep Polish supports Diff view and real AI ghost-text ignores stale responses', async () => {
+  const realSetTimeout = globalThis.setTimeout;
+  let resolveSuggest1;
+  let resolveSuggest2;
+  let suggestCount = 0;
+  const boot = makeBootstrap();
+  boot.settings.aiPolishCli = 'auto';
+  boot.detectedAiCli = 'claude';
+  const ctx = await mountController({
+    mode: 'tab',
+    handler: async (name, input) => {
+      if (name === 'atlas.bootstrap') return boot;
+      if (name === 'atlas.aiSuggest') {
+        suggestCount++;
+        if (suggestCount === 1) return new Promise((r) => { resolveSuggest1 = r; });
+        return new Promise((r) => { resolveSuggest2 = r; });
+      }
+      if (name === 'atlas.aiPolish') {
+        return { ok: true, cli: 'claude', optimizedText: '<goal>\n' + input.draft + '\n</goal>\n<verify>Run npm test.</verify>' };
+      }
+      return { ok: true };
+    },
+  });
+  try {
+    assert.match(ctx.document.querySelector('[data-action="cycle-ai-mode"]').textContent, /AI: Auto \(Claude\)/);
+    ctx.input('#studio-draft', 'Optimize Go API');
+    // Immediately shows AI thinking state while debouncing.
+    assert.match(ctx.document.getElementById('ghost-hint-bar').textContent, /AI thinking/);
+    await new Promise((r) => realSetTimeout(r, 620));
+    await ctx.flush();
+    assert.equal(suggestCount, 1);
+
+    ctx.input('#studio-draft', 'Optimize Go API latency');
+    await new Promise((r) => realSetTimeout(r, 620));
+    await ctx.flush();
+    assert.equal(suggestCount, 2);
+
+    // Resolve stale #1 after #2 started -> must be ignored.
+    resolveSuggest1({
+      ok: true,
+      cli: 'claude',
+      suggestions: [{ id: 'ai-0', label: 'STALE', suffix: ' STALE_SUFFIX', isStarter: false, isAi: true, lang: 'en' }],
+    });
+    await ctx.flush();
+    assert.equal(ctx.document.getElementById('ghost-backdrop').textContent.includes('STALE_SUFFIX'), false);
+
+    // Resolve fresh #2 -> renders with AI badge.
+    resolveSuggest2({
+      ok: true,
+      cli: 'claude',
+      suggestions: [{ id: 'ai-0', label: 'Add pprof', suffix: ' using pprof CPU profile baseline.', isStarter: false, isAi: true, lang: 'en' }],
+    });
+    await ctx.flush();
+    assert.match(ctx.document.getElementById('ghost-backdrop').textContent, /pprof CPU profile baseline/);
+    assert.match(ctx.document.getElementById('ghost-hint-bar').textContent, /AI · Tab accept · Add pprof/);
+
+    // AI Deep Polish enables Diff view against the user's draft.
+    ctx.click('[data-action="ai-polish"]');
+    await ctx.flush();
+    const diffBtn = ctx.document.querySelector('[data-opt-view="diff"]');
+    assert.equal(diffBtn.disabled, false);
+    ctx.click('[data-opt-view="diff"]');
+    assert.ok(ctx.document.querySelector('.diff-line.added'));
+  } finally {
+    ctx.cleanup();
+  }
+});

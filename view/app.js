@@ -4,6 +4,7 @@
 import { matchRelatedPrompts } from '../src/core/matcher.mjs';
 import {
   OPTIMIZATION_STYLES,
+  buildLineDiff,
   computeGhostSuggestions,
   getDimensionClause,
   optimizePrompt,
@@ -48,6 +49,9 @@ const ICON_THEME_AUTO = '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx=
 const ICON_THEME_LIGHT = '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="2.7" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M8 1.6v1.5M8 12.9v1.5M1.6 8h1.5M12.9 8h1.5M3.5 3.5l1.1 1.1M11.4 11.4l1.1 1.1M12.5 3.5l-1.1 1.1M4.6 11.4l-1.1 1.1" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>';
 const ICON_THEME_DARK = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M12.7 9.9A5 5 0 0 1 6.1 3.3a5.5 5.5 0 1 0 6.6 6.6Z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>';
 
+const AI_SUGGEST_DEBOUNCE_MS = 550;
+const AI_MODE_CYCLE = ['auto', 'claude', 'codex', 'off'];
+
 const state = {
   tab: 'studio', // 'studio' | 'library'
   langOverride: null,
@@ -58,14 +62,17 @@ const state = {
     theme: 'auto',
     defaultStyle: 'claude-xml',
     pasteMode: 'auto',
-    aiPolishCli: 'off',
+    aiPolishCli: 'auto',
     customPackPath: '',
   },
+  detectedAiCli: null,
   capabilities: {
     canSendTerminal: true,
     canFocusTerminal: true,
+    canCreateTerminal: true,
     canLaunchAgent: true,
     canStore: true,
+    canWriteSettings: true,
   },
   workspace: null,
   targets: [],
@@ -95,6 +102,12 @@ const state = {
   aiPolishCliUsed: '',
   aiPolishing: false,
   aiRequestSeq: 0,
+  aiSuggestPending: false,
+  aiSuggestTimer: null,
+  aiSuggestSeq: 0,
+  aiSuggestError: '',
+  aiSuggestSource: 'local', // 'ai' | 'local' | 'starter'
+  aiSuggestCliUsed: '',
   // Library
   search: '',
   searchComposing: false,
@@ -301,6 +314,23 @@ function translateWorkerError(res, textForCopy = '') {
   return { msg: t.errGeneric(err) };
 }
 
+function isAiEnabled() {
+  return state.settings.aiPolishCli !== 'off';
+}
+
+function aiModeChipLabel() {
+  return tr().aiModeLabel(state.settings.aiPolishCli || 'auto', state.detectedAiCli);
+}
+
+function clearAiSuggestTimer() {
+  if (state.aiSuggestTimer) {
+    clearTimeout(state.aiSuggestTimer);
+    state.aiSuggestTimer = null;
+  }
+  state.aiSuggestSeq++;
+  state.aiSuggestPending = false;
+}
+
 function invalidateAiPolish() {
   state.aiRequestSeq++;
   state.aiPolishing = false;
@@ -342,6 +372,9 @@ function applyIncomingTargets(workspace, targets, seq, { fromBootstrap = false }
       // Never silently redirect a prompt submission to a different terminal/workspace.
       state.selectedTerminalId = '';
       state.targetNeedsReselect = nextTargets.length > 0;
+    } else if (!prevSel && !state.targetNeedsReselect && nextTargets.length > 0) {
+      // First terminal appeared in the same workspace (no pending reselect warning) -> select it cleanly.
+      state.selectedTerminalId = nextTargets[0].terminalId;
     } else if (!prevSel && nextTargets.length > 0 && state.targetNeedsReselect) {
       // Keep waiting for explicit user selection.
       state.selectedTerminalId = '';
@@ -391,6 +424,16 @@ async function callWorker(name, input = {}, timeoutMs = 25_000) {
   }
   if (name === 'atlas.launchAgent') {
     return { ok: true, previewMock: true, agent: input.agent || 'claude' };
+  }
+  if (name === 'atlas.createTerminal') {
+    return { ok: true, previewMock: true, terminalId: 'mock-new-term' };
+  }
+  if (name === 'atlas.setAiMode') {
+    state.settings.aiPolishCli = input.mode || 'auto';
+    return { ok: true, aiPolishCli: state.settings.aiPolishCli, detectedAiCli: 'claude' };
+  }
+  if (name === 'atlas.aiSuggest') {
+    return { ok: false, error: 'preview_offline' };
   }
   if (name === 'atlas.toggleFavorite') {
     const exists = state.favorites.includes(input.id);
@@ -457,10 +500,7 @@ function patchCopiedButtons() {
   });
 }
 
-async function copyPrompt(text, promptId = '', title = '', copiedKey = '') {
-  const payload = String(text ?? '');
-  if (!payload) return;
-  const t = tr();
+async function writeClipboardSilent(payload) {
   let ok = false;
   try {
     await navigator.clipboard.writeText(payload);
@@ -495,6 +535,14 @@ async function copyPrompt(text, promptId = '', title = '', copiedKey = '') {
       ok = false;
     }
   }
+  return ok;
+}
+
+async function copyPrompt(text, promptId = '', title = '', copiedKey = '') {
+  const payload = String(text ?? '');
+  if (!payload) return;
+  const t = tr();
+  const ok = await writeClipboardSilent(payload);
 
   if (ok) {
     if (copiedKey) {
@@ -515,12 +563,65 @@ async function copyPrompt(text, promptId = '', title = '', copiedKey = '') {
   }
 }
 
+async function createAndSelectTerminal() {
+  const t = tr();
+  try {
+    const res = await callWorker('atlas.createTerminal', {
+      ...(state.workspace?.id ? { workspaceId: state.workspace.id } : {}),
+    });
+    if (res?.previewMock) {
+      showToast(t.toastPreviewMock, 'neutral');
+      return;
+    }
+    if (res?.ok && res.terminalId) {
+      applyIncomingTargets(res.workspace || state.workspace, res.targets || state.targets, res.seq);
+      state.selectedTerminalId = res.terminalId;
+      state.targetNeedsReselect = false;
+      patchTopbarAndDrawerTargets();
+      showToast(t.toastTerminalCreated, 'success');
+    } else {
+      const errInfo = translateWorkerError(res);
+      showToast(errInfo.msg, 'error');
+    }
+  } catch (err) {
+    showToast(t.errGeneric(err?.code || err?.message), 'error');
+  }
+}
+
 async function pushPrompt(text, { enter = false, promptId = '', title = '' } = {}) {
   const payload = String(text ?? '');
   if (!payload.trim()) return;
   const t = tr();
+
+  // Orca Host API 1.10 has no structured-chat composer write API: when no PTY terminal is live,
+  // auto-copy cleanly and offer a 1-click action to open a terminal or launch Claude Code.
+  if (state.targets.length === 0) {
+    const copied = await writeClipboardSilent(payload);
+    if (copied) {
+      if (promptId) {
+        callWorker('atlas.recordUsage', { id: promptId, title: title || payload.slice(0, 64), action: 'copy' }).catch(() => {});
+      }
+      const canCreate = state.capabilities.canCreateTerminal !== false;
+      showToast(
+        enter ? t.toastNativeChatSubmitCopied : t.toastNativeChatCopied,
+        'neutral',
+        {
+          actionLabel: canCreate ? t.btnCreateTerminalShort : t.launchClaude,
+          onAction: () => {
+            if (canCreate) createAndSelectTerminal();
+            else launchAgentWithPrompt(payload, 'claude', promptId, title);
+          },
+          ms: 5600,
+        }
+      );
+    } else {
+      showToast(t.toastCopyFailed, 'error');
+    }
+    return;
+  }
+
   if (!state.selectedTerminalId) {
-    showToast(state.targets.length > 0 ? t.targetChangedWarning : t.errNoTarget, 'error');
+    showToast(t.targetChangedWarning, 'error');
     return;
   }
   try {
@@ -688,8 +789,82 @@ function getCurrentOptimizedOutput() {
 }
 
 function refreshGhostSuggestions() {
+  const trimmed = state.ghost.draft.trim();
   const list = computeGhostSuggestions(state.ghost.draft, { lang: currentLang() });
+  state.aiSuggestSource = !trimmed ? 'starter' : 'local';
+  state.aiSuggestError = '';
   state.ghost = updateGhostDraft(state.ghost, state.ghost.draft, list);
+}
+
+function scheduleAiSuggest({ immediate = false } = {}) {
+  clearAiSuggestTimer();
+  const draft = state.ghost.draft;
+  const trimmed = draft.trim();
+  if (!trimmed) {
+    state.aiSuggestSource = 'starter';
+    state.aiSuggestError = '';
+    state.aiSuggestCliUsed = '';
+    state.ghost = updateGhostDraft(state.ghost, draft, computeGhostSuggestions(draft, { lang: currentLang() }));
+    syncGhostCaretAndDom();
+    return;
+  }
+  if (!isAiEnabled() || isPreviewMode || trimmed.length < 4) {
+    state.aiSuggestSource = 'local';
+    state.aiSuggestError = '';
+    state.ghost = updateGhostDraft(state.ghost, draft, computeGhostSuggestions(draft, { lang: currentLang() }));
+    syncGhostCaretAndDom();
+    return;
+  }
+
+  const seq = ++state.aiSuggestSeq;
+  const rev = state.draftRevision;
+  const lang = currentLang();
+  const style = state.optimizerStyle;
+  state.aiSuggestPending = true;
+  state.aiSuggestError = '';
+  state.aiSuggestSource = 'ai';
+  state.ghost = updateGhostDraft(state.ghost, draft, []);
+  syncGhostCaretAndDom();
+
+  const run = async () => {
+    state.aiSuggestTimer = null;
+    if (seq !== state.aiSuggestSeq || rev !== state.draftRevision || state.ghost.draft !== draft || state.ghost.isComposing) {
+      return;
+    }
+    const relatedTitles = matchRelatedPrompts(draft, getAllPrompts(), { limit: 3 }).map((h) => h.prompt.title);
+    try {
+      const res = await callWorker('atlas.aiSuggest', { draft, style, lang, relatedTitles }, 16_000);
+      if (seq !== state.aiSuggestSeq || rev !== state.draftRevision || state.ghost.draft !== draft || state.ghost.isComposing) {
+        return;
+      }
+      state.aiSuggestPending = false;
+      if (res?.ok && Array.isArray(res.suggestions) && res.suggestions.length > 0) {
+        state.aiSuggestSource = 'ai';
+        state.aiSuggestCliUsed = res.cli || state.settings.aiPolishCli;
+        state.aiSuggestError = '';
+        state.ghost = updateGhostDraft(state.ghost, draft, res.suggestions);
+      } else {
+        state.aiSuggestSource = 'local';
+        state.aiSuggestError = res?.error || 'unavailable';
+        state.ghost = updateGhostDraft(state.ghost, draft, computeGhostSuggestions(draft, { lang }));
+      }
+    } catch (err) {
+      if (seq !== state.aiSuggestSeq || rev !== state.draftRevision || state.ghost.draft !== draft) {
+        return;
+      }
+      state.aiSuggestPending = false;
+      state.aiSuggestSource = 'local';
+      state.aiSuggestError = err?.code || err?.message || 'unavailable';
+      state.ghost = updateGhostDraft(state.ghost, draft, computeGhostSuggestions(draft, { lang }));
+    }
+    syncGhostCaretAndDom();
+  };
+
+  if (immediate) {
+    run();
+  } else {
+    state.aiSuggestTimer = setTimeout(run, AI_SUGGEST_DEBOUNCE_MS);
+  }
 }
 
 function syncGhostCaretAndDom() {
@@ -711,16 +886,25 @@ function syncGhostCaretAndDom() {
   backdrop.scrollLeft = ta.scrollLeft;
 
   if (hintBar) {
-    const pills = sug
-      ? `<div class="ghost-pills">
-           <button type="button" class="kbd-pill primary" data-action="ghost-accept">${esc(t.ghostTabAccept)} · ${esc(sug.label)}</button>
-           ${state.ghost.suggestions.length > 1 ? `<button type="button" class="kbd-pill" data-action="ghost-cycle" title="${esc(t.ghostCycleTitle)}">${state.ghost.activeIndex + 1}/${state.ghost.suggestions.length} · ${esc(t.ghostCycle)}</button>` : ''}
-           <button type="button" class="kbd-pill" data-action="ghost-dismiss" title="${esc(t.ghostDismissTitle)}">${esc(t.ghostDismiss)}</button>
-         </div>`
-      : `<div class="ghost-pills">${canUndoGhost(state.ghost) ? `<button type="button" class="kbd-pill" data-action="ghost-undo">${esc(t.ghostUndoHint)}</button>` : ''}</div>`;
+    const canRefreshAi = isAiEnabled() && !isPreviewMode && state.ghost.draft.trim().length >= 4 && !state.aiSuggestPending;
+    let inner = '';
+    if (state.aiSuggestPending) {
+      inner = `<span class="ai-status-pill"><span class="ai-pulse-dot"></span>${esc(t.aiSuggestThinking)}</span>`;
+    } else if (sug) {
+      const acceptPrefix = sug.isAi ? t.ghostTabAcceptAi : sug.isStarter ? t.ghostTabAcceptStarter : t.ghostTabAcceptLocal;
+      const cls = sug.isAi || sug.isStarter ? 'kbd-pill primary' : 'kbd-pill local';
+      inner = `<button type="button" class="${cls}" data-action="ghost-accept">${esc(acceptPrefix)} · ${esc(sug.label)}</button>
+        ${state.ghost.suggestions.length > 1 ? `<button type="button" class="kbd-pill" data-action="ghost-cycle" title="${esc(t.ghostCycleTitle)}">${state.ghost.activeIndex + 1}/${state.ghost.suggestions.length} · ${esc(t.ghostCycle)}</button>` : ''}
+        <button type="button" class="kbd-pill" data-action="ghost-dismiss" title="${esc(t.ghostDismissTitle)}">${esc(t.ghostDismiss)}</button>
+        ${state.aiSuggestError ? `<span class="ai-status-pill fallback">${esc(t.aiSuggestFallbackNote(state.aiSuggestError))}</span>` : ''}
+        ${canRefreshAi ? `<button type="button" class="kbd-pill" data-action="refresh-ai-suggest" title="${esc(t.aiSuggestRefresh)}">↻</button>` : ''}`;
+    } else {
+      inner = `${canUndoGhost(state.ghost) ? `<button type="button" class="kbd-pill" data-action="ghost-undo">${esc(t.ghostUndoHint)}</button>` : ''}
+        ${canRefreshAi ? `<button type="button" class="kbd-pill" data-action="refresh-ai-suggest" title="${esc(t.aiSuggestRefresh)}">↻ AI</button>` : ''}`;
+    }
     const len = state.ghost.draft.length;
     const over = len > MAX_TERMINAL_TEXT_CHARS;
-    hintBar.innerHTML = `${pills}<span id="draft-char-meter" class="char-meter ${over ? 'over' : ''}">${len} / ${MAX_TERMINAL_TEXT_CHARS}</span>`;
+    hintBar.innerHTML = `<div class="ghost-pills">${inner}</div><span id="draft-char-meter" class="char-meter ${over ? 'over' : ''}">${len} / ${MAX_TERMINAL_TEXT_CHARS}</span>`;
   } else if (charMeter) {
     const len = state.ghost.draft.length;
     charMeter.textContent = `${len} / ${MAX_TERMINAL_TEXT_CHARS}`;
@@ -759,7 +943,7 @@ function renderOptimizerInner() {
     (s) => `<button type="button" class="pill-btn ${state.optimizerStyle === s.id ? 'active' : ''}" data-opt-style="${esc(s.id)}" aria-pressed="${state.optimizerStyle === s.id ? 'true' : 'false'}">${esc(getStyleLabel(s.id))}</button>`
   ).join('');
 
-  const aiEnabled = state.settings.aiPolishCli === 'codex' || state.settings.aiPolishCli === 'claude';
+  const aiEnabled = isAiEnabled();
 
   if (!state.ghost.draft.trim()) {
     return `
@@ -771,8 +955,9 @@ function renderOptimizerInner() {
     `;
   }
 
-  const bodyHtml = state.optimizerView === 'diff' && !opt.isAi
-    ? `<div class="diff-list">${res.diffLines
+  const diffLines = opt.isAi ? buildLineDiff(state.ghost.draft, opt.text) : res.diffLines;
+  const bodyHtml = state.optimizerView === 'diff'
+    ? `<div class="diff-list">${diffLines
         .map((line) => {
           const prefix = line.type === 'added' ? '+ ' : line.type === 'removed' ? '− ' : line.type === 'truncated' ? '' : '  ';
           return `<div class="diff-line ${esc(line.type)}">${esc(prefix + line.text)}</div>`;
@@ -798,7 +983,7 @@ function renderOptimizerInner() {
       </div>
       <div class="seg-nav">
         <button type="button" class="seg-btn ${state.optimizerView === 'clean' ? 'active' : ''}" data-opt-view="clean" aria-pressed="${state.optimizerView === 'clean' ? 'true' : 'false'}">${esc(t.viewClean)}</button>
-        <button type="button" class="seg-btn ${state.optimizerView === 'diff' ? 'active' : ''}" data-opt-view="diff" aria-pressed="${state.optimizerView === 'diff' ? 'true' : 'false'}" ${opt.isAi ? 'disabled' : ''}>${esc(t.viewDiff)}</button>
+        <button type="button" class="seg-btn ${state.optimizerView === 'diff' ? 'active' : ''}" data-opt-view="diff" aria-pressed="${state.optimizerView === 'diff' ? 'true' : 'false'}">${esc(t.viewDiff)}</button>
       </div>
     </div>
     <div class="style-pills">${styleButtons}</div>
@@ -906,7 +1091,10 @@ function getFilteredPrompts() {
 function renderTargetSelectHtml(selectId = 'target-select') {
   const t = tr();
   if (state.targets.length === 0) {
-    return `<span class="status-dot"></span><span class="target-none">${esc(t.targetNone)}</span>`;
+    const createBtn = state.capabilities.canCreateTerminal !== false
+      ? `<button type="button" class="target-create-btn" data-action="create-terminal">${esc(t.btnCreateTerminalShort)}</button>`
+      : '';
+    return `<span class="status-dot native"></span><span class="target-none" title="${esc(t.targetNativeTooltip)}">${esc(t.targetNone)}</span>${createBtn}`;
   }
   const active = getActiveTarget();
   const dotClass = active ? esc(active.state) : '';
@@ -1021,7 +1209,10 @@ function renderStudioViewHtml() {
               <h1 class="section-title">${esc(t.studioComposerTitle)}</h1>
               <p id="studio-composer-hint" class="section-sub">${esc(t.studioComposerHint)}</p>
             </div>
-            <button type="button" class="btn btn-sm btn-ghost" data-action="clear-draft">${esc(t.btnClear)}</button>
+            <div class="composer-head-actions">
+              <button type="button" class="btn btn-sm ai-mode-btn ${isAiEnabled() ? 'active' : ''}" data-action="cycle-ai-mode" title="${esc(t.aiModeToggleTitle)}">${esc(aiModeChipLabel())}</button>
+              <button type="button" class="btn btn-sm btn-ghost" data-action="clear-draft">${esc(t.btnClear)}</button>
+            </div>
           </div>
           <div class="ghost-shell">
             <div class="ghost-wrap">
@@ -1037,6 +1228,7 @@ function renderStudioViewHtml() {
           </div>
           <div class="btn-row-secondary">
             <button type="button" class="btn btn-sm btn-ghost" data-action="launch-claude">${esc(t.launchClaude)}</button>
+            <button type="button" class="btn btn-sm btn-ghost" data-action="launch-codex">${esc(t.launchCodex)}</button>
           </div>
           <div id="score-strip" class="score-strip">${renderScoreStripInner()}</div>
         </section>
@@ -2093,6 +2285,7 @@ async function bootstrap() {
       state.settings = { ...state.settings, ...data.settings };
       state.optimizerStyle = state.settings.defaultStyle || 'claude-xml';
     }
+    if (data.detectedAiCli !== undefined) state.detectedAiCli = data.detectedAiCli;
     if (data.capabilities) state.capabilities = data.capabilities;
     applyIncomingTargets(data.workspace || null, data.targets, data.seq, { fromBootstrap: true });
     state.customPrompts = Array.isArray(data.customPrompts) ? data.customPrompts : [];
@@ -2186,6 +2379,7 @@ document.addEventListener('click', async (ev) => {
         ta.setSelectionRange(next.length, next.length);
       }
       updateStudioDerivedPanels();
+      scheduleAiSuggest();
     }
     return;
   }
@@ -2255,6 +2449,7 @@ document.addEventListener('click', async (ev) => {
         ta.focus();
       }
       updateStudioDerivedPanels();
+      scheduleAiSuggest();
       showToast(tr().toastDraftLoaded, 'neutral');
     }
     return;
@@ -2541,13 +2736,46 @@ document.addEventListener('click', async (ev) => {
     await bootstrap();
   } else if (act === 'toggle-lang') {
     const hadFocus = document.activeElement?.closest?.('.topbar [data-action="toggle-lang"]');
+    clearAiSuggestTimer();
     state.langOverride = currentLang() === 'zh-CN' ? 'en' : 'zh-CN';
     invalidateAiPolish();
     refreshGhostSuggestions();
     renderApp({ preserveOverlays: false });
+    if (state.ghost.draft.trim().length >= 4 && isAiEnabled() && !isPreviewMode) {
+      scheduleAiSuggest();
+    }
     if (hadFocus) {
       document.querySelector('.topbar [data-action="toggle-lang"]')?.focus();
     }
+  } else if (act === 'cycle-ai-mode') {
+    const cur = AI_MODE_CYCLE.includes(state.settings.aiPolishCli) ? state.settings.aiPolishCli : 'auto';
+    const nextMode = AI_MODE_CYCLE[(AI_MODE_CYCLE.indexOf(cur) + 1) % AI_MODE_CYCLE.length];
+    clearAiSuggestTimer();
+    invalidateAiPolish();
+    state.settings.aiPolishCli = nextMode;
+    try {
+      const res = await callWorker('atlas.setAiMode', { mode: nextMode });
+      if (res?.ok && res.detectedAiCli !== undefined) state.detectedAiCli = res.detectedAiCli;
+    } catch {
+      // Keep local override active even if settings persistence fails.
+    }
+    const modeBtn = document.querySelector('[data-action="cycle-ai-mode"]');
+    if (modeBtn) {
+      modeBtn.textContent = aiModeChipLabel();
+      modeBtn.classList.toggle('active', isAiEnabled());
+    }
+    updateStudioDerivedPanels();
+    if (state.ghost.draft.trim().length >= 4 && isAiEnabled() && !isPreviewMode) {
+      scheduleAiSuggest({ immediate: true });
+    } else {
+      refreshGhostSuggestions();
+      syncGhostCaretAndDom();
+    }
+    showToast(tr().aiModeChanged(aiModeChipLabel()), 'neutral');
+  } else if (act === 'refresh-ai-suggest') {
+    scheduleAiSuggest({ immediate: true });
+  } else if (act === 'create-terminal') {
+    await createAndSelectTerminal();
   } else if (act === 'cycle-theme') {
     const order = ['auto', 'light', 'dark'];
     const cur = currentThemePref();
@@ -2596,6 +2824,7 @@ document.addEventListener('click', async (ev) => {
         ta.setSelectionRange(res.nextDraft.length, res.nextDraft.length);
       }
       updateStudioDerivedPanels();
+      scheduleAiSuggest();
     }
   } else if (act === 'ghost-cycle') {
     state.ghost = cycleGhost(state.ghost, 1);
@@ -2619,7 +2848,10 @@ document.addEventListener('click', async (ev) => {
       updateStudioDerivedPanels();
     }
   } else if (act === 'clear-draft') {
+    clearAiSuggestTimer();
     bumpDraftRevision();
+    state.aiSuggestSource = 'starter';
+    state.aiSuggestError = '';
     state.ghost = clearGhostUndo(updateGhostDraft(state.ghost, '', computeGhostSuggestions('', { lang: currentLang() })));
     const ta = document.getElementById('studio-draft');
     if (ta) {
@@ -2635,6 +2867,8 @@ document.addEventListener('click', async (ev) => {
     await copyPrompt(state.ghost.draft, '', '', 'draft');
   } else if (act === 'launch-claude') {
     await launchAgentWithPrompt(state.ghost.draft, 'claude');
+  } else if (act === 'launch-codex') {
+    await launchAgentWithPrompt(state.ghost.draft, 'codex');
   } else if (act === 'push-opt') {
     await pushPrompt(getCurrentOptimizedOutput().text, { enter: false });
   } else if (act === 'copy-opt') {
@@ -2731,9 +2965,14 @@ document.addEventListener('input', (ev) => {
   if (el.id === 'studio-draft') {
     const nextDraft = el.value;
     if (nextDraft !== state.ghost.draft) bumpDraftRevision();
-    state.ghost = updateGhostDraft(state.ghost, nextDraft, computeGhostSuggestions(nextDraft, { lang: currentLang() }));
-    if (!state.ghost.isComposing) updateStudioDerivedPanels();
-    else syncGhostCaretAndDom();
+    if (!state.ghost.isComposing) {
+      state.ghost = updateGhostDraft(state.ghost, nextDraft, computeGhostSuggestions(nextDraft, { lang: currentLang() }));
+      updateStudioDerivedPanels();
+      scheduleAiSuggest();
+    } else {
+      state.ghost = updateGhostDraft(state.ghost, nextDraft, []);
+      syncGhostCaretAndDom();
+    }
   } else if (el.id === 'library-search') {
     state.search = el.value;
     state.pinnedDockedPromptId = null;
@@ -2967,6 +3206,7 @@ document.addEventListener('compositionend', (ev) => {
     state.ghost = { ...state.ghost, isComposing: false };
     state.ghost = updateGhostDraft(state.ghost, val, computeGhostSuggestions(val, { lang: currentLang() }));
     updateStudioDerivedPanels();
+    scheduleAiSuggest();
   } else if (id === 'library-search') {
     state.searchComposing = false;
     state.search = ev.target.value;
@@ -3116,6 +3356,7 @@ document.addEventListener('keydown', (ev) => {
         el.value = res.nextDraft;
         el.setSelectionRange(res.nextDraft.length, res.nextDraft.length);
         updateStudioDerivedPanels();
+        scheduleAiSuggest();
       }
       return;
     }
@@ -3171,6 +3412,9 @@ document.addEventListener('focusin', (ev) => {
 });
 
 function cleanupHostListeners() {
+  clearAiSuggestTimer();
+  clearTimeout(state.toastTimer);
+  clearTimeout(state.copiedTimer);
   for (const d of hostDisposers) {
     try {
       if (typeof d === 'function') d();

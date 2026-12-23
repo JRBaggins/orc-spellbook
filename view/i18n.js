@@ -17,7 +17,12 @@ export const UI_STRINGS = {
     previewBadge: 'Preview',
     // Target bar
     targetLabel: 'Send to',
-    targetNone: 'No live terminal — Copy mode',
+    targetNone: 'Native chat · Push copies (⌘V)',
+    targetNativeTooltip: 'Orca plugins can type into PTY terminals directly. For native chat, Push copies to clipboard for instant ⌘V.',
+    btnCreateTerminalShort: '+ Terminal',
+    toastTerminalCreated: 'Opened a new terminal and selected it as target',
+    toastNativeChatCopied: 'Orca native chat cannot be typed into directly — copied to clipboard (press ⌘V).',
+    toastNativeChatSubmitCopied: 'Copied to clipboard — paste with ⌘V in native chat and press Enter to submit.',
     targetRefresh: 'Refresh targets',
     targetAgentStateWaiting: 'waiting',
     targetAgentStateBlocked: 'blocked',
@@ -29,6 +34,22 @@ export const UI_STRINGS = {
     studioComposerHint: 'Write naturally; press Tab to accept inline suggestions.',
     studioPlaceholder: 'Describe what you want to build, debug, review, or explore…',
     ghostTabAccept: 'Tab accept',
+    ghostTabAcceptAi: 'AI · Tab accept',
+    ghostTabAcceptLocal: 'Local · Tab accept',
+    ghostTabAcceptStarter: 'Starter · Tab',
+    aiSuggestThinking: 'AI thinking…',
+    aiSuggestRefresh: 'Refresh AI suggestion',
+    aiSuggestFallbackNote: (reason) => `Local fallback (${reason})`,
+    aiModeLabel: (mode, detected) => {
+      if (mode === 'off') return 'AI: Off';
+      if (mode === 'claude') return 'AI: Claude';
+      if (mode === 'codex') return 'AI: Codex';
+      if (detected === 'claude') return 'AI: Auto (Claude)';
+      if (detected === 'codex') return 'AI: Auto (Codex)';
+      return 'AI: Auto';
+    },
+    aiModeToggleTitle: 'Switch live AI mode (Auto → Claude → Codex → Off)',
+    aiModeChanged: (label) => `Switched composer mode to ${label}`,
     ghostCycle: 'Alt+]',
     ghostCycleTitle: 'Cycle suggestions (Alt+])',
     ghostDismiss: 'Esc',
@@ -45,7 +66,7 @@ export const UI_STRINGS = {
     noExtraImprovements: 'Your draft already satisfies all 6 engineering dimensions.',
     aiPolishBtn: 'AI Deep Polish',
     aiPolishRunning: 'Polishing…',
-    aiPolishOffHint: 'Enable Codex or Claude CLI in Settings → Prompt Atlas to run deep AI rewrites.',
+    aiPolishOffHint: 'Click the AI mode button above (or configure Settings → Prompt Atlas) to enable Claude or Codex CLI.',
     aiPolishApplied: (cli) => `Deep-polished via ${cli} (read-only).`,
     aiPolishFallback: (reason) => `AI polish unavailable (${reason}); showing instant local optimization.`,
     btnUseOptimized: 'Replace Draft',
@@ -163,6 +184,7 @@ export const UI_STRINGS = {
         review: 'Review',
         harness: 'Harness',
         humanities: 'Humanities',
+        writing: 'Writing',
         general: 'General',
       };
       return map[id] || id;
@@ -227,7 +249,12 @@ export const UI_STRINGS = {
     previewBadge: '预览',
     // Target bar
     targetLabel: '发往',
-    targetNone: '未检测到终端 — 仅复制模式',
+    targetNone: '原生对话 · 点推送自动复制 (⌘V)',
+    targetNativeTooltip: 'Orca 插件目前仅支持直推终端 PTY；在原生对话中点击「推送」会自动复制，按 ⌘V 即可粘贴。',
+    btnCreateTerminalShort: '+ 开终端',
+    toastTerminalCreated: '已新建终端并自动设为推送目标',
+    toastNativeChatCopied: '当前是原生对话（插件不能直接写入输入框），已复制到剪贴板，按 ⌘V 即可粘贴。',
+    toastNativeChatSubmitCopied: '已复制到剪贴板，请在原生对话中按 ⌘V 粘贴并回车发送。',
     targetRefresh: '刷新目标',
     targetAgentStateWaiting: '等待中',
     targetAgentStateBlocked: '阻塞',
@@ -239,6 +266,22 @@ export const UI_STRINGS = {
     studioComposerHint: '直接写下需求，按 Tab 采纳行内补全。',
     studioPlaceholder: '写下想实现、排查、审查或梳理的内容…',
     ghostTabAccept: 'Tab 采纳',
+    ghostTabAcceptAi: 'AI · Tab 采纳',
+    ghostTabAcceptLocal: '本地 · Tab 采纳',
+    ghostTabAcceptStarter: '起手模板 · Tab',
+    aiSuggestThinking: 'AI 联想中…',
+    aiSuggestRefresh: '换一组 AI 联想',
+    aiSuggestFallbackNote: (reason) => `本地回退（${reason}）`,
+    aiModeLabel: (mode, detected) => {
+      if (mode === 'off') return 'AI：关闭';
+      if (mode === 'claude') return 'AI：Claude';
+      if (mode === 'codex') return 'AI：Codex';
+      if (detected === 'claude') return 'AI：自动 (Claude)';
+      if (detected === 'codex') return 'AI：自动 (Codex)';
+      return 'AI：自动';
+    },
+    aiModeToggleTitle: '切换实时 AI 引擎（自动 → Claude → Codex → 关闭）',
+    aiModeChanged: (label) => `已切换撰写引擎为 ${label}`,
     ghostCycle: 'Alt+]',
     ghostCycleTitle: '切换候选建议 (Alt+])',
     ghostDismiss: 'Esc',
@@ -255,7 +298,7 @@ export const UI_STRINGS = {
     noExtraImprovements: '当前草稿已满足全部 6 项核心维度。',
     aiPolishBtn: 'AI 深度润色',
     aiPolishRunning: '润色中…',
-    aiPolishOffHint: '可在 设置 → Prompt Atlas 中开启 Codex 或 Claude CLI 深度润色。',
+    aiPolishOffHint: '点击上方 AI 模式按钮（或在 设置 → Prompt Atlas 中配置）即可开启 Claude 或 Codex CLI。',
     aiPolishApplied: (cli) => `已通过 ${cli}（只读模式）完成深度润色。`,
     aiPolishFallback: (reason) => `AI 润色不可用（${reason}），已回退到本地即时优化。`,
     btnUseOptimized: '覆盖草稿',
@@ -373,6 +416,7 @@ export const UI_STRINGS = {
         review: '审查',
         harness: 'Harness',
         humanities: '人文',
+        writing: '写作',
         general: '通用',
       };
       return map[id] || id;

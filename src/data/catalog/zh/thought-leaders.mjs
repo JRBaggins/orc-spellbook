@@ -477,4 +477,310 @@ export const THOUGHT_LEADERS_ZH = {
     originNote: '提炼自 Thariq Shihipar (@trq212) 关于长会话卫生治理（/compact、/clear、/rewind）的建议。',
     tags: ['上下文腐化', '会话压缩', '检查点', '状态交接'],
   },
+  'leader-karpathy-x-llm-wiki': {
+    title: 'Karpathy LLM Wiki（把原始资料编译成个人知识库）',
+    summary: '让 Agent 充当知识编译器，把原始资料增量沉淀为互相链接的 Markdown 维基，替代无状态 RAG。',
+    whenToUse: '在 Obsidian 或 Git 仓库中长期沉淀论文笔记、调研资料或产品知识库时。',
+    avoidWhen: '只看一次就扔掉的单份短 PDF 查询。',
+    prompt: `在 {{vault_path}} 初始化并维护一套持久化的 **LLM Wiki**（源自 Karpathy 理念：“Obsidian 是 IDE，LLM 是程序员，Wiki 是代码库”）。
+
+目录规范：
+- \`raw/\` —— 不可变原始资料（文章、论文、转录稿），严禁修改。
+- \`wiki/\` —— 由你全权维护、用 \`[[词条名]]\` 互链的结构化 Markdown（实体页、概念页、综合对比页）。
+- \`index.md\` —— 全库页面一句话索引地图（每次任务先读它）。
+- \`log.md\` —— 只追加的变更日志，记录每次摄入、问答与体检。
+
+核心操作（当前请求：{{operation}}）：
+- **INGEST（摄入）**：完整读完 \`raw/\` 新资料，提取核心结论，新增/更新 \`wiki/\` 概念与实体页，标注与旧结论的矛盾，同步更新 \`index.md\` 和 \`log.md\`。
+- **QUERY（查询）**：优先基于已编译的 \`wiki/\` 回答（引用 \`[[链接]]\`），并将高价值综合结论反写沉淀进 \`wiki/\`。
+- **LINT（体检）**：检查断链、孤儿页、过期条目与前后矛盾并提出修复方案。
+
+请先查看 {{vault_path}}，起草简洁的 \`CLAUDE.md\` / \`AGENTS.md\` 规则后再执行 {{operation}}。`,
+    variables: [
+      { name: 'vault_path', label: '知识库目录路径', placeholder: '~/knowledge/research-vault' },
+      { name: 'operation', label: '执行动作（SETUP | INGEST | QUERY | LINT）', placeholder: 'SETUP', defaultValue: 'SETUP' },
+    ],
+    anatomy: [
+      { label: '编译替代无状态检索', explanation: '一次阅读持续复利，避免每次提问都重新切分原文从头总结。' },
+      { label: '原始资料只读隔离', explanation: '保证一手材料永不被 Agent 摘要污染或覆盖。' },
+      { label: '三态维护协议', explanation: '用摄入、查询、体检闭环保持长期知识库不断链、不自相矛盾。' },
+    ],
+    originNote: '改编自 Andrej Karpathy 2026 年 4 月公开的 LLM Wiki GitHub Gist 理念文档。',
+    tags: ['Karpathy', '知识库', 'LLM-Wiki', 'Obsidian', 'X爆款'],
+  },
+  'leader-karpathy-x-ramble-distill': {
+    title: 'Karpathy 10 分钟语音口述 → 清晰规格书',
+    summary: '从凌乱的意识流口述/语音转文字中提炼核心目标、隐藏约束、结构化规格与自相矛盾处。',
+    whenToUse: '用语音一口气倒出海量背景与想法后，不想手动整理大纲时。',
+    avoidWhen: '已经有清晰成文的 PRD 或极简单的一句话任务。',
+    prompt: `下面是我的一段原始**语音口述/脑暴倾倒**。请**先不要写代码**，帮我把真正的高价值信号提炼清楚，并完整保留我顺嘴提到的每一个隐性约束与偏好。
+
+原始口述文本：
+{{ramble_transcript}}
+
+紧凑输出（禁止套话）：
+1. **核心目标（2 行）**：用直白人话概括我真正想做成什么。
+2. **隐藏约束与审美偏好**：捞出散落在话里的否定约束、边界情况、体验要求与非目标。
+3. **结构化规格**：分为目标、核心流程/模块、数据与接口、明确不做。
+4. **冲突与缺口**：指出前后自相矛盾或尚未拍板的关键点——最多列 5 个编号问题并标出推荐默认值。
+
+等我快速确认后再动手实现。`,
+    variables: [
+      { name: 'ramble_transcript', label: '原始语音转录或脑暴文本', placeholder: '粘贴刚才口述转出来的杂乱内容…' },
+    ],
+    anatomy: [
+      { label: '高带宽输入', explanation: '把“懒得排版所以干脆多说点”变成高质量上下文密度优势。' },
+      { label: '打捞顺嘴约束', explanation: '精准保留口述里极易在打字简化时丢失的“千万别动 X”。' },
+      { label: '提前曝光矛盾', explanation: '在写代码前揪出讲到一半改主意造成的隐性冲突。' },
+    ],
+    originNote: '灵感来自 Andrej Karpathy 在 X 分享的语音倾倒（ramble session）高密度提示词习惯。',
+    tags: ['Karpathy', '语音口述', '规格提炼', '需求对齐', 'X爆款'],
+  },
+  'leader-karpathy-x-deep-reading': {
+    title: 'Karpathy 深度精读与论文伴读协议',
+    summary: '用问题缘起、第一性原理推演、小样本演算、反方钢人论证和主动问答吃透难啃的论文或章节。',
+    whenToUse: '想真正学懂一篇硬核论文、经典教材章节或长篇技术文章，而非浅读摘要时。',
+    avoidWhen: '只想快速扫一眼更新日志或查某个 API 参数。',
+    prompt: `充当我在精读 **{{source_title}}** 时的**深度伴读**。别给我敷衍的 TL;DR，带我从第一性原理彻底吃透它。
+
+当前学习的段落/摘录：
+{{excerpt}}
+
+按 5 层拆解：
+1. **问题缘起**：在它出现之前，现有做法到底卡在哪儿？
+2. **第一性原理机制**：用直白人话逐步还原核心机制，并补一个极简数字或小代码算例，让我亲眼看见逻辑怎么跑起来。
+3. **隐藏假设与钢人反驳**：结论成立依赖哪些前提？给出最有力量的知情者反对意见。
+4. **结构迁移**：列出 2-3 个底层同构的概念或系统（仅限确凿存在，不确定的直接删掉）。
+5. **主动检验问答**：向我提 3 个锋利的“如果去掉 X 会怎样？”问题，等我作答后再继续。`,
+    variables: [
+      { name: 'source_title', label: '论文或书籍章节名', placeholder: 'Attention Is All You Need — 第 3.2 节' },
+      { name: 'excerpt', label: '摘录段落或核心观点', placeholder: '粘贴当前难懂的段落、公式或论点…' },
+    ],
+    anatomy: [
+      { label: '玩具算例落地', explanation: '把抽象公式翻译成脑袋里能单步跑通的具体直觉。' },
+      { label: '钢人化反方视角', explanation: '阻止被动点头，主动看清理论边界与假设脆弱点。' },
+      { label: '反事实主动测验', explanation: '把“看懂了的错觉”转为真实可检验的理解。' },
+    ],
+    originNote: '改编自 Andrej Karpathy 在 X 讨论的用 LLM 伴读硬核论文与书籍的学习法。',
+    tags: ['Karpathy', '深度阅读', '论文精读', '第一性原理', 'X爆款'],
+  },
+  'leader-karpathy-x-micro-essence': {
+    title: 'Karpathy 极简原子原型（microgpt 风格）',
+    summary: '把复杂算法或子系统剥离框架噪音，浓缩进约 200 行零依赖可运行单文件以验证真正理解。',
+    whenToUse: '吃透复杂系统、验证架构设想或剥开重型框架黑盒看清核心原理时。',
+    avoidWhen: '需要鉴权、监控与高可靠依赖的正式生产上线代码。',
+    prompt: `用 {{language}} 将 **{{concept_or_system}}** 蒸馏到它的**极简原子本质**（致敬 Karpathy \`microgpt.py\` 理念：除此之外全是效率优化）。
+
+目标约束：约 {{line_budget}} 行以内、**零外部依赖**、单文件可直接运行。
+
+规则：
+1. 只保留不可再删的核心机制（去掉框架包装、CLI 装饰、日志脚手架与炫技优化）。
+2. 变量命名直白透明，非直觉步骤旁只留 1 行解释“为什么”。
+3. 文件末尾自带确定性 \`main\` 示例运行，打印可观测结果证明机制真的跑通。
+4. 末尾用 3 个要点列出“生产系统额外加了什么”（纯粹为速度、规模或安全），把本质与工程管道彻底分开。`,
+    variables: [
+      { name: 'concept_or_system', label: '算法或子系统名称', placeholder: 'RAFT 选主与日志复制极简模拟器' },
+      { name: 'language', label: '编程语言', placeholder: 'Python 3', defaultValue: 'Python 3' },
+      { name: 'line_budget', label: '目标行数上限', placeholder: '200', defaultValue: '200' },
+    ],
+    anatomy: [
+      { label: '零依赖纯粹实现', explanation: '扫清黑盒库遮蔽，让每一行机制都肉眼可审。' },
+      { label: '内置可运行验收', explanation: '强制产出真正能跑的代码而非含糊伪代码。' },
+      { label: '本质与管道分离', explanation: '一眼看懂哪些是核心理论、哪些只是工程扩容配件。' },
+    ],
+    originNote: '灵感源自 Andrej Karpathy 的单文件极简实现哲学（microgpt / minbpe / llm.c）。',
+    tags: ['Karpathy', 'microgpt', '原子原型', '第一性原理', 'X爆款'],
+  },
+  'leader-thariq-x-ask-user-interview': {
+    title: 'Thariq 反向深度访谈补完规格（AskUserQuestion）',
+    summary: '先读草稿 SPEC.md，再用多轮结构化追问把“你不知道自己不知道的盲点”全部挖透，最后开干净新会话动手。',
+    whenToUse: '刚写完一小段粗略规格书，准备启动开发但怕漏掉关键边缘情况时。',
+    avoidWhen: '复现清晰、范围锁定的简单 Bug 修复。',
+    prompt: `阅读 {{spec_path}}，然后对我发起**深入细致的反向访谈**（如环境支持 \`AskUserQuestion\` 交互题请优先使用），把所有模糊、有风险或没写明的地方——尤其是我没想到的“未知盲区”——逐一挖出来。
+
+规则：
+1. 本轮**严禁写实现代码**。
+2. 自己读代码库就能确认的事实别拿来问我。
+3. 提问要尖锐且不流于表面，覆盖技术取舍、交互边缘、失败恢复、权限边界、状态切换与明确不做清单。
+4. 一轮轮追问直到规格真正完整（不要只客气问 3 题就草草收工）。
+5. 达成共识后，将完整精简的规格写回 {{spec_path}}，方便我开一个**全新干净会话**直接动工。`,
+    variables: [
+      { name: 'spec_path', label: '规格草稿路径', placeholder: 'SPEC.md', defaultValue: 'SPEC.md' },
+    ],
+    anatomy: [
+      { label: '直击未知盲区', explanation: '专门填补人类在一句话需求里最容易漏掉的边缘情况。' },
+      { label: '追问到底不敷衍', explanation: '打破“只问 3 个礼貌问题就开始瞎猜”的毛病。' },
+      { label: '规格与实现解耦', explanation: '让编码阶段在干净无污染的新上下文里高效落地。' },
+    ],
+    originNote: '改编自 Thariq Shihipar (@trq212) 在 X 与演讲中广为传播的 AskUserQuestion 反向访谈法。',
+    tags: ['Thariq', '反向访谈', '规格书', 'ClaudeCode', 'X爆款'],
+  },
+  'leader-thariq-x-impl-notes-html': {
+    title: 'Thariq 边做边写 implementation-notes.html 白盒日志',
+    summary: '实现规格时同步维护一份清爽可视化 HTML 笔记，主动暴露所有未写在规格里的私下决策、取舍与审查热点。',
+    whenToUse: '多步骤规格开发，想快速复盘 Agent 默默做了哪些判断而不逐条翻日志时。',
+    avoidWhen: '仅改几行的微小修补，直接看 diff 即可。',
+    prompt: `按 {{spec_path}} 实现功能，**在推进过程中**同步维护一份 \`{{notes_file}}\`（独立清爽的 HTML 文件，内联 CSS，零外部 CDN，便于一眼扫读）。
+
+持续更新 \`{{notes_file}}\`，记录以下内容：
+1. **规格外自主决策**：填补了哪些空白、选了什么默认值、排除了哪些备选。
+2. **中途被迫改动**：现实代码库和原设想有何冲突，额外动了哪些文件。
+3. **权衡与已知局限**：为速度、简洁或兼容做出的坦诚取舍。
+4. **人类审查热点**：精确 \`file:line\` 位置以及最值得我先细看的部分。
+5. **验证证据**：实际跑过的命令与简明通过/失败结果。
+
+完成后聊天回复保持极简，附上 \`{{notes_file}}\` 与 {{verify_cmd}} 的结果。`,
+    variables: [
+      { name: 'spec_path', label: '待实现规格文件', placeholder: 'SPEC.md', defaultValue: 'SPEC.md' },
+      { name: 'notes_file', label: 'HTML 笔记路径', placeholder: 'implementation-notes.html', defaultValue: 'implementation-notes.html' },
+      { name: 'verify_cmd', label: '验证命令', placeholder: 'npm test' },
+    ],
+    anatomy: [
+      { label: '黑盒决策白盒化', explanation: '逼 Agent 主动交代工具调用之间偷偷做的假设。' },
+      { label: 'HTML 可视化易读', explanation: '审一份排版清爽的笔记远快于翻阅数百条聊天记录。' },
+      { label: '同步记录而非事后编', explanation: '趁上下文最新记录真实取舍，避免收尾时编造理由。' },
+    ],
+    originNote: '改编自 Thariq Shihipar (@trq212) 在 X 分享的实时维护 implementation-notes.html 爆款技巧。',
+    tags: ['Thariq', '实现笔记', '白盒审查', 'HTML工件', 'X爆款'],
+  },
+  'leader-thariq-x-see-like-an-agent': {
+    title: 'Thariq「像 Agent 一样看世界」工具与缓存审计',
+    summary: '站进模型视角体检工具 schema、报错文案、模式切换与前缀缓存边界，从根上消除反复重试与上下文腐化。',
+    whenToUse: 'Agent 经常误用工具、卡在含糊报错里打转，或切换模式后缓存命中率暴跌时。',
+    avoidWhen: '没有任何工具调用的单次纯文本问答。',
+    prompt: `站在模型自身视角（**“Seeing Like an Agent”**），全面体检 **{{agent_harness}}**。
+
+核查工具定义、系统提示词分区、错误返回与状态切换，回答 4 个问题：
+1. **动作空间摩擦**：哪些工具职责重叠、参数难懂，或报错太简陋逼模型盲试？
+2. **状态切换设计**：模式切换（如 Plan 与 Execute）是否在强行更换系统提示词或模型而打碎缓存，而非改用干净的工具调用/提醒消息？
+3. **上下文污染源**：哪些工具输出把大段噪音直接倒进主历史，而不是只返回指针或下放给子 Agent？
+4. **缓存边界划分**：能否把静态指令与每轮变化的动态会话数据彻底切开？
+
+输出优先级表格：\`摩擦点 | Agent 当前看到的现象 | 建议工具/框架改动 | 预期精度或 Token 收益\`。`,
+    variables: [
+      { name: 'agent_harness', label: 'Agent 工具或框架目录', placeholder: 'src/agent/tools/ 与 src/agent/prompt.ts' },
+    ],
+    anatomy: [
+      { label: '模型体验优先', explanation: '直接修工具schema与报错信息，比在提示词里写十句警告管用。' },
+      { label: '保住前缀缓存', explanation: '防止模式切换时无意重排系统提示词导致账单和延迟飙升。' },
+      { label: '隔离噪音源头', explanation: '及时拦截吞噬注意力的冗长工具输出。' },
+    ],
+    originNote: '提炼自 Thariq Shihipar (@trq212)《Lessons from Building Claude Code: Seeing like an Agent》。',
+    tags: ['Thariq', '工具设计', '提示词缓存', 'Harness', 'X爆款'],
+  },
+  'leader-thariq-x-verify-loop-design': {
+    title: 'Thariq 收集 → 行动 → 验证自纠错闭环',
+    summary: '用简洁的三段式执行协议强制先查证、再最小修改、最后用真实命令自检并设 3 次止损熔断。',
+    whenToUse: '容易出现“不看就猜”或“改完不测直接喊完成”的复杂开发与排障任务。',
+    avoidWhen: '纯概念脑暴且没有可执行产物的对话。',
+    prompt: `按严格的 **收集（Gather）→ 行动（Act）→ 验证（Verify）** 闭环执行 **{{task}}**：
+
+1. **收集上下文（先别改文件）**：
+   - 只读与 {{task}} 直接相关的文件、调用链、测试与配置。
+   - 3-5 条要点总结确凿事实，禁止原样倾倒整文件。
+2. **精准行动**：
+   - 做满足需求的最小清晰改动，沿用仓库现有写法。
+   - 简短记录不得不做的关键假设。
+3. **强制验证（自我纠错）**：
+   - 运行 {{verify_cmd}}（以及对应的复现检查）。
+   - 若失败则读准报错、修根因并重跑（连续失败 3 轮即停下汇报，禁止盲目打转）。
+
+收尾给出：(a) 改动摘要，(b) 精确验证命令与输出，(c) 仍未覆盖的风险点。`,
+    variables: [
+      { name: 'task', label: '待执行任务', placeholder: '修复连续推送失败时 Toast 堆叠重复的问题' },
+      { name: 'verify_cmd', label: '快速确定性检查命令', placeholder: 'npm test' },
+    ],
+    anatomy: [
+      { label: '轻量三段闭环', explanation: '把 Claude Code 核心工作循环浓缩成开箱即用的执行契约。' },
+      { label: '三轮失败熔断', explanation: '遇到外部环境阻断时及时停手汇报，避免烧光额度。' },
+      { label: '用输出说话', explanation: '用真实测试结果替代乐观的口头保证。' },
+    ],
+    originNote: '提炼自 Thariq Shihipar (@trq212) 在 X 分享的 Claude Code 循环工程心法。',
+    tags: ['Thariq', '验证闭环', '自纠错', 'ClaudeCode', 'X爆款'],
+  },
+  'leader-tibo-x-parallel-subagents-swarm': {
+    title: 'Tibo 并行子代理加速规则（安全限流版 AGENTS.md）',
+    summary: '源自 Tibo 爆火的 Codex 并行子代理指令，补上并发上限、互不重叠分工与汇总验收以防烧光额度。',
+    whenToUse: '跨多模块审计、大型迁移或可并行测试套件，希望既快又可控时。',
+    avoidWhen: '额度紧张或必须串行改同一个文件的耦合任务。',
+    prompt: `完成 **{{goal}}** 时，只要有利可图就主动评估并拉起并行子代理提速，不必事事等我逐步下令，同时严守质量底线。
+
+安全护栏（避免原版 128 并发直接烧空额度）：
+- **并发上限**：同时最多启动 **{{max_subagents}}** 个并行子代理。
+- **文件互斥**：每个写入型子代理只负责互不重叠的文件切片，只读审查保持只读。
+- **精简简报与回传契约**：只给精确路径、单一交付物和 <=15 行带证据的回传格式。
+- **拒绝盲信**：合流后必须亲自运行 {{verify_cmd}} 验证整体结果。
+
+先简洁列出切片分工表，并行派发、妥善合流，并汇报验证输出与任何子代理异常/缺口。`,
+    variables: [
+      { name: 'goal', label: '可并行的目标任务', placeholder: '审计全部 12 个 API 路由的鉴权漏洞与输入校验缺失' },
+      { name: 'max_subagents', label: '最大并发子代理数', placeholder: '6', defaultValue: '6' },
+      { name: 'verify_cmd', label: '最终验收命令', placeholder: 'npm test' },
+    ],
+    anatomy: [
+      { label: '额度友好限流', explanation: '保留 Tibo 并发提速精髓，同时避免失控扇出榨干订阅配额。' },
+      { label: '切片严格互斥', explanation: '根除多代理并发改写同一文件导致的冲突覆盖。' },
+      { label: '主代理独立合流验收', explanation: '确保并行的速度建立在可信的集成测试之上。' },
+    ],
+    originNote: '安全改写自 Tibo Sottiaux (@thsottiaux) 在 X 爆火的 Codex 并行子代理配置提示词（原帖戏称会烧爆额度）。',
+    tags: ['Tibo', 'Codex', '并行子代理', 'AGENTS.md', 'X爆款'],
+  },
+  'leader-tibo-x-persistent-autonomous-run': {
+    title: 'Tibo 持久自主交付契约（Persistent Mode）',
+    summary: '给自主长程任务写明客观完工标准、检查节奏与停机红线，防止 Agent 做到一半就停下来汇报进度。',
+    whenToUse: '需求明确、验证清晰的长程功能实现，希望一气呵成跑通收尾时。',
+    avoidWhen: '设计尚模糊、需要人类高频拍板审美或产品的探索任务。',
+    prompt: `进入**持久自主模式**，持续推进直至 **{{deliverable}}** 真正完成并验证通过。
+
+完工判据（必须全部满足）：
+{{done_criteria}}
+
+协作约定：
+- 常规可逆的工程步骤**不要中途停下来**问我权限或发半成品进度汇报。
+- 能通过读仓库和跑工具查明的事实自己核实。
+- 维护简洁的剩余里程碑清单，每推进一块先真实执行验证再进入下一块。
+- **仅在以下 3 种情况停下**：(a) 涉及不可逆破坏操作或缺失凭据需人类授权；(b) 同一阻塞连续 3 次实质不同的尝试仍失败；(c) 规格存在无法自洽的矛盾。
+
+收尾给出一份精简总结：已完成里程碑、精确验证输出以及残余风险/未跑检查。`,
+    variables: [
+      { name: 'deliverable', label: '端到端交付物', placeholder: '实现审计日志视图的分页、单测与空状态' },
+      { name: 'done_criteria', label: '客观完工判据', placeholder: '单测全绿、构建退出码为 0、桌面与窄屏零控制台报错。' },
+    ],
+    anatomy: [
+      { label: '防中途懈怠', explanation: '杜绝 Agent 做完 40% 就停手把半截摊子扔回给人类。' },
+      { label: '客观完工判据', explanation: '用可观测结果替代模糊的“差不多做好了”。' },
+      { label: '清晰安全红线', explanation: '在凭据、破坏操作与死循环三处稳稳刹车。' },
+    ],
+    originNote: '提炼自 Tibo Sottiaux (@thsottiaux) 关于 Codex 持久模式与自主交付的 X 分享。',
+    tags: ['Tibo', 'Codex', '持久模式', '自主交付', 'X爆款'],
+  },
+  'leader-tibo-x-prompt-cache-fast-loop': {
+    title: 'Tibo 前缀缓存友好高速迭代布局',
+    summary: '把稳定不变的静态规则与每轮变化的动态上下文彻底分离，拉满多轮 Codex / Agent 循环的缓存命中率与速度。',
+    whenToUse: '自研 Agent 循环、CI 机器人或长程高频会话出现延迟高、Token 费用陡增时。',
+    avoidWhen: '无需重复前缀的单次独立问答。',
+    prompt: `重构 **{{prompt_or_harness}}**，拉满**提示词前缀缓存命中率与单轮响应速度**。
+
+将所有内容严格切入两个区域：
+1. **冻结静态前缀（放最顶部，跨轮字节级一致）**：
+   - 角色、不变量、确定性排序的工具 schema、仓库约定与静态示例。
+   - **严禁**混入时间戳、随机 UUID、动态计数或易变文件名！
+2. **动态增量后缀（放最底部，允许每轮变动）**：
+   - 当前时间、\`git status\`、最新 diff 或报错、当前用户请求与临时会话笔记。
+
+交付：
+- 标明**缓存边界**的改前/改后布局图。
+- 所有揪出并下移的破缓存动态字段清单。
+- 推荐的验证方式（连续 3 轮的 cached-prefix 命中率检查）。`,
+    variables: [
+      { name: 'prompt_or_harness', label: '提示词组装代码或框架', placeholder: 'src/worker/system-prompt.ts' },
+    ],
+    anatomy: [
+      { label: '冻结前缀纪律', explanation: '第 3 行多一个动态时间戳就足以作废后面 90% 的前缀缓存。' },
+      { label: '工具顺序确定化', explanation: '杜绝序列化键顺序抖动引发的隐形缓存失效。' },
+      { label: '可观测命中率', explanation: '把提示词布局变成可量化的延迟与成本指标。' },
+    ],
+    originNote: '提炼自 Tibo Sottiaux (@thsottiaux) 在 X 关于 Codex 速度与提示词缓存优化的分享。',
+    tags: ['Tibo', 'Codex', '提示词缓存', '延迟优化', 'X爆款'],
+  },
 };
