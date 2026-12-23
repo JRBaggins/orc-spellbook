@@ -1007,7 +1007,7 @@ export function makeBootstrap({
   customPrompts = [],
   customTotal = customPrompts.length,
   targets = [{ terminalId: 'term-1', label: 'Claude Code', state: 'waiting', kind: 'agent', supportsBracketedPaste: true }],
-  workspace = { id: 'ws-1', name: 'orc-prompt-atlas' },
+  workspace = { id: 'ws-1', name: 'orc-spellbook' },
   seq = 1,
 } = {}) {
   return {

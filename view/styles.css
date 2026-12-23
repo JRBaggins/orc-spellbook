@@ -1,4 +1,4 @@
-/* Prompt Atlas — Quiet macOS Craft (Magpie-inspired)
+/* Spellbook — Quiet macOS Craft (Magpie-inspired)
  * One quiet surface, hairline-grouped containers, tactile pop-up controls.
  * 100% offline inside Orca sandboxed frames.
  */
@@ -1420,7 +1420,7 @@ mark.q-hit {
   padding: 0 1px;
 }
 
-/* Atlas Filter Card */
+/* Library Filter Card */
 .filter-block {
   display: flex;
   flex-direction: column;

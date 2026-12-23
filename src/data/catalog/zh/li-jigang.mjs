@@ -729,7 +729,7 @@ export const LI_JIGANG_ZH = {
 
 (unicode-exchange "{{text}}")`,
     variables: [
-      { name: 'text', label: '待转换中英短文本', placeholder: '你好, Prompt Atlas' },
+      { name: 'text', label: '待转换中英短文本', placeholder: '你好, Spellbook' },
     ],
     anatomy: [
       { label: '十六进制码位表', explanation: '精确给出 5 套数学 Unicode 区间，映射结果稳定可控。' },

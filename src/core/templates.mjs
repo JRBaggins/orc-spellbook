@@ -1,4 +1,4 @@
-// Pure template placeholder extraction and rendering helpers for Prompt Atlas.
+// Pure template placeholder extraction and rendering helpers for Spellbook.
 
 const VAR_PATTERN = /\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g;
 

@@ -1,4 +1,4 @@
-// Prompt Atlas view controller for both right-sidebar panel (index.html)
+// Spellbook view controller for both right-sidebar panel (index.html)
 // and full-tab studio editor (editor.html).
 // Uses targeted DOM updates so focus, caret, open modals, and IME composition stay intact.
 import { matchRelatedPrompts } from '../src/core/matcher.mjs';
@@ -523,12 +523,12 @@ async function callWorker(name, input = {}, timeoutMs = 25_000) {
   if (!isPreviewMode) {
     return api.plugin.request(name, input, { timeoutMs });
   }
-  if (name === 'atlas.bootstrap') {
+  if (name === 'spellbook.bootstrap') {
     return {
       generatedAt: Date.now(),
       settings: { ...state.settings },
       capabilities: { ...state.capabilities },
-      workspace: { id: 'preview-ws', name: 'orc-prompt-atlas', branch: 'main', path: '' },
+      workspace: { id: 'preview-ws', name: 'orc-spellbook', branch: 'main', path: '' },
       targets: [
         { terminalId: 'mock-claude', label: 'Claude Code', agent: 'claude', state: 'waiting', isAgent: true, supportsBracketedPaste: true },
         { terminalId: 'mock-codex', label: 'Codex CLI', agent: 'codex', state: 'working', isAgent: true, supportsBracketedPaste: true },
@@ -544,34 +544,34 @@ async function callWorker(name, input = {}, timeoutMs = 25_000) {
       truncatedForIpc: false,
     };
   }
-  if (name === 'atlas.listPromptsPage') {
+  if (name === 'spellbook.listPromptsPage') {
     const source = input?.source === 'pack' ? state.packPrompts : state.customPrompts;
     const offset = Math.max(0, Math.floor(Number(input?.offset) || 0));
     const limit = Math.max(1, Math.min(50, Math.floor(Number(input?.limit) || 20)));
     const items = source.slice(offset, offset + limit);
     return { ok: true, source: input?.source === 'pack' ? 'pack' : 'custom', offset, total: source.length, items, hasMore: offset + items.length < source.length };
   }
-  if (name === 'atlas.targets') {
+  if (name === 'spellbook.targets') {
     return { workspace: state.workspace, targets: state.targets, seq: state.targetSeq };
   }
-  if (name === 'atlas.push') {
+  if (name === 'spellbook.push') {
     return { ok: true, previewMock: true, terminalId: input.terminalId, targetLabel: getActiveTarget()?.label || 'Terminal', mode: 'bracketed', enter: input.enter === true };
   }
-  if (name === 'atlas.launchAgent') {
+  if (name === 'spellbook.launchAgent') {
     return { ok: true, previewMock: true, agent: input.agent || 'claude' };
   }
-  if (name === 'atlas.createTerminal') {
+  if (name === 'spellbook.createTerminal') {
     return { ok: true, previewMock: true, terminalId: 'mock-new-term' };
   }
-  if (name === 'atlas.aiSuggest') {
+  if (name === 'spellbook.aiSuggest') {
     return { ok: false, error: 'preview_offline' };
   }
-  if (name === 'atlas.toggleFavorite') {
+  if (name === 'spellbook.toggleFavorite') {
     const exists = state.favorites.includes(input.id);
     const favorites = exists ? state.favorites.filter((x) => x !== input.id) : [input.id, ...state.favorites];
     return { ok: true, favorites, favorited: !exists };
   }
-  if (name === 'atlas.saveCustomPrompt') {
+  if (name === 'spellbook.saveCustomPrompt') {
     const rawId = typeof input.id === 'string' && input.id.trim()
       ? input.id.trim().toLowerCase().replace(/[^a-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '')
       : `custom-${Date.now().toString(36)}`;
@@ -585,12 +585,12 @@ async function callWorker(name, input = {}, timeoutMs = 25_000) {
     const customPrompts = idx >= 0 ? state.customPrompts.map((x, i) => (i === idx ? p : x)) : [p, ...state.customPrompts];
     return { ok: true, prompt: p, customPrompts, customTotal: customPrompts.length };
   }
-  if (name === 'atlas.deleteCustomPrompt') {
+  if (name === 'spellbook.deleteCustomPrompt') {
     const customPrompts = state.customPrompts.filter((x) => x.id !== input.id);
     const favorites = state.favorites.filter((x) => x !== input.id);
     return { ok: true, customPrompts, customTotal: customPrompts.length, favorites };
   }
-  if (name === 'atlas.importPack') {
+  if (name === 'spellbook.importPack') {
     const list = Array.isArray(input.pack) ? input.pack : Array.isArray(input.pack?.prompts) ? input.pack.prompts : [];
     const customPrompts = [...list.map((p) => ({ ...p, sourceId: 'custom', origin: 'custom' })), ...state.customPrompts];
     return {
@@ -604,10 +604,10 @@ async function callWorker(name, input = {}, timeoutMs = 25_000) {
       customTotal: customPrompts.length,
     };
   }
-  if (name === 'atlas.recordUsage') {
+  if (name === 'spellbook.recordUsage') {
     return { ok: true, recents: state.recents };
   }
-  if (name === 'atlas.aiPolish') {
+  if (name === 'spellbook.aiPolish') {
     return { ok: false, error: 'cli_disabled', fallback: optimizePrompt(input.draft, { style: input.style, lang: input.lang }) };
   }
   return { ok: false, error: 'preview_unsupported' };
@@ -660,7 +660,7 @@ async function writeClipboardSilent(payload) {
   }
   if (!ok && !isPreviewMode) {
     try {
-      const fb = await callWorker('atlas.copyFallback', { text: payload });
+      const fb = await callWorker('spellbook.copyFallback', { text: payload });
       ok = Boolean(fb?.ok);
     } catch {
       ok = false;
@@ -687,7 +687,7 @@ async function copyPrompt(text, promptId = '', title = '', copiedKey = '') {
     }
     showToast(t.toastCopied, 'success');
     if (promptId) {
-      callWorker('atlas.recordUsage', { id: promptId, title, action: 'copy' }).catch(() => {});
+      callWorker('spellbook.recordUsage', { id: promptId, title, action: 'copy' }).catch(() => {});
     }
   } else {
     showToast(t.toastCopyFailed, 'error');
@@ -703,7 +703,7 @@ async function createAndSelectTerminal() {
   }
   const seqBefore = state.targetSeq;
   try {
-    const res = await callWorker('atlas.createTerminal', { workspaceId: requestingWsId });
+    const res = await callWorker('spellbook.createTerminal', { workspaceId: requestingWsId });
     if (res?.previewMock) {
       showToast(t.toastPreviewMock, 'neutral');
       return;
@@ -756,7 +756,7 @@ async function pushPrompt(text, { enter = false, promptId = '', title = '' } = {
     const copied = await writeClipboardSilent(payload);
     if (copied) {
       if (promptId) {
-        callWorker('atlas.recordUsage', { id: promptId, title: title || payload.slice(0, 64), action: 'copy' }).catch(() => {});
+        callWorker('spellbook.recordUsage', { id: promptId, title: title || payload.slice(0, 64), action: 'copy' }).catch(() => {});
       }
       const sameWs = Boolean(expectedWsId) && state.workspace?.id === expectedWsId;
       const canCreate = sameWs && state.capabilities.canCreateTerminal !== false;
@@ -798,7 +798,7 @@ async function pushPrompt(text, { enter = false, promptId = '', title = '' } = {
     return;
   }
   try {
-    const res = await callWorker('atlas.push', {
+    const res = await callWorker('spellbook.push', {
       text: payload,
       enter: enter === true,
       terminalId: state.selectedTerminalId,
@@ -839,7 +839,7 @@ async function launchAgentWithPrompt(text, agent = 'claude', promptId = '', titl
     return;
   }
   try {
-    const res = await callWorker('atlas.launchAgent', {
+    const res = await callWorker('spellbook.launchAgent', {
       text: payload,
       agent,
       ...(wsId ? { workspaceId: wsId } : {}),
@@ -1043,7 +1043,7 @@ function scheduleAiSuggest({ immediate = false, force = false } = {}) {
     const relatedTitles = matchRelatedPrompts(draft, builtinPrompts, { limit: 3 }).map((h) => h.prompt.title);
     try {
       const res = await callWorker(
-        'atlas.aiSuggest',
+        'spellbook.aiSuggest',
         { draft, style, lang, relatedTitles, expectedCli, ...(force ? { force: true } : {}) },
         16_000
       );
@@ -2277,7 +2277,7 @@ function openEditorModal(mode, prompt = {}, openerEl = document.activeElement) {
 
 async function refreshFirstCustomPage() {
   const limit = Math.min(50, Math.max(20, state.customPrompts.length));
-  const res = await callWorker('atlas.listPromptsPage', { source: 'custom', offset: 0, limit });
+  const res = await callWorker('spellbook.listPromptsPage', { source: 'custom', offset: 0, limit });
   if (!res?.ok || !Array.isArray(res.items)) return { ok: false, error: res?.error || 'page_failed' };
   reconcileCustomPrompts(res.items, { isPartialPage: res.hasMore === true });
   if (Number.isFinite(res.total)) state.customTotal = res.total;
@@ -2293,7 +2293,7 @@ async function fetchAllCustomPrompts({ shouldCommit = () => true } = {}) {
   let initialRevision = null;
   for (let guard = 0; guard < 100; guard++) {
     if (!shouldCommit()) return { ok: false, cancelled: true };
-    const res = await callWorker('atlas.listPromptsPage', { source: 'custom', offset, limit: 50 });
+    const res = await callWorker('spellbook.listPromptsPage', { source: 'custom', offset, limit: 50 });
     if (!shouldCommit()) return { ok: false, cancelled: true };
     if (!res?.ok || !Array.isArray(res.items)) return { ok: false, error: res?.error || 'page_failed' };
     if (!Number.isFinite(res.total)) return { ok: false, error: 'missing_total' };
@@ -2352,7 +2352,7 @@ async function invokeSaveAs(payload, packSession = state.packModalSessionSeq, re
   const t = tr();
   try {
     const res = await api.files.saveAs({
-      suggestedName: 'prompt-atlas-custom-pack.json',
+      suggestedName: 'spellbook-custom-pack.json',
       mimeType: 'application/json',
       data: payload,
     });
@@ -2397,7 +2397,7 @@ function deliverExportPayload(payload) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = 'prompt-atlas-custom-pack.json';
+  a.download = 'spellbook-custom-pack.json';
   document.body.appendChild(a);
   a.click();
   a.remove();
@@ -2450,7 +2450,7 @@ async function handleExportPack() {
 
   const payload = JSON.stringify(
     {
-      name: 'Prompt Atlas Custom Pack',
+      name: 'Spellbook Custom Pack',
       exportedAt: new Date().toISOString(),
       prompts: promptsToExport,
     },
@@ -2498,7 +2498,7 @@ async function handleImportPackFromText(rawText) {
 
   let res;
   try {
-    res = await callWorker('atlas.importPack', { pack: parsed });
+    res = await callWorker('spellbook.importPack', { pack: parsed });
   } catch (err) {
     showToast(t.errGeneric(err?.code || err?.message), 'error');
     return;
@@ -2532,7 +2532,7 @@ async function handleImportPackFromText(rawText) {
             const refreshedExtras = [];
             for (const id of offPageAffected) {
               try {
-                const got = await callWorker('atlas.getPrompt', { id });
+                const got = await callWorker('spellbook.getPrompt', { id });
                 if (got?.ok && got.prompt) refreshedExtras.push(got.prompt);
                 else {
                   state.customListStale = true;
@@ -2617,7 +2617,7 @@ function reconcileOpenInspectorAndPalette() {
 async function reloadExternalPackFromWorker(expectedPackPath) {
   const seq = ++state.packReloadSeq;
   try {
-    const res = await callWorker('atlas.listPromptsPage', { source: 'pack', offset: 0, limit: 20 });
+    const res = await callWorker('spellbook.listPromptsPage', { source: 'pack', offset: 0, limit: 20 });
     if (state.disposed || typeof document === 'undefined') return;
     if (seq !== state.packReloadSeq || String(state.settings.customPackPath || '') !== expectedPackPath) return;
     if (res?.ok) {
@@ -2642,7 +2642,7 @@ async function bootstrap() {
   const t = tr();
   state.bootstrapError = null;
   try {
-    const data = await callWorker('atlas.bootstrap', {});
+    const data = await callWorker('spellbook.bootstrap', {});
     if (!data) throw new Error('empty_bootstrap');
     let appliedSettings = true;
     const bootFailed = data.settingsGen === -1;
@@ -2778,7 +2778,7 @@ document.addEventListener('click', async (ev) => {
     ev.stopPropagation();
     const id = favBtn.dataset.fav;
     try {
-      const res = await callWorker('atlas.toggleFavorite', { id });
+      const res = await callWorker('spellbook.toggleFavorite', { id });
       if (res?.ok) {
         state.favorites = res.favorites;
         const isFav = state.favorites.includes(id);
@@ -2899,7 +2899,7 @@ document.addEventListener('click', async (ev) => {
         const packSeq = state.packReloadSeq;
         const packPathAtStart = String(state.settings.customPackPath || '');
         const isPackStale = () => packSeq !== state.packReloadSeq || String(state.settings.customPackPath || '') !== packPathAtStart;
-        const res = await callWorker('atlas.listPromptsPage', { source: 'pack', offset: state.packPrompts.length, limit: 20 });
+        const res = await callWorker('spellbook.listPromptsPage', { source: 'pack', offset: state.packPrompts.length, limit: 20 });
         if (isPackStale()) return;
         if (res?.ok && Array.isArray(res.items)) {
           const seen = new Set(state.packPrompts.map((x) => x.id));
@@ -2930,7 +2930,7 @@ document.addEventListener('click', async (ev) => {
               scanCompleted = false;
               lastScanErr = null;
               for (let guard = 0; guard < 100; guard++) {
-                const scan = await callWorker('atlas.listPromptsPage', { source: 'pack', offset, limit: 50 });
+                const scan = await callWorker('spellbook.listPromptsPage', { source: 'pack', offset, limit: 50 });
                 if (isPackStale()) return;
                 if (!scan?.ok || !Array.isArray(scan.items)) {
                   scanFailed = true;
@@ -2988,7 +2988,7 @@ document.addEventListener('click', async (ev) => {
           const recovered = [];
           for (const id of [...state.staleEvictedCustomIds]) {
             try {
-              const got = await callWorker('atlas.getPrompt', { id });
+              const got = await callWorker('spellbook.getPrompt', { id });
               if (got?.ok && got.prompt) {
                 recovered.push(got.prompt);
                 state.staleEvictedCustomIds.delete(id);
@@ -3012,7 +3012,7 @@ document.addEventListener('click', async (ev) => {
         }
 
         if (state.customPrompts.length < state.customTotal) {
-          const res = await callWorker('atlas.listPromptsPage', { source: 'custom', offset: state.customPrompts.length, limit: 20 });
+          const res = await callWorker('spellbook.listPromptsPage', { source: 'custom', offset: state.customPrompts.length, limit: 20 });
           if (res?.ok && Array.isArray(res.items)) {
             const seen = new Set(state.customPrompts.map((x) => x.id));
             const added = res.items.filter((x) => x?.id && !seen.has(x.id));
@@ -3026,7 +3026,7 @@ document.addEventListener('click', async (ev) => {
               let offset = 0;
               let total = res.total;
               for (let guard = 0; guard < 100; guard++) {
-                const scan = await callWorker('atlas.listPromptsPage', { source: 'custom', offset, limit: 50 });
+                const scan = await callWorker('spellbook.listPromptsPage', { source: 'custom', offset, limit: 50 });
                 if (!scan?.ok || !Array.isArray(scan.items) || scan.items.length === 0) break;
                 if (Number.isFinite(scan.total)) total = scan.total;
                 for (const item of scan.items) {
@@ -3139,7 +3139,7 @@ document.addEventListener('click', async (ev) => {
         confirmLabel: t.btnConfirmDelete,
         onConfirm: async () => {
           try {
-            const res = await callWorker('atlas.deleteCustomPrompt', { id: prompt.id });
+            const res = await callWorker('spellbook.deleteCustomPrompt', { id: prompt.id });
             if (res?.ok) {
               clearVarCache([prompt.id]);
               state.staleEvictedCustomIds.delete(prompt.id);
@@ -3222,7 +3222,7 @@ document.addEventListener('click', async (ev) => {
     patchTopbarAndDrawerTargets();
   } else if (act === 'refresh-targets') {
     try {
-      const res = await callWorker('atlas.targets', {});
+      const res = await callWorker('spellbook.targets', {});
       if (res && !res.stale) {
         applyIncomingTargets(res.workspace || null, res.targets, res.seq);
         patchTopbarAndDrawerTargets();
@@ -3338,7 +3338,7 @@ document.addEventListener('click', async (ev) => {
     state.aiPolishing = true;
     updateStudioDerivedPanels();
     try {
-      const res = await callWorker('atlas.aiPolish', { draft, style, lang, expectedCli }, 30_000);
+      const res = await callWorker('spellbook.aiPolish', { draft, style, lang, expectedCli }, 30_000);
       if (seq !== state.aiRequestSeq || rev !== state.draftRevision || style !== state.optimizerStyle || lang !== currentLang()) {
         return;
       }
@@ -3541,7 +3541,7 @@ document.addEventListener('submit', async (ev) => {
 
   let res;
   try {
-    res = await callWorker('atlas.saveCustomPrompt', payload);
+    res = await callWorker('spellbook.saveCustomPrompt', payload);
   } catch (err) {
     releaseEditorSave();
     showToast(tr().errGeneric(err?.code || err?.message), 'error');
@@ -3900,14 +3900,14 @@ if (api?.on) {
   if (disp) hostDisposers.push(disp);
 }
 if (api?.plugin?.on) {
-  const disp = api.plugin.on('atlas.targetsChanged', (payload) => {
+  const disp = api.plugin.on('spellbook.targetsChanged', (payload) => {
     if (!payload || payload.stale) return;
     const applied = applyIncomingTargets(payload.workspace || null, payload.targets, payload.seq);
     if (applied) patchTopbarAndDrawerTargets();
   });
   if (disp) hostDisposers.push(disp);
 
-  const settingsDisp = api.plugin.on('atlas.settingsChanged', (payload) => {
+  const settingsDisp = api.plugin.on('spellbook.settingsChanged', (payload) => {
     if (!payload?.settings || typeof payload.settings !== 'object') return;
     applySettingsSnapshot(payload.settings, payload.detectedAiCli, payload.settingsGen);
   });

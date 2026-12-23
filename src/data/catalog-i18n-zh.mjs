@@ -1,4 +1,4 @@
-// Simplified Chinese localization overlays for the Prompt Atlas built-in catalog.
+// Simplified Chinese localization overlays for the Spellbook built-in catalog.
 // Isolated localization resource per project language policy.
 import { ANTHROPIC_DOCS_ZH } from './catalog/zh/anthropic-docs.mjs';
 import { ANTHROPIC_COOKBOOK_CORE_ZH } from './catalog/zh/anthropic-cookbook-core.mjs';

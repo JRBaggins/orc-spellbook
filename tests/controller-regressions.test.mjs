@@ -48,8 +48,8 @@ for (const mode of ['panel', 'tab']) {
         mode,
         withFiles,
         handler: async (name) => {
-          if (name === 'atlas.bootstrap') return makeBootstrap({ customPrompts: [makeCustom('init')], customTotal: 1 });
-          if (name === 'atlas.listPromptsPage') {
+          if (name === 'spellbook.bootstrap') return makeBootstrap({ customPrompts: [makeCustom('init')], customTotal: 1 });
+          if (name === 'spellbook.listPromptsPage') {
             return new Promise((resolve) => {
               resolvers.push((id) => resolve({ ok: true, source: 'custom', offset: 0, total: 1, revision: `rev-${id}`, items: [makeCustom(id)], hasMore: false }));
             });
@@ -100,8 +100,8 @@ for (const mode of ['panel', 'tab']) {
     const ctx = await mountController({
       mode,
       handler: async (name, payload) => {
-        if (name === 'atlas.bootstrap') return makeBootstrap({ customPrompts: [], customTotal: 0 });
-        if (name === 'atlas.saveCustomPrompt') {
+        if (name === 'spellbook.bootstrap') return makeBootstrap({ customPrompts: [], customTotal: 0 });
+        if (name === 'spellbook.saveCustomPrompt') {
           submitted.push(payload);
           return new Promise((resolve) => resolvers.push(resolve));
         }
@@ -171,14 +171,14 @@ for (const mode of ['panel', 'tab']) {
     const items = Array.from({ length: 60 }, (_, i) =>
       makeCustom(`long${i}`, `${'A'.repeat(17_000)}-${i} {{slot}}`, i === 54 ? 'unicornquartz54' : `Long ${i}`)
     );
-    mock.storage.set('atlas.customIndex', items.map((p) => p.id));
-    for (const p of items) mock.storage.set(`atlas.custom.${p.id}`, p);
+    mock.storage.set('spellbook.customIndex', items.map((p) => p.id));
+    for (const p of items) mock.storage.set(`spellbook.custom.${p.id}`, p);
 
     let failLong54Once = true;
     const ctx = await mountController({
       mode,
       handler: async (name, input) => {
-        if (name === 'atlas.getPrompt' && input?.id === 'long54' && failLong54Once) {
+        if (name === 'spellbook.getPrompt' && input?.id === 'long54' && failLong54Once) {
           failLong54Once = false;
           return { ok: false, error: 'storage_read_failed' };
         }
@@ -271,9 +271,9 @@ test('#21/#7/#6/#9/#10 palette focus preservation, Packs draft isolation, dock p
   const ctx = await mountController({
     mode: 'tab',
     handler: async (name) => {
-      if (name === 'atlas.bootstrap') return makeBootstrap({ customPrompts: [], customTotal: 0 });
-      if (name === 'atlas.importPack') return new Promise((r) => { resolveImport = r; });
-      if (name === 'atlas.saveCustomPrompt') return new Promise((r) => { resolveSave = r; });
+      if (name === 'spellbook.bootstrap') return makeBootstrap({ customPrompts: [], customTotal: 0 });
+      if (name === 'spellbook.importPack') return new Promise((r) => { resolveImport = r; });
+      if (name === 'spellbook.saveCustomPrompt') return new Promise((r) => { resolveSave = r; });
       return { ok: true };
     },
   });
@@ -344,8 +344,8 @@ for (const mode of ['panel', 'tab']) {
     const items = Array.from({ length: 60 }, (_, i) =>
       makeCustom(`long${i}`, `${'A'.repeat(17_000)}-${i} {{slot}}`, i === 54 ? 'unicornquartz54' : `Long ${i}`)
     );
-    mock.storage.set('atlas.customIndex', items.map((p) => p.id));
-    for (const p of items) mock.storage.set(`atlas.custom.${p.id}`, p);
+    mock.storage.set('spellbook.customIndex', items.map((p) => p.id));
+    for (const p of items) mock.storage.set(`spellbook.custom.${p.id}`, p);
 
     let deleteDone = false;
     let releaseDeleteAck = null;
@@ -353,14 +353,14 @@ for (const mode of ['panel', 'tab']) {
     const ctx = await mountController({
       mode,
       handler: async (name, input) => {
-        if (name === 'atlas.deleteCustomPrompt') {
+        if (name === 'spellbook.deleteCustomPrompt') {
           const res = await mock.handlers.get(name)(input);
           deleteDone = true;
           return new Promise((resolve) => {
             releaseDeleteAck = () => resolve(res);
           });
         }
-        if (name === 'atlas.listPromptsPage' && deleteDone) {
+        if (name === 'spellbook.listPromptsPage' && deleteDone) {
           return new Promise((resolve) => {
             releasePageRefresh = async () => resolve(await mock.handlers.get(name)(input));
           });
@@ -415,7 +415,7 @@ test('zh-CN library search finds legacy Chinese keyword tags across expanded cat
   const ctx = await mountController({
     mode: 'tab',
     locale: 'zh-CN',
-    handler: async (name) => (name === 'atlas.bootstrap' ? boot : { ok: true }),
+    handler: async (name) => (name === 'spellbook.bootstrap' ? boot : { ok: true }),
   });
   try {
     ctx.click('[data-tab="library"]');
@@ -432,7 +432,7 @@ test('zh-CN library search finds legacy Chinese keyword tags across expanded cat
 test('direct source links appear on library cards, related rail, and inspector header and invoke openExternal', async () => {
   const ctx = await mountController({
     mode: 'tab',
-    handler: async (name) => (name === 'atlas.bootstrap' ? makeBootstrap() : { ok: true }),
+    handler: async (name) => (name === 'spellbook.bootstrap' ? makeBootstrap() : { ok: true }),
   });
   try {
     ctx.input('#studio-draft', 'claude code insights session facets extraction');
@@ -461,7 +461,7 @@ test('direct source links appear on library cards, related rail, and inspector h
 test('deep-search selection stays visible after clearing search and Show More restores keyboard focus', async () => {
   const ctx = await mountController({
     mode: 'tab',
-    handler: async (name) => (name === 'atlas.bootstrap' ? makeBootstrap() : { ok: true }),
+    handler: async (name) => (name === 'spellbook.bootstrap' ? makeBootstrap() : { ok: true }),
   });
   try {
     ctx.click('[data-tab="library"]');
@@ -502,8 +502,8 @@ test('loading more pack prompts expands libraryVisibleLimit so new pack cards re
   const ctx = await mountController({
     mode: 'tab',
     handler: async (name) => {
-      if (name === 'atlas.bootstrap') return boot;
-      if (name === 'atlas.listPromptsPage') {
+      if (name === 'spellbook.bootstrap') return boot;
+      if (name === 'spellbook.listPromptsPage') {
         return { ok: true, source: 'pack', offset: 60, total: 80, revision: 'r1', items: packAll.slice(60, 80), hasMore: false };
       }
       return { ok: true };
@@ -531,8 +531,8 @@ test('pack load-more recovers missing items via full scan when an external pack 
   const ctx = await mountController({
     mode: 'tab',
     handler: async (name, input) => {
-      if (name === 'atlas.bootstrap') return boot;
-      if (name === 'atlas.listPromptsPage') {
+      if (name === 'spellbook.bootstrap') return boot;
+      if (name === 'spellbook.listPromptsPage') {
         calls.push(input.offset);
         return {
           ok: true,
@@ -569,8 +569,8 @@ test('pack rescan failure preserves packTotal, Load more button, and renders an 
   const ctx = await mountController({
     mode: 'tab',
     handler: async (name, input) => {
-      if (name === 'atlas.bootstrap') return boot;
-      if (name === 'atlas.listPromptsPage') {
+      if (name === 'spellbook.bootstrap') return boot;
+      if (name === 'spellbook.listPromptsPage') {
         calls.push(input.offset);
         if (input.offset === 2) {
           return { ok: true, source: 'pack', offset: 2, total: 3, revision: 'r1', items: [mkPack('b')], hasMore: false };
@@ -598,17 +598,17 @@ test('Push auto-copies cleanly with + Terminal action when targets are empty (na
   const ctx = await mountController({
     mode: 'panel',
     handler: async (name, input) => {
-      if (name === 'atlas.bootstrap') return makeBootstrap({ targets: [] });
-      if (name === 'atlas.copyFallback') {
+      if (name === 'spellbook.bootstrap') return makeBootstrap({ targets: [] });
+      if (name === 'spellbook.copyFallback') {
         copied.push(input.text);
         return { ok: true };
       }
-      if (name === 'atlas.createTerminal') {
+      if (name === 'spellbook.createTerminal') {
         return {
           ok: true,
           terminalId: 'term-new-1',
-          workspace: { id: 'ws-1', name: 'orc-prompt-atlas' },
-          targets: [{ terminalId: 'term-new-1', label: 'Prompt Atlas', state: 'terminal', isAgent: false, supportsBracketedPaste: false }],
+          workspace: { id: 'ws-1', name: 'orc-spellbook' },
+          targets: [{ terminalId: 'term-new-1', label: 'Spellbook', state: 'terminal', isAgent: false, supportsBracketedPaste: false }],
           seq: 5,
         };
       }
@@ -652,15 +652,15 @@ test('AI Deep Polish supports Diff view, read-only Settings badge reflects Orca 
   const ctx = await mountController({
     mode: 'tab',
     handler: async (name, input) => {
-      if (name === 'atlas.bootstrap') return boot;
-      if (name === 'atlas.aiSuggest') {
+      if (name === 'spellbook.bootstrap') return boot;
+      if (name === 'spellbook.aiSuggest') {
         suggestInputs.push(input);
         if (suggestInputs.length === 1) return new Promise((r) => { resolveSuggest1 = r; });
         if (suggestInputs.length === 2) return new Promise((r) => { resolveSuggest2 = r; });
         if (suggestInputs.length === 3) return new Promise((_r, rej) => { rejectSuggest3 = rej; });
         return new Promise((r) => { resolveSuggest4 = r; });
       }
-      if (name === 'atlas.aiPolish') {
+      if (name === 'spellbook.aiPolish') {
         return { ok: true, cli: 'claude', optimizedText: '<goal>\n' + input.draft + '\n</goal>\n<verify>Run npm test.</verify>' };
       }
       return { ok: true };
@@ -677,7 +677,7 @@ test('AI Deep Polish supports Diff view, read-only Settings badge reflects Orca 
     assert.match(badge.getAttribute('title'), /Settings/);
 
     // Enabling via Orca Settings broadcast updates the read-only badge cleanly.
-    ctx.emitPlugin('atlas.settingsChanged', {
+    ctx.emitPlugin('spellbook.settingsChanged', {
       settings: { ...boot.settings, aiSuggestCli: 'claude', aiPolishCli: 'claude' },
       settingsGen: 1,
       detectedAiCli: 'claude',
@@ -771,25 +771,25 @@ test('P1 #4/#5: intermediate empty targets preserve reselect guard and createTer
   const ctx = await mountController({
     mode: 'panel',
     handler: async (name, input) => {
-      if (name === 'atlas.bootstrap') {
+      if (name === 'spellbook.bootstrap') {
         return makeBootstrap({
           workspace: { id: 'ws-1', name: 'demo' },
           targets: [{ terminalId: 'term-1', label: 'Shell 1', state: 'terminal', isAgent: false, supportsBracketedPaste: false }],
           seq: 1,
         });
       }
-      if (name === 'atlas.push') {
+      if (name === 'spellbook.push') {
         pushCalls.push(input);
         return { ok: true, terminalId: input.terminalId, targetLabel: 'Shell', mode: 'single-line' };
       }
-      if (name === 'atlas.createTerminal') return createResp;
+      if (name === 'spellbook.createTerminal') return createResp;
       return { ok: true };
     },
   });
   try {
     // Targets transition term-1 -> [] -> term-2: reselect guard MUST survive empty intermediate list.
-    ctx.emitPlugin('atlas.targetsChanged', { workspace: { id: 'ws-1', name: 'demo' }, targets: [], seq: 2 });
-    ctx.emitPlugin('atlas.targetsChanged', {
+    ctx.emitPlugin('spellbook.targetsChanged', { workspace: { id: 'ws-1', name: 'demo' }, targets: [], seq: 2 });
+    ctx.emitPlugin('spellbook.targetsChanged', {
       workspace: { id: 'ws-1', name: 'demo' },
       targets: [{ terminalId: 'term-2', label: 'Shell 2', state: 'terminal', isAgent: false, supportsBracketedPaste: false }],
       seq: 3,
@@ -801,7 +801,7 @@ test('P1 #4/#5: intermediate empty targets preserve reselect guard and createTer
     assert.equal(pushCalls.length, 0);
 
     // Stale/mismatched createTerminal response (even with fresh seq: 99 or missing workspace.id) MUST NOT select.
-    ctx.emitPlugin('atlas.targetsChanged', { workspace: { id: 'ws-1', name: 'demo' }, targets: [], seq: 4 });
+    ctx.emitPlugin('spellbook.targetsChanged', { workspace: { id: 'ws-1', name: 'demo' }, targets: [], seq: 4 });
     createResp = {
       ok: true,
       terminalId: 'term-wrong-ws',
@@ -841,12 +841,12 @@ test('Gate 6 Cycle 2 UI: upgraded aiPolishCli stays opted out of suggest, empty 
   const ctx = await mountController({
     mode: 'tab',
     handler: async (name, input) => {
-      if (name === 'atlas.bootstrap') return boot;
-      if (name === 'atlas.push') {
+      if (name === 'spellbook.bootstrap') return boot;
+      if (name === 'spellbook.push') {
         pushCalls.push(input);
         return { ok: true, terminalId: input.terminalId, targetLabel: 'Shell', mode: 'single-line' };
       }
-      if (name === 'atlas.aiSuggest') {
+      if (name === 'spellbook.aiSuggest') {
         suggestCalls.push(input);
         return new Promise(() => {});
       }
@@ -862,8 +862,8 @@ test('Gate 6 Cycle 2 UI: upgraded aiPolishCli stays opted out of suggest, empty 
     assert.equal(suggestCalls.length, 0);
 
     // P1 #5: initially empty workspace must NOT auto-select newly appearing terminal on Push & Submit.
-    ctx.emitPlugin('atlas.targetsChanged', {
-      workspace: { id: 'ws-1', name: 'orc-prompt-atlas' },
+    ctx.emitPlugin('spellbook.targetsChanged', {
+      workspace: { id: 'ws-1', name: 'orc-spellbook' },
       targets: [{ terminalId: 'term-new-shell', label: 'zsh', state: 'terminal', isAgent: false, supportsBracketedPaste: false }],
       seq: 2,
     });
@@ -873,7 +873,7 @@ test('Gate 6 Cycle 2 UI: upgraded aiPolishCli stays opted out of suggest, empty 
     assert.equal(pushCalls.length, 0);
 
     // Enabling via Orca Settings syncs badge to Codex.
-    ctx.emitPlugin('atlas.settingsChanged', {
+    ctx.emitPlugin('spellbook.settingsChanged', {
       settings: { ...boot.settings, aiSuggestCli: 'codex', aiPolishCli: 'codex' },
       settingsGen: 1,
       detectedAiCli: 'claude',
@@ -890,8 +890,8 @@ test('Gate 6 Cycle 2 UI: upgraded aiPolishCli stays opted out of suggest, empty 
     ctx.keydown('#studio-draft', 'Tab');
     assert.equal(ctx.document.getElementById('studio-draft').value, beforeTab);
 
-    // P1 #3: atlas.settingsChanged syncs open panel to external setting change.
-    ctx.emitPlugin('atlas.settingsChanged', {
+    // P1 #3: spellbook.settingsChanged syncs open panel to external setting change.
+    ctx.emitPlugin('spellbook.settingsChanged', {
       settings: { ...boot.settings, aiSuggestCli: 'off', aiPolishCli: 'off' },
       settingsGen: 2,
       detectedAiCli: 'claude',
@@ -914,16 +914,16 @@ test('Gate 6 Cycle 3 UI: delayed bootstrap cannot revert settingsGen or auto-sel
   const ctx = await mountController({
     mode: 'tab',
     handler: async (name, input) => {
-      if (name === 'atlas.bootstrap') return bootPromise;
-      if (name === 'atlas.aiSuggest') {
+      if (name === 'spellbook.bootstrap') return bootPromise;
+      if (name === 'spellbook.aiSuggest') {
         suggestCalls.push(input);
         return { ok: true, cli: 'claude', suggestions: [{ id: 'ai-0', label: 'AI Tip', suffix: ' OLD_AI_TIP.', isAi: true, isStarter: false, lang: 'en' }] };
       }
-      if (name === 'atlas.push') {
+      if (name === 'spellbook.push') {
         pushCalls.push(input);
         return { ok: true };
       }
-      if (name === 'atlas.createTerminal') {
+      if (name === 'spellbook.createTerminal') {
         createCalls.push(input);
         return { ok: true };
       }
@@ -932,12 +932,12 @@ test('Gate 6 Cycle 3 UI: delayed bootstrap cannot revert settingsGen or auto-sel
   });
   try {
     // P2 #5 + P1 #3: notifications arrive BEFORE delayed bootstrap completes.
-    ctx.emitPlugin('atlas.settingsChanged', {
+    ctx.emitPlugin('spellbook.settingsChanged', {
       settings: { language: 'en', theme: 'auto', defaultStyle: 'claude-xml', pasteMode: 'auto', aiSuggestCli: 'off', aiPolishCli: 'off' },
       settingsGen: 1,
       detectedAiCli: 'claude',
     });
-    ctx.emitPlugin('atlas.targetsChanged', {
+    ctx.emitPlugin('spellbook.targetsChanged', {
       workspace: { id: 'ws-1', name: 'demo' },
       targets: [],
       seq: 1,
@@ -961,7 +961,7 @@ test('Gate 6 Cycle 3 UI: delayed bootstrap cannot revert settingsGen or auto-sel
     assert.equal(pushCalls.length, 0);
 
     // Theme changes from Orca Settings apply when no manual theme override is set.
-    ctx.emitPlugin('atlas.settingsChanged', {
+    ctx.emitPlugin('spellbook.settingsChanged', {
       settings: { language: 'en', theme: 'dark', defaultStyle: 'claude-xml', pasteMode: 'auto', aiSuggestCli: 'claude', aiPolishCli: 'off' },
       settingsGen: 2,
       detectedAiCli: 'claude',
@@ -976,7 +976,7 @@ test('Gate 6 Cycle 3 UI: delayed bootstrap cannot revert settingsGen or auto-sel
     assert.match(ctx.document.getElementById('ghost-backdrop').textContent, /OLD_AI_TIP/);
 
     ctx.click('[data-tab="library"]');
-    ctx.emitPlugin('atlas.settingsChanged', {
+    ctx.emitPlugin('spellbook.settingsChanged', {
       settings: { language: 'en', theme: 'dark', defaultStyle: 'claude-xml', pasteMode: 'auto', aiSuggestCli: 'off', aiPolishCli: 'off' },
       settingsGen: 3,
       detectedAiCli: 'claude',
@@ -986,7 +986,7 @@ test('Gate 6 Cycle 3 UI: delayed bootstrap cannot revert settingsGen or auto-sel
     assert.equal(ctx.document.getElementById('ai-mode-badge').textContent, 'AI: Off');
 
     // P2 #7: null workspace disables + Terminal, prevents IPC createTerminal calls, and Push toast omits + Terminal action.
-    ctx.emitPlugin('atlas.targetsChanged', { workspace: null, targets: [], seq: 3 });
+    ctx.emitPlugin('spellbook.targetsChanged', { workspace: null, targets: [], seq: 3 });
     const createBtn = ctx.document.querySelector('[data-action="create-terminal"]');
     assert.ok(createBtn);
     assert.equal(createBtn.disabled, true);
@@ -1008,11 +1008,11 @@ test('Gate 6 Cycle 4 UI: failed/equal bootstrap cannot revert settingsGen or pac
   const ctx = await mountController({
     mode: 'tab',
     handler: async (name, input) => {
-      if (name === 'atlas.bootstrap') return bootPromise;
-      if (name === 'atlas.aiSuggest') {
+      if (name === 'spellbook.bootstrap') return bootPromise;
+      if (name === 'spellbook.aiSuggest') {
         return { ok: true, cli: 'codex', suggestions: [{ id: 'ai-0', label: 'CodexTip', suffix: ' OLD_CODEX_SUFFIX', isAi: true, isStarter: false, lang: 'en' }] };
       }
-      if (name === 'atlas.aiPolish') {
+      if (name === 'spellbook.aiPolish') {
         if (input.draft === 'mismatch trigger') {
           return {
             ok: false,
@@ -1029,7 +1029,7 @@ test('Gate 6 Cycle 4 UI: failed/equal bootstrap cannot revert settingsGen or pac
   });
   try {
     // P2 #2/#7 + P3 #12: settingsChanged codex@gen=1 wins over failed bootstrap off@gen=-1 and rejects stale pack in Library.
-    ctx.emitPlugin('atlas.settingsChanged', {
+    ctx.emitPlugin('spellbook.settingsChanged', {
       settings: { language: 'en', theme: 'auto', defaultStyle: 'claude-xml', pasteMode: 'auto', aiSuggestCli: 'codex', aiPolishCli: 'claude' },
       settingsGen: 1,
       detectedAiCli: 'claude',
@@ -1066,10 +1066,10 @@ test('Gate 6 Cycle 4 UI: failed/equal bootstrap cannot revert settingsGen or pac
     const eqBootPromise = new Promise((r) => { releaseEqBoot = r; });
     const eqCtx = await mountController({
       mode: 'tab',
-      handler: async (name) => (name === 'atlas.bootstrap' ? eqBootPromise : { ok: true }),
+      handler: async (name) => (name === 'spellbook.bootstrap' ? eqBootPromise : { ok: true }),
     });
     try {
-      eqCtx.emitPlugin('atlas.settingsChanged', {
+      eqCtx.emitPlugin('spellbook.settingsChanged', {
         settings: { language: 'en', theme: 'auto', defaultStyle: 'claude-xml', pasteMode: 'auto', aiSuggestCli: 'codex', aiPolishCli: 'claude', customPackPath: '/live.json' },
         settingsGen: 1,
         detectedAiCli: 'claude',
@@ -1098,7 +1098,7 @@ test('Gate 6 Cycle 4 UI: failed/equal bootstrap cannot revert settingsGen or pac
     ctx.click('[data-action="ai-polish"]');
     await ctx.flush();
     assert.match(ctx.document.getElementById('optimizer-panel').textContent, /KEEP_POLISH_RESULT/);
-    ctx.emitPlugin('atlas.settingsChanged', {
+    ctx.emitPlugin('spellbook.settingsChanged', {
       settings: { language: 'en', theme: 'auto', defaultStyle: 'claude-xml', pasteMode: 'auto', aiSuggestCli: 'off', aiPolishCli: 'claude' },
       settingsGen: 2,
       detectedAiCli: 'claude',
@@ -1106,7 +1106,7 @@ test('Gate 6 Cycle 4 UI: failed/equal bootstrap cannot revert settingsGen or pac
     assert.match(ctx.document.getElementById('optimizer-panel').textContent, /KEEP_POLISH_RESULT/);
 
     // P2 #4 (reverse): polish-only settingsChanged preserves completed AI suggestion on screen.
-    ctx.emitPlugin('atlas.settingsChanged', {
+    ctx.emitPlugin('spellbook.settingsChanged', {
       settings: { language: 'en', theme: 'auto', defaultStyle: 'claude-xml', pasteMode: 'auto', aiSuggestCli: 'codex', aiPolishCli: 'claude' },
       settingsGen: 3,
       detectedAiCli: 'claude',
@@ -1115,7 +1115,7 @@ test('Gate 6 Cycle 4 UI: failed/equal bootstrap cannot revert settingsGen or pac
     await new Promise((r) => realSetTimeout(r, 620));
     await ctx.flush();
     assert.match(ctx.document.getElementById('ghost-backdrop').textContent, /OLD_CODEX_SUFFIX/);
-    ctx.emitPlugin('atlas.settingsChanged', {
+    ctx.emitPlugin('spellbook.settingsChanged', {
       settings: { language: 'en', theme: 'auto', defaultStyle: 'claude-xml', pasteMode: 'auto', aiSuggestCli: 'codex', aiPolishCli: 'codex' },
       settingsGen: 4,
       detectedAiCli: 'claude',
@@ -1149,9 +1149,9 @@ test('Gate 6 Cycle 5 UI: Launch toast binds to originating workspace and aborts 
   const ctx = await mountController({
     mode: 'tab',
     handler: async (name, input) => {
-      if (name === 'atlas.bootstrap') return boot;
-      if (name === 'atlas.copyFallback') return { ok: true };
-      if (name === 'atlas.launchAgent') {
+      if (name === 'spellbook.bootstrap') return boot;
+      if (name === 'spellbook.copyFallback') return { ok: true };
+      if (name === 'spellbook.launchAgent') {
         launches.push(input);
         return { ok: true };
       }
@@ -1165,7 +1165,7 @@ test('Gate 6 Cycle 5 UI: Launch toast binds to originating workspace and aborts 
     assert.ok(ctx.document.getElementById('toast-action-btn'));
 
     // Switching workspace dismisses stale Launch toast action immediately and never launches ws-a prompt into ws-b.
-    ctx.emitPlugin('atlas.targetsChanged', {
+    ctx.emitPlugin('spellbook.targetsChanged', {
       workspace: { id: 'ws-b', name: 'repo-b' },
       targets: [],
       seq: 2,
@@ -1193,13 +1193,13 @@ test('Gate 6 Cycle 6 UI: pending clipboard workspace switch suppresses Launch ac
   const ctx = await mountController({
     mode: 'tab',
     handler: async (name, input) => {
-      if (name === 'atlas.bootstrap') return boot;
-      if (name === 'atlas.copyFallback') return { ok: true };
-      if (name === 'atlas.launchAgent') {
+      if (name === 'spellbook.bootstrap') return boot;
+      if (name === 'spellbook.copyFallback') return { ok: true };
+      if (name === 'spellbook.launchAgent') {
         launches.push(input);
         return { ok: true };
       }
-      if (name === 'atlas.aiSuggest') {
+      if (name === 'spellbook.aiSuggest') {
         suggestRequests.push(input);
         return {
           ok: false,
@@ -1219,7 +1219,7 @@ test('Gate 6 Cycle 6 UI: pending clipboard workspace switch suppresses Launch ac
     };
     ctx.input('#studio-draft', 'Prompt from workspace A');
     ctx.click('[data-action="push-draft"]');
-    ctx.emitPlugin('atlas.targetsChanged', {
+    ctx.emitPlugin('spellbook.targetsChanged', {
       workspace: { id: 'ws-b', name: 'repo-b' },
       targets: [],
       seq: 2,
@@ -1264,16 +1264,16 @@ test('Gate 6 Cycle 7 UI: agent-to-shell forces reselect, null workspace blocks l
     const ctx = await mountController({
       mode: 'tab',
       handler: async (name, input) => {
-        if (name === 'atlas.bootstrap') return boot;
-        if (name === 'atlas.push') {
+        if (name === 'spellbook.bootstrap') return boot;
+        if (name === 'spellbook.push') {
           pushCalls.push(input);
           return { ok: true, targetLabel: 'Claude Code', mode: 'bracketed' };
         }
-        if (name === 'atlas.launchAgent') {
+        if (name === 'spellbook.launchAgent') {
           launchCalls.push(input);
           return { ok: true };
         }
-        if (name === 'atlas.aiSuggest') {
+        if (name === 'spellbook.aiSuggest') {
           suggestCalls.push(input);
           return { ok: true, cli: 'codex', suggestions: [{ id: 'ai-0', label: 'Tip', suffix: ' tip.', isAi: true, isStarter: false, lang: 'en' }] };
         }
@@ -1290,7 +1290,7 @@ test('Gate 6 Cycle 7 UI: agent-to-shell forces reselect, null workspace blocks l
       assert.equal(pushCalls[0].expectedIsAgent, true);
 
       // Agent exits -> same terminalId is now a shell -> selection cleared & submit blocked until reselected.
-      ctx.emitPlugin('atlas.targetsChanged', {
+      ctx.emitPlugin('spellbook.targetsChanged', {
         workspace: { id: 'ws-a', name: 'repo-a' },
         targets: [{ terminalId: 'term-1', label: 'zsh', agent: null, state: 'terminal', isAgent: false, supportsBracketedPaste: false }],
         seq: 2,
@@ -1301,7 +1301,7 @@ test('Gate 6 Cycle 7 UI: agent-to-shell forces reselect, null workspace blocks l
       assert.equal(pushCalls.length, 1);
 
       // P1 #3: null workspace disables Launch buttons and blocks launchAgent calls.
-      ctx.emitPlugin('atlas.targetsChanged', { workspace: null, targets: [], seq: 3 });
+      ctx.emitPlugin('spellbook.targetsChanged', { workspace: null, targets: [], seq: 3 });
       const launchBtn = ctx.document.querySelector('[data-action="launch-claude"]');
       assert.equal(launchBtn.disabled, true);
       launchBtn.click();
@@ -1310,7 +1310,7 @@ test('Gate 6 Cycle 7 UI: agent-to-shell forces reselect, null workspace blocks l
 
       // P2 #9: external language change while Suggest is debouncing clears pending thinking state & keeps Tab usable.
       ctx.input('#studio-draft', 'Fix keyboard focus');
-      ctx.emitPlugin('atlas.settingsChanged', {
+      ctx.emitPlugin('spellbook.settingsChanged', {
         settings: { language: 'zh-CN', theme: 'auto', defaultStyle: 'claude-xml', pasteMode: 'auto', aiSuggestCli: 'codex', aiPolishCli: 'off' },
         settingsGen: 2,
       });
@@ -1322,7 +1322,7 @@ test('Gate 6 Cycle 7 UI: agent-to-shell forces reselect, null workspace blocks l
       assert.notEqual(ctx.document.getElementById('studio-draft').value, beforeTab);
 
       // External Off broadcast updates read-only badge and stops future Suggest calls.
-      ctx.emitPlugin('atlas.settingsChanged', {
+      ctx.emitPlugin('spellbook.settingsChanged', {
         settings: { language: 'zh-CN', theme: 'auto', defaultStyle: 'claude-xml', pasteMode: 'auto', aiSuggestCli: 'off', aiPolishCli: 'off' },
         settingsGen: 3,
       });
@@ -1343,7 +1343,7 @@ test('Gate 6 Cycle 7 UI: agent-to-shell forces reselect, null workspace blocks l
     const coldCtx = await mountController({
       mode: 'tab',
       handler: async (name) => {
-        if (name === 'atlas.bootstrap') {
+        if (name === 'spellbook.bootstrap') {
           const b = makeBootstrap();
           b.settingsGen = -1;
           b.settings.customPackPath = '/cold.json';
@@ -1368,12 +1368,12 @@ test('Gate 6 Cycle 7 UI: agent-to-shell forces reselect, null workspace blocks l
     let releaseMatchBoot;
     const matchCtx = await mountController({
       mode: 'tab',
-      handler: async (name) => (name === 'atlas.bootstrap' ? new Promise((r) => { releaseMatchBoot = r; }) : { ok: true }),
+      handler: async (name) => (name === 'spellbook.bootstrap' ? new Promise((r) => { releaseMatchBoot = r; }) : { ok: true }),
     });
     try {
       const packItem = { id: 'pack--match', title: 'Unique Match Pack', summary: 'ok', whenToUse: 'ok', category: 'build-code', sourceId: 'custom', tags: [], prompt: 'x', origin: 'pack' };
       const sharedSettings = { language: 'en', theme: 'auto', defaultStyle: 'claude-xml', pasteMode: 'auto', aiSuggestCli: 'codex', aiPolishCli: 'off', customPackPath: '/match.json' };
-      matchCtx.emitPlugin('atlas.settingsChanged', { settings: sharedSettings, settingsGen: 1 });
+      matchCtx.emitPlugin('spellbook.settingsChanged', { settings: sharedSettings, settingsGen: 1 });
       const b = makeBootstrap();
       b.settings = sharedSettings;
       b.settingsGen = 1;
@@ -1388,7 +1388,7 @@ test('Gate 6 Cycle 7 UI: agent-to-shell forces reselect, null workspace blocks l
       assert.equal(matchCtx.document.body.textContent.includes('Unique Match Pack'), true);
 
       // Clearing customPackPath via settingsChanged clears pack warnings and cards immediately.
-      matchCtx.emitPlugin('atlas.settingsChanged', {
+      matchCtx.emitPlugin('spellbook.settingsChanged', {
         settings: { ...sharedSettings, customPackPath: '' },
         settingsGen: 2,
       });
@@ -1419,11 +1419,11 @@ test('Gate 6 Cycle 8 UI: drawer refresh prevents stale submission, delayed pagin
     const ctx = await mountController({
       mode: 'panel',
       handler: async (name, input) => {
-        if (name === 'atlas.bootstrap') return boot;
-        if (name === 'atlas.listPromptsPage' && input.source === 'pack') {
+        if (name === 'spellbook.bootstrap') return boot;
+        if (name === 'spellbook.listPromptsPage' && input.source === 'pack') {
           return { ok: true, source: 'pack', offset: 0, total: 1, revision: 'r2', items: [packB], hasMore: false, warnings: [] };
         }
-        if (name === 'atlas.push') {
+        if (name === 'spellbook.push') {
           pushCalls.push(input);
           return { ok: true, targetLabel: 'zsh', mode: 'single-line' };
         }
@@ -1436,7 +1436,7 @@ test('Gate 6 Cycle 8 UI: drawer refresh prevents stale submission, delayed pagin
       ctx.input('#library-search', 'Pack one');
       ctx.click('[data-open-prompt="pack--one"]');
       assert.equal(ctx.document.getElementById('inspector-prompt-preview').textContent.includes('BODY_A'), true);
-      ctx.emitPlugin('atlas.settingsChanged', {
+      ctx.emitPlugin('spellbook.settingsChanged', {
         settings: { ...boot.settings, customPackPath: '/pack-b.json' },
         settingsGen: 2,
       });
@@ -1456,7 +1456,7 @@ test('Gate 6 Cycle 8 UI: drawer refresh prevents stale submission, delayed pagin
       const builtinId = BUILTIN_PROMPTS[0].id;
       ctx.click(`[data-open-prompt="${builtinId}"]`);
       const enPreview = ctx.document.getElementById('inspector-prompt-preview').textContent;
-      ctx.emitPlugin('atlas.settingsChanged', {
+      ctx.emitPlugin('spellbook.settingsChanged', {
         settings: { ...boot.settings, customPackPath: '/pack-b.json', language: 'zh-CN' },
         settingsGen: 3,
       });
@@ -1483,8 +1483,8 @@ test('Gate 6 Cycle 8 UI: drawer refresh prevents stale submission, delayed pagin
     const ctx = await mountController({
       mode: 'tab',
       handler: async (name) => {
-        if (name === 'atlas.bootstrap') return boot;
-        if (name === 'atlas.listPromptsPage') {
+        if (name === 'spellbook.bootstrap') return boot;
+        if (name === 'spellbook.listPromptsPage') {
           return new Promise((r) => {
             releasePage = () => r({ ok: true, source: 'pack', offset: 1, total: 2, revision: 'r1', items: [item2], hasMore: false, warnings: [] });
           });
@@ -1495,7 +1495,7 @@ test('Gate 6 Cycle 8 UI: drawer refresh prevents stale submission, delayed pagin
     try {
       ctx.click('[data-tab="library"]');
       ctx.click('[data-load-more="pack"]');
-      ctx.emitPlugin('atlas.settingsChanged', {
+      ctx.emitPlugin('spellbook.settingsChanged', {
         settings: { ...boot.settings, customPackPath: '' },
         settingsGen: 2,
       });
@@ -1518,8 +1518,8 @@ test('Gate 6 Cycle 8 UI: drawer refresh prevents stale submission, delayed pagin
     const ctx = await mountController({
       mode: 'tab',
       handler: async (name) => {
-        if (name === 'atlas.bootstrap') return new Promise((r) => { releaseBoot = r; });
-        if (name === 'atlas.listPromptsPage') {
+        if (name === 'spellbook.bootstrap') return new Promise((r) => { releaseBoot = r; });
+        if (name === 'spellbook.listPromptsPage') {
           return new Promise((r) => {
             releaseReload = () => r({ ok: true, source: 'pack', offset: 0, total: 1, revision: 'rw', items: [item], hasMore: false });
           });
@@ -1528,7 +1528,7 @@ test('Gate 6 Cycle 8 UI: drawer refresh prevents stale submission, delayed pagin
       },
     });
     try {
-      ctx.emitPlugin('atlas.settingsChanged', { settings: sharedSettings, settingsGen: 1 });
+      ctx.emitPlugin('spellbook.settingsChanged', { settings: sharedSettings, settingsGen: 1 });
       const b = makeBootstrap();
       b.settings = sharedSettings;
       b.settingsGen = 1;
@@ -1560,9 +1560,9 @@ test('Gate 6 Cycle 8 UI: drawer refresh prevents stale submission, delayed pagin
     const ctx = await mountController({
       mode: 'tab',
       handler: async (name, input) => {
-        if (name === 'atlas.bootstrap') return boot;
-        if (name === 'atlas.aiPolish') return { ok: true, cli: 'claude', optimizedText: 'OLD_ENGLISH_POLISH' };
-        if (name === 'atlas.push') { pushCalls.push(input); return { ok: true, targetLabel: 'zsh', mode: 'single-line' }; }
+        if (name === 'spellbook.bootstrap') return boot;
+        if (name === 'spellbook.aiPolish') return { ok: true, cli: 'claude', optimizedText: 'OLD_ENGLISH_POLISH' };
+        if (name === 'spellbook.push') { pushCalls.push(input); return { ok: true, targetLabel: 'zsh', mode: 'single-line' }; }
         return { ok: true };
       },
     });
@@ -1571,7 +1571,7 @@ test('Gate 6 Cycle 8 UI: drawer refresh prevents stale submission, delayed pagin
       ctx.click('[data-action="ai-polish"]');
       await ctx.flush();
       assert.match(ctx.document.getElementById('optimizer-panel').textContent, /OLD_ENGLISH_POLISH/);
-      ctx.emitPlugin('atlas.settingsChanged', {
+      ctx.emitPlugin('spellbook.settingsChanged', {
         settings: { ...boot.settings, language: 'zh-CN' },
         settingsGen: 2,
       });
@@ -1604,9 +1604,9 @@ test('Gate 6 Cycle 9 UI: sidebar card swap stays fresh, shell->agent forces rese
     const ctx = await mountController({
       mode: 'panel',
       handler: async (name, input) => {
-        if (name === 'atlas.bootstrap') return boot;
-        if (name === 'atlas.listPromptsPage') return { ok: true, source: 'pack', offset: 0, total: 1, revision: 'rb', items: [packB], hasMore: false, warnings: [] };
-        if (name === 'atlas.push') { pushCalls.push(input); return { ok: true, targetLabel: 'zsh', mode: 'single-line' }; }
+        if (name === 'spellbook.bootstrap') return boot;
+        if (name === 'spellbook.listPromptsPage') return { ok: true, source: 'pack', offset: 0, total: 1, revision: 'rb', items: [packB], hasMore: false, warnings: [] };
+        if (name === 'spellbook.push') { pushCalls.push(input); return { ok: true, targetLabel: 'zsh', mode: 'single-line' }; }
         return { ok: true };
       },
     });
@@ -1616,7 +1616,7 @@ test('Gate 6 Cycle 9 UI: sidebar card swap stays fresh, shell->agent forces rese
       ctx.click('[data-src="custom"]');
       assert.ok(ctx.document.querySelector('[data-push-prompt="pack--x"]'));
       assert.equal(ctx.document.body.textContent.includes('Original Red'), true);
-      ctx.emitPlugin('atlas.settingsChanged', {
+      ctx.emitPlugin('spellbook.settingsChanged', {
         settings: { ...boot.settings, customPackPath: '/b.json' },
         settingsGen: 2,
       });
@@ -1653,10 +1653,10 @@ test('Gate 6 Cycle 9 UI: sidebar card swap stays fresh, shell->agent forces rese
     const ctx = await mountController({
       mode: 'tab',
       handler: async (name, input) => {
-        if (name === 'atlas.bootstrap') return boot;
-        if (name === 'atlas.push') { pushCalls.push(input); return { ok: true, targetLabel: 'Claude', mode: 'bracketed' }; }
-        if (name === 'atlas.aiPolish') return { ok: true, cli: 'claude', optimizedText: 'OLD_STYLE_POLISH' };
-        if (name === 'atlas.listPromptsPage') {
+        if (name === 'spellbook.bootstrap') return boot;
+        if (name === 'spellbook.push') { pushCalls.push(input); return { ok: true, targetLabel: 'Claude', mode: 'bracketed' }; }
+        if (name === 'spellbook.aiPolish') return { ok: true, cli: 'claude', optimizedText: 'OLD_STYLE_POLISH' };
+        if (name === 'spellbook.listPromptsPage') {
           return {
             ok: true,
             source: 'pack',
@@ -1674,7 +1674,7 @@ test('Gate 6 Cycle 9 UI: sidebar card swap stays fresh, shell->agent forces rese
     try {
       await ctx.flush();
       // P2 #6: shell -> agent transition clears selection & blocks submit until reselected.
-      ctx.emitPlugin('atlas.targetsChanged', {
+      ctx.emitPlugin('spellbook.targetsChanged', {
         workspace: { id: 'ws-1', name: 'demo' },
         targets: [{ terminalId: 'term-1', label: 'Claude', agent: 'claude', state: 'waiting', isAgent: true, supportsBracketedPaste: true }],
         seq: 2,
@@ -1689,7 +1689,7 @@ test('Gate 6 Cycle 9 UI: sidebar card swap stays fresh, shell->agent forces rese
       ctx.click('[data-action="ai-polish"]');
       await ctx.flush();
       assert.match(ctx.document.getElementById('optimizer-panel').textContent, /OLD_STYLE_POLISH/);
-      ctx.emitPlugin('atlas.settingsChanged', {
+      ctx.emitPlugin('spellbook.settingsChanged', {
         settings: { ...boot.settings, defaultStyle: 'matt-grill' },
         settingsGen: 2,
       });
@@ -1699,7 +1699,7 @@ test('Gate 6 Cycle 9 UI: sidebar card swap stays fresh, shell->agent forces rese
       ctx.click('[data-tab="library"]');
       ctx.click('[data-action="new-prompt"]');
       ctx.input('#ed-prompt', 'UNSAVED_EDITOR_TEXT');
-      ctx.emitPlugin('atlas.settingsChanged', {
+      ctx.emitPlugin('spellbook.settingsChanged', {
         settings: { ...boot.settings, defaultStyle: 'matt-grill', language: 'zh-CN' },
         settingsGen: 3,
       });
@@ -1708,7 +1708,7 @@ test('Gate 6 Cycle 9 UI: sidebar card swap stays fresh, shell->agent forces rese
 
       ctx.click('[data-action="open-packs"]');
       ctx.input('#pack-import-json', 'UNSAVED_PACK_JSON');
-      ctx.emitPlugin('atlas.settingsChanged', {
+      ctx.emitPlugin('spellbook.settingsChanged', {
         settings: { ...boot.settings, defaultStyle: 'matt-grill', language: 'en' },
         settingsGen: 4,
       });
@@ -1757,8 +1757,8 @@ test('Gate 6 Cycle 10 UI: repeated pack drift preserves old snapshot and editor 
     const ctx = await mountController({
       mode: 'tab',
       handler: async (name) => {
-        if (name === 'atlas.bootstrap') return boot;
-        if (name === 'atlas.listPromptsPage') return pages[pageIdx++] || pages[pages.length - 1];
+        if (name === 'spellbook.bootstrap') return boot;
+        if (name === 'spellbook.listPromptsPage') return pages[pageIdx++] || pages[pages.length - 1];
         return { ok: true };
       },
     });
@@ -1788,8 +1788,8 @@ test('Gate 6 Cycle 10 UI: repeated pack drift preserves old snapshot and editor 
     const ctx = await mountController({
       mode: 'tab',
       handler: async (name, input) => {
-        if (name === 'atlas.bootstrap') return boot;
-        if (name === 'atlas.saveCustomPrompt') {
+        if (name === 'spellbook.bootstrap') return boot;
+        if (name === 'spellbook.saveCustomPrompt') {
           saves.push(input);
           return new Promise((r) => {
             releaseSave = () => r({
@@ -1815,7 +1815,7 @@ test('Gate 6 Cycle 10 UI: repeated pack drift preserves old snapshot and editor 
       assert.equal(form1.querySelector('button[type="submit"]').disabled, true);
       assert.equal(saves.length, 1);
 
-      ctx.emitPlugin('atlas.settingsChanged', {
+      ctx.emitPlugin('spellbook.settingsChanged', {
         settings: { ...boot.settings, language: 'zh-CN' },
         settingsGen: 2,
       });

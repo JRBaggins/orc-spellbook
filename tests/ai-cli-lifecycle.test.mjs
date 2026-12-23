@@ -50,7 +50,7 @@ async function waitForPidDead(pid, timeoutMs = 4_000) {
 }
 
 test('ai-polish CLI lifecycle: normal output, timeout, abort, stdout/file overflow, process termination, and isolated TMPDIR cleanup', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'atlas-cli-lifecycle-'));
+  const dir = await mkdtemp(join(tmpdir(), 'spellbook-cli-lifecycle-'));
   const isolatedTmp = join(dir, 'tmp');
   mkdirSync(isolatedTmp, { recursive: true });
   const readyFile = join(dir, 'ready.txt');

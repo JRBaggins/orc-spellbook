@@ -1,4 +1,4 @@
-// Curated Prompt Atlas catalog module: Li Jigang (Lisp-DSL humanities suite, 18 prompts).
+// Curated Spellbook catalog module: Li Jigang (Lisp-DSL humanities suite, 18 prompts).
 // Strictly English-only. Simplified Chinese overlays live in ./zh/li-jigang.mjs.
 
 export const LI_JIGANG_PROMPTS = [
@@ -932,7 +932,7 @@ export const LI_JIGANG_PROMPTS = [
                              (map-ascii-to-block user-input region))
                            unicode-regions)))
     (few-shots
-      '(("Hello, Atlas"
+      '(("Hello, Spellbook"
          . ("Hello, 𝑨𝒕𝒍𝒂𝒔"
             "Hello, 𝐚𝐭𝐥𝐚𝐬"
             "Hello, 𝔞𝔱𝔩𝔞𝔰"
@@ -943,7 +943,7 @@ export const LI_JIGANG_PROMPTS = [
 
 (unicode-exchange "{{text}}")`,
     variables: [
-      { name: 'text', label: 'Short text to restyle', placeholder: 'Prompt Atlas / Ship Fast / Builder Notes' },
+      { name: 'text', label: 'Short text to restyle', placeholder: 'Spellbook / Ship Fast / Builder Notes' },
     ],
     anatomy: [
       { label: 'Hex codepoint specification', explanation: 'Naming exact Unicode blocks guides deterministic glyph mapping across five distinct styles.' },

@@ -2,12 +2,12 @@
   "$schema": "https://raw.githubusercontent.com/stablyai/orca/main/docs/schemas/plugins/orca-plugin.v2.schema.json",
   "manifestVersion": 2,
   "execution": "trusted-worker",
-  "id": "orc-prompt-atlas",
-  "name": "Prompt Atlas",
+  "id": "orc-spellbook",
+  "name": "Spellbook",
   "version": "0.1.0",
   "description": "552 curated prompts adapted from official docs and GitHub cookbooks/courses/skills (Anthropic, Claude Code official plugins, OpenAI, Codex), labeled reverse-engineered refs, Fabric, Superpowers, retrospectives, Addy Osmani, Matt Pocock & Shumer, Poteto, Li Jigang, Liu Xiaopai, and X syntheses (including Poteto delusional/100x prompts and Karpathy/Thariq/Tibo/Matt/Addy X shares), with live AI Tab ghost-text suggestions, semantic matching, pinned source links, and 1-click Copy or Push to Orca inputs.",
   "author": {
-    "name": "Prompt Atlas"
+    "name": "Spellbook"
   },
   "license": "MIT",
   "icon": "assets/icon.png",
@@ -19,19 +19,19 @@
   "contributes": {
     "panels": [
       {
-        "id": "atlas",
-        "title": "Prompt Atlas",
-        "icon": "lightbulb",
+        "id": "spellbook",
+        "title": "Spellbook",
+        "icon": "book",
         "entry": "view/index.html",
         "ui": "html"
       }
     ],
     "customEditors": [
       {
-        "id": "atlas-tab",
-        "title": "Prompt Atlas Studio",
+        "id": "spellbook-tab",
+        "title": "Spellbook Studio",
         "extensions": [
-          ".promptatlas"
+          ".spellbook"
         ],
         "entry": "view/editor.html",
         "frame": "isolated"
@@ -39,30 +39,30 @@
     ],
     "newFiles": [
       {
-        "id": "new-prompt-atlas",
-        "title": "New Prompt Atlas Studio",
-        "extension": ".promptatlas",
-        "template": "templates/studio.promptatlas"
+        "id": "new-spellbook",
+        "title": "New Spellbook Studio",
+        "extension": ".spellbook",
+        "template": "templates/studio.spellbook"
       }
     ],
     "commands": [
       {
-        "id": "promptAtlas.toggleSidebar",
-        "title": "Prompt Atlas: Toggle Right Sidebar",
+        "id": "spellbook.toggleSidebar",
+        "title": "Spellbook: Toggle Right Sidebar",
         "action": "sidebar.right.toggle"
       },
       {
-        "id": "promptAtlas.summary",
-        "title": "Prompt Atlas: Print Library & Target Summary"
+        "id": "spellbook.summary",
+        "title": "Spellbook: Print Library & Target Summary"
       }
     ],
     "statusBarItems": [
       {
-        "id": "prompt-atlas",
-        "text": "Prompts",
-        "icon": "lightbulb",
-        "tooltip": "Prompt Atlas — Best-practice prompts & optimizer",
-        "command": "promptAtlas.toggleSidebar"
+        "id": "spellbook",
+        "text": "Spellbook",
+        "icon": "book",
+        "tooltip": "Spellbook — Best-practice prompts & optimizer",
+        "command": "spellbook.toggleSidebar"
       }
     ],
     "events": [
@@ -94,7 +94,7 @@
       {
         "key": "theme",
         "title": "Color theme",
-        "description": "Color palette for Prompt Atlas. Auto follows Orca's light or dark appearance.",
+        "description": "Color palette for Spellbook. Auto follows Orca's light or dark appearance.",
         "type": "string",
         "default": "auto",
         "enum": [

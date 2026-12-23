@@ -1,8 +1,8 @@
-# Prompt Atlas (`orc-prompt-atlas`)
+# Spellbook (`orc-spellbook`)
 
-**Prompt Atlas** is a local-first Orca plugin for learning, organizing, composing, and pushing battle-tested prompts directly into coding agents and terminals.
+**Spellbook** is a local-first Orca plugin for learning, organizing, composing, and pushing battle-tested prompts directly into coding agents and terminals.
 
-It ships with **552 curated prompts** across **14 source groups** and **7 scenarios** (combining direct documentation and pinned GitHub repository adaptations from Anthropic cookbooks/courses/official plugins, OpenAI cookbooks/skills, Codex, Fabric, Superpowers, clearly labeled third-party reverse-engineered references, retrospectives, and community syntheses including X shares from Poteto, Karpathy, Thariq, Tibo, Matt, and Addy, with full English and Simplified Chinese parity), an **opt-in live AI inline `Tab` ghost-text optimizer** (defaults to `off` with instant local suggestions and zero network calls until enabled), **semantic pattern matching**, a **6-style deterministic rewriter**, **continuous prompt pack updates**, and a **quiet, macOS-craft Magpie-inspired UI** that works seamlessly in both the 420px right sidebar panel and a full-tab `.promptatlas` studio.
+It ships with **552 curated prompts** across **14 source groups** and **7 scenarios** (combining direct documentation and pinned GitHub repository adaptations from Anthropic cookbooks/courses/official plugins, OpenAI cookbooks/skills, Codex, Fabric, Superpowers, clearly labeled third-party reverse-engineered references, retrospectives, and community syntheses including X shares from Poteto, Karpathy, Thariq, Tibo, Matt, and Addy, with full English and Simplified Chinese parity), an **opt-in live AI inline `Tab` ghost-text optimizer** (defaults to `off` with instant local suggestions and zero network calls until enabled), **semantic pattern matching**, a **6-style deterministic rewriter**, **continuous prompt pack updates**, and a **quiet, macOS-craft Magpie-inspired UI** that works seamlessly in both the 420px right sidebar panel and a full-tab `.spellbook` studio.
 
 ---
 
@@ -34,7 +34,7 @@ Built-in prompts combine direct adaptations from official docs and open reposito
 
 ### 2. Inline `Tab` Ghost-Text Composer & 6-Dimension Scorer
 
-- **Zero-latency local suggestions**: As you type inside **Compose**, Prompt Atlas scores your draft across 6 dimensions (`Goal`, `Context`, `Constraints`, `Verify`, `Structure`, `Align`) and renders muted inline ghost-text completions.
+- **Zero-latency local suggestions**: As you type inside **Compose**, Spellbook scores your draft across 6 dimensions (`Goal`, `Context`, `Constraints`, `Verify`, `Structure`, `Align`) and renders muted inline ghost-text completions.
 - **Keyboard workflow (IME-safe)**:
   - `Tab` — accept the current ghost-text suggestion (supports undo via `Ctrl/Cmd+Z` when unmodified).
   - `Alt+]` / `Alt+[` — cycle through 3 distinct variants (`Surgical`, `Interview`, `Structured`).
@@ -62,7 +62,7 @@ A bilingual BM25 + concept-boost matcher (`src/core/matcher.mjs`) surfaces match
 
 ### 5. Opt-In Read-Only AI Ghost-Text & AI Deep Polish
 
-Live Tab suggestions (`aiSuggestCli`) and manual Deep Polish (`aiPolishCli`) are **strictly independent settings that both default to `off`** — neither inherits the other, and zero drafts leave the machine or spawn CLI subprocesses until you explicitly opt in (so upgrading users who previously set `aiPolishCli` for manual Deep Polish are **never** silently opted into automatic live suggestions, and enabling `aiSuggestCli` never authorizes Deep Polish). When you opt in via **Settings → Prompt Atlas** (`aiSuggestCli` or `aiPolishCli`, which acts as the sole source of truth — the panel displays a read-only status badge), Prompt Atlas sends your draft (and up to 4 **built-in** catalog pattern titles for ghost suggestions — strictly allowlisted on both UI and worker sides so custom or external pack titles are never forwarded) to the explicitly selected local CLI with no cross-provider fallback:
+Live Tab suggestions (`aiSuggestCli`) and manual Deep Polish (`aiPolishCli`) are **strictly independent settings that both default to `off`** — neither inherits the other, and zero drafts leave the machine or spawn CLI subprocesses until you explicitly opt in (so upgrading users who previously set `aiPolishCli` for manual Deep Polish are **never** silently opted into automatic live suggestions, and enabling `aiSuggestCli` never authorizes Deep Polish). When you opt in via **Settings → Spellbook** (`aiSuggestCli` or `aiPolishCli`, which acts as the sole source of truth — the panel displays a read-only status badge), Spellbook sends your draft (and up to 4 **built-in** catalog pattern titles for ghost suggestions — strictly allowlisted on both UI and worker sides so custom or external pack titles are never forwarded) to the explicitly selected local CLI with no cross-provider fallback:
 - strict style allowlist and explicit persona/greeting override so user memory style rules never bleed into raw prompt outputs;
 - static suggestion system prompt with draft and built-in titles isolated under `UNTRUSTED_INPUT_JSON` on stdin;
 - reduced-surface CLI flags: Claude runs with `--tools '' --strict-mcp-config --mcp-config '{"mcpServers":{}}' --setting-sources user --settings '{"disableAllHooks":true}' --disable-slash-commands --no-session-persistence` (note: organization-managed hooks can still execute if configured at the enterprise level); Codex runs with `--ignore-user-config --ignore-rules --sandbox read-only --skip-git-repo-check --ephemeral --no-subagents --disable hooks --disable apps --disable browser_use --disable computer_use --disable multi_agent_v2 -c mcp_servers={}` (read-only sandbox prevents writes, though OS read access depends on host sandbox policy);
@@ -73,8 +73,8 @@ Live Tab suggestions (`aiSuggestCli`) and manual Deep Polish (`aiPolishCli`) are
 
 ### 6. Dual-Mode Offline UI (Panel + Full-Tab Studio)
 
-- **Right Sidebar Panel (`atlas`)**: Compact 420px layout with single-line scrollable filter rails, unified hairline-divided prompt list, and slide-over learning drawer.
-- **Full-Tab Custom Editor (`atlas-tab`, `.promptatlas`)**: Isolated iframe studio with optically centered topbar switcher, 2-column compose + matching-patterns layout, and docked inspector.
+- **Right Sidebar Panel (`spellbook`)**: Compact 420px layout with single-line scrollable filter rails, unified hairline-divided prompt list, and slide-over learning drawer.
+- **Full-Tab Custom Editor (`spellbook-tab`, `.spellbook`)**: Isolated iframe studio with optically centered topbar switcher, 2-column compose + matching-patterns layout, and docked inspector.
 - **Quiet macOS Craft Aesthetic**: Platinum light (`#f4f4f6`) and calm charcoal dark (`#1a1a1e`) palettes, WCAG AA `>= 4.5:1` contrast, 6px semantic source indicator dots, tactile keycaps, thin scrollbars, and **zero external CDN dependencies** (offline UI; optional provider-backed AI features run only when explicitly opted into `claude` or `codex`).
 
 ---
@@ -144,7 +144,7 @@ Prompts can be expanded in three ways:
 ## Capabilities & Security Model
 
 Requested capabilities in `orca-plugin.json`:
-- `workspace:read` / `workspace:write` — Detect workspace context and save `.promptatlas` / exported JSON files
+- `workspace:read` / `workspace:write` — Detect workspace context and save `.spellbook` / exported JSON files
 - `agent:read` — List live coding agents and terminals in the active workspace
 - `terminal:send` — Push sanitized prompts to selected inputs (strict `enter === true` for submission)
 - `agent:launch` — Launch a new agent seeded with the active prompt
@@ -191,11 +191,11 @@ npm run preview
 ## Project Layout
 
 ```text
-orc-prompt-atlas/
-├── assets/icon.png               # 256x256 Open Atlas Folio macOS squircle icon
-├── orca-plugin.json              # Orca manifest v2 (panel + .promptatlas custom editor)
+orc-spellbook/
+├── assets/icon.png               # 256x256 Open Folio macOS squircle icon
+├── orca-plugin.json              # Orca manifest v2 (panel + .spellbook custom editor)
 ├── package.json
-├── templates/studio.promptatlas  # Template for new Studio tab documents
+├── templates/studio.spellbook  # Template for new Studio tab documents
 ├── src/
 │   ├── worker.mjs                # Trusted worker entrypoint & IPC handlers
 │   ├── core/                     # Optimizer, matcher, templates, terminal sanitizer

@@ -1,12 +1,12 @@
-// Localized UI strings for Prompt Atlas (Simplified Chinese and English).
+// Localized UI strings for Spellbook (Simplified Chinese and English).
 // Strict key parity between 'en' and 'zh-CN' is verified by tests/view-helpers.test.mjs.
 
 export const UI_STRINGS = {
   en: {
-    appName: 'Prompt Atlas',
+    appName: 'Spellbook',
     appTagline: 'Prompt craft studio and reference library',
     tabStudio: 'Studio',
-    tabLibrary: 'Atlas',
+    tabLibrary: 'Library',
     searchShortcut: '⌘K',
     searchTooltip: 'Quick search prompts (⌘K / Ctrl+K)',
     langSwitch: '中',
@@ -45,8 +45,8 @@ export const UI_STRINGS = {
       if (mode === 'codex') return 'AI: Codex';
       return 'AI: Off';
     },
-    aiSuggestOffHint: 'Configure Optional live Tab AI suggestions CLI in Settings → Prompt Atlas (independent of Deep Polish CLI).',
-    aiSuggestActiveHint: (cli) => `Live Tab AI suggestions active via ${cli} (read-only). Change or disable in Settings → Prompt Atlas.`,
+    aiSuggestOffHint: 'Configure Optional live Tab AI suggestions CLI in Settings → Spellbook (independent of Deep Polish CLI).',
+    aiSuggestActiveHint: (cli) => `Live Tab AI suggestions active via ${cli} (read-only). Change or disable in Settings → Spellbook.`,
     ghostCycle: 'Alt+]',
     ghostCycleTitle: 'Cycle suggestions (Alt+])',
     ghostDismiss: 'Esc',
@@ -63,7 +63,7 @@ export const UI_STRINGS = {
     noExtraImprovements: 'Your draft already satisfies all 6 engineering dimensions.',
     aiPolishBtn: 'AI Deep Polish',
     aiPolishRunning: 'Polishing…',
-    aiPolishOffHint: 'Configure Optional AI deep polish CLI in Settings → Prompt Atlas (independent of live Tab suggestions).',
+    aiPolishOffHint: 'Configure Optional AI deep polish CLI in Settings → Spellbook (independent of live Tab suggestions).',
     aiPolishApplied: (cli) => `Deep-polished via ${cli} (read-only).`,
     aiPolishFallback: (reason) => `AI polish unavailable (${reason}); showing instant local optimization.`,
     btnUseOptimized: 'Replace Draft',
@@ -199,7 +199,7 @@ export const UI_STRINGS = {
     targetDestination: (label) => `Target: ${label}`,
     btnChooseFile: 'Choose .json file',
     btnRetry: 'Retry',
-    errBootstrapFailed: (msg) => `Failed to load Prompt Atlas (${msg || 'unavailable'}).`,
+    errBootstrapFailed: (msg) => `Failed to load Spellbook (${msg || 'unavailable'}).`,
     confirmDeleteTitle: 'Delete Custom Prompt',
     confirmDeleteBody: (title) => `Permanently delete "${title}"? This cannot be undone.`,
     btnConfirmDelete: 'Delete',
@@ -235,7 +235,7 @@ export const UI_STRINGS = {
     },
   },
   'zh-CN': {
-    appName: 'Prompt Atlas',
+    appName: 'Spellbook',
     appTagline: '轻量好用的提示词撰写与范式库',
     tabStudio: '撰写',
     tabLibrary: '词库',
@@ -277,8 +277,8 @@ export const UI_STRINGS = {
       if (mode === 'codex') return 'AI：Codex';
       return 'AI：关闭';
     },
-    aiSuggestOffHint: '请在 设置 → Prompt Atlas → Optional live Tab AI suggestions CLI 中开启实时 Tab AI 联想（与深度润色 CLI 独立）。',
-    aiSuggestActiveHint: (cli) => `已启用 ${cli} 实时 Tab AI 联想（只读）。可在 设置 → Prompt Atlas 中切换或关闭。`,
+    aiSuggestOffHint: '请在 设置 → Spellbook → Optional live Tab AI suggestions CLI 中开启实时 Tab AI 联想（与深度润色 CLI 独立）。',
+    aiSuggestActiveHint: (cli) => `已启用 ${cli} 实时 Tab AI 联想（只读）。可在 设置 → Spellbook 中切换或关闭。`,
     ghostCycle: 'Alt+]',
     ghostCycleTitle: '切换候选建议 (Alt+])',
     ghostDismiss: 'Esc',
@@ -295,7 +295,7 @@ export const UI_STRINGS = {
     noExtraImprovements: '当前草稿已满足全部 6 项核心维度。',
     aiPolishBtn: 'AI 深度润色',
     aiPolishRunning: '润色中…',
-    aiPolishOffHint: '请在 设置 → Prompt Atlas → Optional AI deep polish CLI 中单独开启深度润色（与实时 Tab 联想独立）。',
+    aiPolishOffHint: '请在 设置 → Spellbook → Optional AI deep polish CLI 中单独开启深度润色（与实时 Tab 联想独立）。',
     aiPolishApplied: (cli) => `已通过 ${cli}（只读模式）完成深度润色。`,
     aiPolishFallback: (reason) => `AI 润色不可用（${reason}），已回退到本地即时优化。`,
     btnUseOptimized: '覆盖草稿',
@@ -431,7 +431,7 @@ export const UI_STRINGS = {
     targetDestination: (label) => `目标：${label}`,
     btnChooseFile: '选择 .json 文件',
     btnRetry: '重试',
-    errBootstrapFailed: (msg) => `Prompt Atlas 初始化失败（${msg || '服务不可用'}）。`,
+    errBootstrapFailed: (msg) => `Spellbook 初始化失败（${msg || '服务不可用'}）。`,
     confirmDeleteTitle: '删除自定义提示词',
     confirmDeleteBody: (title) => `确认永久删除「${title}」吗？此操作无法撤销。`,
     btnConfirmDelete: '确认删除',

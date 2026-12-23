@@ -1,4 +1,4 @@
-// Curated Prompt Atlas catalog module: Liu Xiaopai (Idea-To-Business, 14 prompts).
+// Curated Spellbook catalog module: Liu Xiaopai (Idea-To-Business, 14 prompts).
 // Strictly English-only. Simplified Chinese overlays live in ./zh/liu-xiaopai.mjs.
 
 export const LIU_XIAOPAI_PROMPTS = [

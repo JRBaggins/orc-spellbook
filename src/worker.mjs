@@ -1,4 +1,4 @@
-// Orca trusted-worker entry point for orc-prompt-atlas.
+// Orca trusted-worker entry point for orc-spellbook.
 // Enforces Orca host contracts:
 //   - 4,096-char final payload limit on terminal.sendText and agent.launch
 //   - Strict `enter === true` check and safe flattening for unconfirmed non-agent terminals
@@ -71,11 +71,11 @@ function publicSettings(cfg) {
 }
 
 const STORAGE_KEYS = {
-  favorites: 'atlas.favorites',
-  customIndex: 'atlas.customIndex',
-  customPrefix: 'atlas.custom.',
-  recents: 'atlas.recents',
-  migrationPending: 'atlas.migrationPending',
+  favorites: 'spellbook.favorites',
+  customIndex: 'spellbook.customIndex',
+  customPrefix: 'spellbook.custom.',
+  recents: 'spellbook.recents',
+  migrationPending: 'spellbook.migrationPending',
 };
 
 let activeWorker = null;
@@ -268,7 +268,7 @@ export async function startWorker(
 
   const log = (msg) => {
     try {
-      orca.log?.(`Prompt Atlas: ${msg}`);
+      orca.log?.(`Spellbook: ${msg}`);
     } catch {
       // ignore logging failures
     }
@@ -1234,12 +1234,12 @@ export async function startWorker(
   async function updateStatusBar() {
     if (!has('statusBar.update')) return;
     const primary = lastTargets[0];
-    const text = primary ? `Prompts · ${primary.agent || 'Term'}` : 'Prompts';
+    const text = primary ? `Spellbook · ${primary.agent || 'Term'}` : 'Spellbook';
     const tone = primary && (primary.state === 'waiting' || primary.state === 'blocked') ? 'accent' : 'neutral';
     const tooltip = primary
-      ? `Prompt Atlas — Target: ${primary.label} (${primary.state})`
-      : 'Prompt Atlas — Best-practice prompts & optimizer';
-    await call('statusBar.update', { id: 'prompt-atlas', text: clipText(text, 64), tone, tooltip: clipText(tooltip, 256) });
+      ? `Spellbook — Target: ${primary.label} (${primary.state})`
+      : 'Spellbook — Best-practice prompts & optimizer';
+    await call('statusBar.update', { id: 'spellbook', text: clipText(text, 64), tone, tooltip: clipText(tooltip, 256) });
   }
 
   function trimListPayload(payload, field, warningsField = null) {
@@ -1653,7 +1653,7 @@ export async function startWorker(
       return { ok: false, error: !activeWsId ? 'no_workspace' : 'workspace_changed', ...(activeWsId ? { workspaceId: activeWsId } : {}) };
     }
 
-    const title = typeof input.title === 'string' && input.title.trim() ? clipText(input.title.trim(), 64) : 'Prompt Atlas';
+    const title = typeof input.title === 'string' && input.title.trim() ? clipText(input.title.trim(), 64) : 'Spellbook';
     if (stopped || signal?.aborted) return { ok: false, error: stopped ? 'worker_stopped' : 'aborted' };
     const created = await call('terminal.create', { workspaceId: activeWsId, title });
     const createdTerminalId = !isHostCallErrorEnvelope(created) && typeof ownProp(created, 'terminalId') === 'string'
@@ -1737,7 +1737,7 @@ export async function startWorker(
       return;
     }
     try {
-      orca.panels?.post?.('atlas.settingsChanged', {
+      orca.panels?.post?.('spellbook.settingsChanged', {
         settings: pub,
         settingsGen: cfg._seq,
         detectedAiCli: detectCliFn(),
@@ -2390,7 +2390,7 @@ export async function startWorker(
             POST_MAX_BYTES
           );
           try {
-            orca.panels?.post?.('atlas.targetsChanged', postPayload);
+            orca.panels?.post?.('spellbook.targetsChanged', postPayload);
           } catch {
             // panel may be closed
           }
@@ -2415,38 +2415,38 @@ export async function startWorker(
     }
   };
 
-  register(() => orca.panels?.handle('atlas.bootstrap', (input) => enqueue(() => buildBootstrap(input), 'bootstrap')));
-  register(() => orca.panels?.handle('atlas.listPromptsPage', (input) => enqueue(() => handleListPromptsPage(input), 'listPromptsPage')));
-  register(() => orca.panels?.handle('atlas.getPrompt', (input) => enqueue(() => handleGetPrompt(input), 'getPrompt')));
-  register(() => orca.panels?.handle('atlas.targets', () => enqueue(() => refreshTargets(), 'targets')));
-  register(() => orca.panels?.handle('atlas.push', (input, ctx) => {
+  register(() => orca.panels?.handle('spellbook.bootstrap', (input) => enqueue(() => buildBootstrap(input), 'bootstrap')));
+  register(() => orca.panels?.handle('spellbook.listPromptsPage', (input) => enqueue(() => handleListPromptsPage(input), 'listPromptsPage')));
+  register(() => orca.panels?.handle('spellbook.getPrompt', (input) => enqueue(() => handleGetPrompt(input), 'getPrompt')));
+  register(() => orca.panels?.handle('spellbook.targets', () => enqueue(() => refreshTargets(), 'targets')));
+  register(() => orca.panels?.handle('spellbook.push', (input, ctx) => {
     const arrivalEpoch = workspaceEpoch;
     return enqueue(() => handlePush(input, arrivalEpoch, ctx?.signal), 'push');
   }));
-  register(() => orca.panels?.handle('atlas.launchAgent', (input, ctx) => {
+  register(() => orca.panels?.handle('spellbook.launchAgent', (input, ctx) => {
     const arrivalEpoch = workspaceEpoch;
     return enqueue(() => handleLaunchAgent(input, arrivalEpoch, ctx?.signal), 'launchAgent');
   }));
-  register(() => orca.panels?.handle('atlas.createTerminal', (input, ctx) => {
+  register(() => orca.panels?.handle('spellbook.createTerminal', (input, ctx) => {
     const arrivalEpoch = workspaceEpoch;
     return enqueue(() => handleCreateTerminal(input, arrivalEpoch, ctx?.signal), 'createTerminal');
   }));
-  register(() => orca.panels?.handle('atlas.copyFallback', (input) => copyFn(String(asObj(input).text ?? ''))));
-  register(() => orca.panels?.handle('atlas.saveCustomPrompt', (input) => enqueue(() => handleSaveCustomPrompt(input), 'saveCustom')));
-  register(() => orca.panels?.handle('atlas.deleteCustomPrompt', (input) => enqueue(() => handleDeleteCustomPrompt(input), 'deleteCustom')));
-  register(() => orca.panels?.handle('atlas.toggleFavorite', (input) => enqueue(() => handleToggleFavorite(input), 'toggleFavorite')));
-  register(() => orca.panels?.handle('atlas.importPack', (input) => enqueue(() => handleImportPack(input), 'importPack')));
-  register(() => orca.panels?.handle('atlas.recordUsage', (input) => enqueue(() => handleRecordUsage(input), 'recordUsage')));
-  register(() => orca.panels?.handle('atlas.aiPolish', (input, ctx) => handleAiPolish(input, ctx)));
-  register(() => orca.panels?.handle('atlas.aiSuggest', (input, ctx) => handleAiSuggest(input, ctx)));
+  register(() => orca.panels?.handle('spellbook.copyFallback', (input) => copyFn(String(asObj(input).text ?? ''))));
+  register(() => orca.panels?.handle('spellbook.saveCustomPrompt', (input) => enqueue(() => handleSaveCustomPrompt(input), 'saveCustom')));
+  register(() => orca.panels?.handle('spellbook.deleteCustomPrompt', (input) => enqueue(() => handleDeleteCustomPrompt(input), 'deleteCustom')));
+  register(() => orca.panels?.handle('spellbook.toggleFavorite', (input) => enqueue(() => handleToggleFavorite(input), 'toggleFavorite')));
+  register(() => orca.panels?.handle('spellbook.importPack', (input) => enqueue(() => handleImportPack(input), 'importPack')));
+  register(() => orca.panels?.handle('spellbook.recordUsage', (input) => enqueue(() => handleRecordUsage(input), 'recordUsage')));
+  register(() => orca.panels?.handle('spellbook.aiPolish', (input, ctx) => handleAiPolish(input, ctx)));
+  register(() => orca.panels?.handle('spellbook.aiSuggest', (input, ctx) => handleAiSuggest(input, ctx)));
 
-  register(() => orca.commands?.register('promptAtlas.summary', () => enqueue(async () => {
+  register(() => orca.commands?.register('spellbook.summary', () => enqueue(async () => {
     const customRes = await readCustomPromptsStrict();
     const customCount = customRes.ok ? customRes.value.length : '?';
     const t = await refreshTargets();
     const primary = t.targets[0];
     return [
-      `Prompt Atlas v${CATALOG_VERSION} (${CATALOG_UPDATED_AT})`,
+      `Spellbook v${CATALOG_VERSION} (${CATALOG_UPDATED_AT})`,
       `Built-in: ${BUILTIN_PROMPTS.length} prompts across ${SOURCES.length - 1} sources & ${CATEGORIES.length} scenarios`,
       `Custom: ${customCount} prompts`,
       `Target: ${primary ? `${primary.label} [${primary.state}]` : 'none detected'}`,

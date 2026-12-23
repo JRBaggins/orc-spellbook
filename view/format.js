@@ -1,4 +1,4 @@
-// Formatting and XSS-safe HTML escaping helpers for Prompt Atlas views.
+// Formatting and XSS-safe HTML escaping helpers for Spellbook views.
 
 const ESC_MAP = {
   '&': '&amp;',

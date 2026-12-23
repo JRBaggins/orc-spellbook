@@ -1,4 +1,4 @@
-// Validation and normalization schema for Prompt Atlas records and external prompt packs.
+// Validation and normalization schema for Spellbook records and external prompt packs.
 
 export const CATALOG_SCHEMA_VERSION = 1;
 export const MAX_CUSTOM_PACK_BYTES = 2 * 1024 * 1024; // 2 MiB filesystem pack ceiling

@@ -1,4 +1,4 @@
-// Curated Prompt Atlas built-in catalog (552 curated prompts: official docs, pinned repositories, labeled reverse-engineered refs, and community syntheses across 14 source groups & 7 scenarios).
+// Curated Spellbook built-in catalog (552 curated prompts: official docs, pinned repositories, labeled reverse-engineered refs, and community syntheses across 14 source groups & 7 scenarios).
 // All identifiers, comments, and default copy remain English-only.
 // Simplified Chinese overlays live exclusively in ./catalog-i18n-zh.mjs and ./catalog/zh/*.mjs.
 import { ANTHROPIC_DOCS_PROMPTS } from './catalog/anthropic-docs.mjs';

@@ -188,7 +188,7 @@ function createMockOrca({
 }
 
 test('worker bootstrap ranks agents, namespaces external packs, and exposes pagination when truncated', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'atlas-pack-'));
+  const dir = await mkdtemp(join(tmpdir(), 'spellbook-pack-'));
   const packFile = join(dir, 'pack.json');
   await writeFile(
     packFile,
@@ -210,7 +210,7 @@ test('worker bootstrap ranks agents, namespaces external packs, and exposes pagi
   const worker = await startWorker(mock.orca, { home: dir, notifyMs: 10 });
 
   try {
-    const boot = await mock.handlers.get('atlas.bootstrap')({});
+    const boot = await mock.handlers.get('spellbook.bootstrap')({});
     assert.equal(boot.targets[0].terminalId, 'term-waiting');
     assert.equal(boot.targets[0].supportsBracketedPaste, true);
     assert.equal(boot.targets[2].terminalId, 'term-shell');
@@ -219,16 +219,16 @@ test('worker bootstrap ranks agents, namespaces external packs, and exposes pagi
     assert.equal(boot.truncatedForIpc, true);
     assert.equal(boot.packTotal, 500);
 
-    const page = await mock.handlers.get('atlas.listPromptsPage')({ source: 'pack', offset: 495, limit: 10 });
+    const page = await mock.handlers.get('spellbook.listPromptsPage')({ source: 'pack', offset: 495, limit: 10 });
     assert.equal(page.ok, true);
     assert.equal(page.items.length, 5);
     assert.equal(page.hasMore, false);
 
-    const one = await mock.handlers.get('atlas.getPrompt')({ id: 'pack--ext-498' });
+    const one = await mock.handlers.get('spellbook.getPrompt')({ id: 'pack--ext-498' });
     assert.equal(one.ok, true);
     assert.equal(one.prompt.sourceId, 'custom');
 
-    const summary = await mock.commands.get('promptAtlas.summary')();
+    const summary = await mock.commands.get('spellbook.summary')();
     assert.ok(summary.includes(`Built-in: ${BUILTIN_PROMPTS.length} prompts`), `Unexpected summary: ${summary}`);
   } finally {
     await worker.stop();
@@ -241,22 +241,22 @@ test('worker blocks stale workspace switches, failed focus, null context, blank 
   const worker = await startWorker(mock.orca, { notifyMs: 500 });
 
   try {
-    await mock.handlers.get('atlas.bootstrap')({});
+    await mock.handlers.get('spellbook.bootstrap')({});
 
     // Explicit blank terminalId must be rejected instead of auto-picking primary.
-    const blank = await mock.handlers.get('atlas.push')({ terminalId: '   ', text: 'hi' });
+    const blank = await mock.handlers.get('spellbook.push')({ terminalId: '   ', text: 'hi' });
     assert.equal(blank.ok, false);
     assert.equal(blank.error, 'invalid_terminal_id');
 
     // Workspace context returning null must NOT fall back to previous workspace.
     mock.setReadContextOverride(null);
-    const noCtx = await mock.handlers.get('atlas.push')({ text: 'hi', workspaceId: 'ws-1', expectedIsAgent: true });
+    const noCtx = await mock.handlers.get('spellbook.push')({ text: 'hi', workspaceId: 'ws-1', expectedIsAgent: true });
     assert.equal(noCtx.ok, false);
     assert.equal(noCtx.error, 'workspace_changed');
 
     // Unknown workspaceId sharing same displayName/branch as ws-1 must NOT launch on ws-1.
     mock.setReadContextOverride({ workspaceId: 'ws-3', displayName: 'demo-repo', branch: 'main', terminals: [] });
-    const sameNameLaunch = await mock.handlers.get('atlas.launchAgent')({ text: 'hi' });
+    const sameNameLaunch = await mock.handlers.get('spellbook.launchAgent')({ text: 'hi' });
     assert.equal(sameNameLaunch.ok, true);
     const lastLaunch = mock.calls.filter((c) => c.method === 'agent.launch').at(-1);
     assert.equal(lastLaunch.params.workspaceId, 'ws-3');
@@ -266,7 +266,7 @@ test('worker blocks stale workspace switches, failed focus, null context, blank 
     mock.setWorkspace('ws-1');
     mock.setFocusOverride(() => ({ focused: false }));
     const sendBefore = mock.calls.filter((c) => c.method === 'terminal.sendText').length;
-    const focusFail = await mock.handlers.get('atlas.push')({ text: 'hi', enter: true, workspaceId: 'ws-1', expectedIsAgent: true });
+    const focusFail = await mock.handlers.get('spellbook.push')({ text: 'hi', enter: true, workspaceId: 'ws-1', expectedIsAgent: true });
     assert.equal(focusFail.ok, false);
     assert.equal(focusFail.error, 'focus_failed');
     assert.equal(mock.calls.filter((c) => c.method === 'terminal.sendText').length, sendBefore);
@@ -277,7 +277,7 @@ test('worker blocks stale workspace switches, failed focus, null context, blank 
       mock.events.get('workspace.changed')({ context: { workspaceId: 'ws-2', displayName: 'other-repo', branch: 'feat', terminals: [] } });
       return { focused: true };
     });
-    const staleMidFocus = await mock.handlers.get('atlas.push')({ text: 'hi', enter: true, workspaceId: 'ws-1', expectedIsAgent: true });
+    const staleMidFocus = await mock.handlers.get('spellbook.push')({ text: 'hi', enter: true, workspaceId: 'ws-1', expectedIsAgent: true });
     assert.equal(staleMidFocus.ok, false);
     assert.equal(staleMidFocus.error, 'targets_stale');
     assert.equal(mock.calls.filter((c) => c.method === 'terminal.sendText').length, sendBefore);
@@ -285,7 +285,7 @@ test('worker blocks stale workspace switches, failed focus, null context, blank 
     // Clean agent push still uses bracketed paste safely.
     mock.setWorkspace('ws-1');
     mock.setFocusOverride(() => ({ focused: true }));
-    const okPush = await mock.handlers.get('atlas.push')({ text: 'Line 1\x1b[201~!\nLine 2', enter: 'false', workspaceId: 'ws-1', expectedIsAgent: true });
+    const okPush = await mock.handlers.get('spellbook.push')({ text: 'Line 1\x1b[201~!\nLine 2', enter: 'false', workspaceId: 'ws-1', expectedIsAgent: true });
     assert.equal(okPush.ok, true);
     assert.equal(okPush.mode, 'bracketed');
     assert.equal(okPush.enter, false);
@@ -301,15 +301,15 @@ test('worker storage guards abort delete on favorites read failure, report impor
   const okWorker = await startWorker(okMock.orca, { notifyMs: 10 });
   try {
     for (let i = 0; i < 11; i++) {
-      const res = await okMock.handlers.get('atlas.saveCustomPrompt')({
+      const res = await okMock.handlers.get('spellbook.saveCustomPrompt')({
         id: `big-${i}`,
         title: `Big ${i}`,
         prompt: 'a'.repeat(23_000),
       });
       assert.equal(res.ok, true);
-      assert.ok(Buffer.byteLength(JSON.stringify(okMock.storage.get(`atlas.custom.big-${i}`)), 'utf8') < MAX_STORAGE_VALUE_BYTES);
+      assert.ok(Buffer.byteLength(JSON.stringify(okMock.storage.get(`spellbook.custom.big-${i}`)), 'utf8') < MAX_STORAGE_VALUE_BYTES);
     }
-    const usage = await okMock.handlers.get('atlas.recordUsage')({ id: 'x', title: 'X', action: Array(10_000).fill('bad') });
+    const usage = await okMock.handlers.get('spellbook.recordUsage')({ id: 'x', title: 'X', action: Array(10_000).fill('bad') });
     assert.equal(usage.ok, true);
     assert.equal(usage.recents[0].action, 'copy');
   } finally {
@@ -317,14 +317,14 @@ test('worker storage guards abort delete on favorites read failure, report impor
   }
 
   // Favorites read failure must abort delete BEFORE removing prompt.
-  const favFailMock = createMockOrca({ storageFailReadKey: 'atlas.favorites' });
+  const favFailMock = createMockOrca({ storageFailReadKey: 'spellbook.favorites' });
   const favFailWorker = await startWorker(favFailMock.orca, { notifyMs: 10 });
   try {
-    await favFailMock.handlers.get('atlas.saveCustomPrompt')({ id: 'keep-me', title: 'Keep', prompt: 'Body' });
-    const delRes = await favFailMock.handlers.get('atlas.deleteCustomPrompt')({ id: 'keep-me' });
+    await favFailMock.handlers.get('spellbook.saveCustomPrompt')({ id: 'keep-me', title: 'Keep', prompt: 'Body' });
+    const delRes = await favFailMock.handlers.get('spellbook.deleteCustomPrompt')({ id: 'keep-me' });
     assert.equal(delRes.ok, false);
     assert.equal(delRes.error, 'storage_read_failed');
-    assert.ok(favFailMock.storage.has('atlas.custom.keep-me'));
+    assert.ok(favFailMock.storage.has('spellbook.custom.keep-me'));
   } finally {
     await favFailWorker.stop();
   }
@@ -333,7 +333,7 @@ test('worker storage guards abort delete on favorites read failure, report impor
   const writeFailMock = createMockOrca({ storageFailWriteKey: '*' });
   const writeFailWorker = await startWorker(writeFailMock.orca, { notifyMs: 10 });
   try {
-    const imp = await writeFailMock.handlers.get('atlas.importPack')({ pack: [{ id: 'a', title: 'A', prompt: 'B' }] });
+    const imp = await writeFailMock.handlers.get('spellbook.importPack')({ pack: [{ id: 'a', title: 'A', prompt: 'B' }] });
     assert.equal(imp.ok, false);
     assert.equal(imp.error, 'storage_write_failed');
   } finally {
@@ -345,7 +345,7 @@ test('api.minor missing/invalid omits workspaceId; AI polish isolates provider k
   const mock = createMockOrca({ apiMinor: null });
   const worker = await startWorker(mock.orca, { notifyMs: 10 });
   try {
-    await mock.handlers.get('atlas.bootstrap')({});
+    await mock.handlers.get('spellbook.bootstrap')({});
     const agentsCall = mock.calls.find((c) => c.method === 'agents.list');
     assert.equal(agentsCall.params, undefined);
   } finally {
@@ -374,7 +374,7 @@ test('worker preserves metadata on edit, rejects duplicate normalized ID on crea
   const mock = createMockOrca();
   const worker = await startWorker(mock.orca, { notifyMs: 10 });
   try {
-    const imp = await mock.handlers.get('atlas.importPack')({
+    const imp = await mock.handlers.get('spellbook.importPack')({
       pack: [
         {
           id: 'Imported-One',
@@ -398,7 +398,7 @@ test('worker preserves metadata on edit, rejects duplicate normalized ID on crea
     assert.equal(imp.customTotal, 1);
 
     // Explicit create with normalized duplicate ID must fail with id_conflict.
-    const dup = await mock.handlers.get('atlas.saveCustomPrompt')({
+    const dup = await mock.handlers.get('spellbook.saveCustomPrompt')({
       mode: 'create',
       id: 'IMPORTED-ONE',
       title: 'Overwrite Attempt',
@@ -408,7 +408,7 @@ test('worker preserves metadata on edit, rejects duplicate normalized ID on crea
     assert.equal(dup.error, 'id_conflict');
 
     // Edit title only must preserve all non-editable metadata.
-    const edited = await mock.handlers.get('atlas.saveCustomPrompt')({
+    const edited = await mock.handlers.get('spellbook.saveCustomPrompt')({
       mode: 'edit',
       id: 'imported-one',
       title: 'Renamed Title',
@@ -430,7 +430,7 @@ test('worker preserves metadata on edit, rejects duplicate normalized ID on crea
     assert.equal(edited.prompt.prompt, 'Inspect {{target}} carefully.');
 
     // Edit non-existent ID must return not_found.
-    const missing = await mock.handlers.get('atlas.saveCustomPrompt')({
+    const missing = await mock.handlers.get('spellbook.saveCustomPrompt')({
       mode: 'edit',
       id: 'does-not-exist',
       title: 'Nope',
@@ -440,18 +440,18 @@ test('worker preserves metadata on edit, rejects duplicate normalized ID on crea
     assert.equal(missing.error, 'not_found');
 
     // Delete returns authoritative customTotal.
-    const del = await mock.handlers.get('atlas.deleteCustomPrompt')({ id: 'imported-one' });
+    const del = await mock.handlers.get('spellbook.deleteCustomPrompt')({ id: 'imported-one' });
     assert.equal(del.ok, true);
     assert.equal(del.customTotal, 0);
 
     // Bootstrap exposes seq & customStorageUnavailable; listPromptsPage exposes revision.
-    const boot = await mock.handlers.get('atlas.bootstrap')({});
+    const boot = await mock.handlers.get('spellbook.bootstrap')({});
     assert.equal(Number.isFinite(boot.seq), true);
     assert.equal(boot.customStorageUnavailable, false);
 
     // Orphaned index entry whose storage record is missing must fail edit with not_found.
-    mock.storage.set('atlas.customIndex', ['orphan-id']);
-    const orphanEdit = await mock.handlers.get('atlas.saveCustomPrompt')({
+    mock.storage.set('spellbook.customIndex', ['orphan-id']);
+    const orphanEdit = await mock.handlers.get('spellbook.saveCustomPrompt')({
       mode: 'edit',
       id: 'orphan-id',
       title: 'Ghost',
@@ -460,13 +460,13 @@ test('worker preserves metadata on edit, rejects duplicate normalized ID on crea
     assert.equal(orphanEdit.error, 'not_found');
 
     // listPromptsPage returns a deterministic revision hash that changes when records change.
-    mock.storage.set('atlas.customIndex', ['r1']);
-    mock.storage.set('atlas.custom.r1', { id: 'r1', title: 'R1', prompt: 'Hello' });
-    const p1 = await mock.handlers.get('atlas.listPromptsPage')({ source: 'custom', offset: 0, limit: 10 });
+    mock.storage.set('spellbook.customIndex', ['r1']);
+    mock.storage.set('spellbook.custom.r1', { id: 'r1', title: 'R1', prompt: 'Hello' });
+    const p1 = await mock.handlers.get('spellbook.listPromptsPage')({ source: 'custom', offset: 0, limit: 10 });
     assert.equal(typeof p1.revision, 'string');
     assert.ok(p1.revision.length > 0);
-    mock.storage.set('atlas.custom.r1', { id: 'r1', title: 'R1', prompt: 'Changed' });
-    const p2 = await mock.handlers.get('atlas.listPromptsPage')({ source: 'custom', offset: 0, limit: 10 });
+    mock.storage.set('spellbook.custom.r1', { id: 'r1', title: 'R1', prompt: 'Changed' });
+    const p2 = await mock.handlers.get('spellbook.listPromptsPage')({ source: 'custom', offset: 0, limit: 10 });
     assert.notEqual(p2.revision, p1.revision);
   } finally {
     await worker.stop();
@@ -483,9 +483,9 @@ test('worker import affectedIds omits failed existing entries', async () => {
   };
   const worker = await startWorker(mock.orca, { notifyMs: 10 });
   try {
-    await mock.handlers.get('atlas.saveCustomPrompt')({ mode: 'create', id: 'keep', title: 'Keep', prompt: 'Old' });
-    failKey = 'atlas.custom.keep';
-    const imp = await mock.handlers.get('atlas.importPack')({
+    await mock.handlers.get('spellbook.saveCustomPrompt')({ mode: 'create', id: 'keep', title: 'Keep', prompt: 'Old' });
+    failKey = 'spellbook.custom.keep';
+    const imp = await mock.handlers.get('spellbook.importPack')({
       pack: [
         { id: 'keep', title: 'Keep New', prompt: 'New' },
         { id: 'added', title: 'Added', prompt: 'Body' },
@@ -516,8 +516,8 @@ test('worker enforces arrival workspaceEpoch, focus rejection on null, mixed imp
   const worker = await startWorker(mock.orca, { notifyMs: 500 });
   try {
     // Queue push in ws-1 behind a pending storage read, then switch to ws-2 before it dequeues.
-    const bootP = mock.handlers.get('atlas.bootstrap')({});
-    const pushP = mock.handlers.get('atlas.push')({ text: 'for ws-1', enter: true, workspaceId: 'ws-1', expectedIsAgent: true });
+    const bootP = mock.handlers.get('spellbook.bootstrap')({});
+    const pushP = mock.handlers.get('spellbook.push')({ text: 'for ws-1', enter: true, workspaceId: 'ws-1', expectedIsAgent: true });
     mock.setWorkspace('ws-2');
     mock.events.get('workspace.changed')({ context: { workspaceId: 'ws-2', displayName: 'other-repo', branch: 'feat', terminals: [] } });
     releaseRead();
@@ -531,51 +531,51 @@ test('worker enforces arrival workspaceEpoch, focus rejection on null, mixed imp
     mock.setWorkspace('ws-1');
     mock.setFocusOverride(() => null);
     const sendsBefore = mock.calls.filter((c) => c.method === 'terminal.sendText').length;
-    const focusNullRes = await mock.handlers.get('atlas.push')({ text: 'hi', enter: true, workspaceId: 'ws-1', expectedIsAgent: true });
+    const focusNullRes = await mock.handlers.get('spellbook.push')({ text: 'hi', enter: true, workspaceId: 'ws-1', expectedIsAgent: true });
     assert.equal(focusNullRes.ok, false);
     assert.equal(focusNullRes.error, 'focus_failed');
     assert.equal(mock.calls.filter((c) => c.method === 'terminal.sendText').length, sendsBefore);
 
     // Mixed import rollback restores previous body when index write fails.
-    await mock.handlers.get('atlas.saveCustomPrompt')({ id: 'keep-a', title: 'A', prompt: 'ORIGINAL' });
+    await mock.handlers.get('spellbook.saveCustomPrompt')({ id: 'keep-a', title: 'A', prompt: 'ORIGINAL' });
     const origSet = mock.orca.storage.set.bind(mock.orca.storage);
     mock.orca.storage.set = async (k, v) => {
-      if (k === 'atlas.customIndex') throw new Error('index_full');
+      if (k === 'spellbook.customIndex') throw new Error('index_full');
       return origSet(k, v);
     };
-    const mixRes = await mock.handlers.get('atlas.importPack')({
+    const mixRes = await mock.handlers.get('spellbook.importPack')({
       pack: [
         { id: 'keep-a', title: 'A', prompt: 'OVERWRITTEN' },
         { id: 'new-b', title: 'B', prompt: 'NEW' },
       ],
     });
     assert.equal(mixRes.ok, false);
-    assert.equal(mock.storage.get('atlas.custom.keep-a').prompt, 'ORIGINAL');
-    assert.equal(mock.storage.has('atlas.custom.new-b'), false);
+    assert.equal(mock.storage.get('spellbook.custom.keep-a').prompt, 'ORIGINAL');
+    assert.equal(mock.storage.has('spellbook.custom.new-b'), false);
 
     // Delete failure rolls back index cleanly.
     mock.orca.storage.set = origSet;
     mock.orca.storage.delete = async () => {
       throw new Error('delete_boom');
     };
-    const delFail = await mock.handlers.get('atlas.deleteCustomPrompt')({ id: 'keep-a' });
+    const delFail = await mock.handlers.get('spellbook.deleteCustomPrompt')({ id: 'keep-a' });
     assert.equal(delFail.ok, false);
-    assert.ok(mock.storage.get('atlas.customIndex').includes('keep-a'));
+    assert.ok(mock.storage.get('spellbook.customIndex').includes('keep-a'));
 
     // Favorites & usage reject >96-char IDs cleanly instead of truncating.
-    assert.equal((await mock.handlers.get('atlas.toggleFavorite')({ id: 'x'.repeat(97) })).error, 'invalid_id');
-    assert.equal((await mock.handlers.get('atlas.recordUsage')({ id: 'x'.repeat(97), title: 'T' })).error, 'invalid_id');
+    assert.equal((await mock.handlers.get('spellbook.toggleFavorite')({ id: 'x'.repeat(97) })).error, 'invalid_id');
+    assert.equal((await mock.handlers.get('spellbook.recordUsage')({ id: 'x'.repeat(97), title: 'T' })).error, 'invalid_id');
 
     // Capacity exhaustion reports capacity_exceeded instead of storage_write_failed.
-    mock.storage.set('atlas.customIndex', Array.from({ length: 500 }, (_, i) => `p${i}`));
-    const capRes = await mock.handlers.get('atlas.importPack')({ pack: [{ id: 'extra', title: 'E', prompt: 'Body' }] });
+    mock.storage.set('spellbook.customIndex', Array.from({ length: 500 }, (_, i) => `p${i}`));
+    const capRes = await mock.handlers.get('spellbook.importPack')({ pack: [{ id: 'extra', title: 'E', prompt: 'Body' }] });
     assert.equal(capRes.ok, false);
     assert.equal(capRes.error, 'capacity_exceeded');
 
     // Long workspace IDs (>128 chars) must NOT be ellipsized during default launch routing.
     const longWsId = `folder:/project/${'long-subdir/'.repeat(10)}demo`;
     mock.setReadContextOverride({ workspaceId: longWsId, displayName: 'demo', branch: 'main', terminals: [] });
-    const launchRes = await mock.handlers.get('atlas.launchAgent')({ text: 'hello' });
+    const launchRes = await mock.handlers.get('spellbook.launchAgent')({ text: 'hello' });
     assert.equal(launchRes.ok, true);
     const launchCall = mock.calls.filter((c) => c.method === 'agent.launch').at(-1);
     assert.equal(launchCall.params.workspaceId, longWsId);
@@ -584,7 +584,7 @@ test('worker enforces arrival workspaceEpoch, focus rejection on null, mixed imp
     const launchCountBefore = mock.calls.filter((c) => c.method === 'agent.launch').length;
     mock.setReadContextOverride(undefined);
     mock.setWorkspace('ws-2');
-    const staleLaunch = await mock.handlers.get('atlas.launchAgent')({ text: 'hello', workspaceId: 'ws-1' });
+    const staleLaunch = await mock.handlers.get('spellbook.launchAgent')({ text: 'hello', workspaceId: 'ws-1' });
     assert.equal(staleLaunch.ok, false);
     assert.equal(staleLaunch.error, 'workspace_changed');
     assert.equal(mock.calls.filter((c) => c.method === 'agent.launch').length, launchCountBefore);
@@ -608,7 +608,7 @@ test('worker stop aborts signal and settles pending aiPolish operations even if 
     },
   });
 
-  const polishPromise = mock.handlers.get('atlas.aiPolish')({ draft: 'Fix flaky auth test', style: 'claude-xml', lang: 'en', expectedCli: 'codex' });
+  const polishPromise = mock.handlers.get('spellbook.aiPolish')({ draft: 'Fix flaky auth test', style: 'claude-xml', lang: 'en', expectedCli: 'codex' });
   await started;
   assert.ok(receivedSignal);
   assert.equal(receivedSignal.aborted, false);
@@ -619,7 +619,7 @@ test('worker stop aborts signal and settles pending aiPolish operations even if 
   assert.equal(res.ok, false);
   assert.equal(res.error, 'worker_stopped');
 
-  assert.equal(mock.handlers.has('atlas.aiPolish'), false);
+  assert.equal(mock.handlers.has('spellbook.aiPolish'), false);
   const afterStop = await worker.aiPolish({ draft: 'More', style: 'claude-xml', lang: 'en' });
   assert.equal(afterStop.ok, false);
   assert.equal(afterStop.error, 'worker_stopped');
@@ -637,14 +637,14 @@ test('worker migrates colliding pre-upgrade custom prompt IDs and remaps favorit
     sourceId: 'custom',
     origin: 'custom',
   };
-  mock.storage.set('atlas.customIndex', [collidingId]);
-  mock.storage.set(`atlas.custom.${collidingId}`, legacyPrompt);
-  mock.storage.set('atlas.favorites', [collidingId, 'cc-docs-outcome-verify']);
-  mock.storage.set('atlas.recents', [{ id: collidingId, title: 'Legacy Custom Spec', action: 'copy', at: 123 }]);
+  mock.storage.set('spellbook.customIndex', [collidingId]);
+  mock.storage.set(`spellbook.custom.${collidingId}`, legacyPrompt);
+  mock.storage.set('spellbook.favorites', [collidingId, 'cc-docs-outcome-verify']);
+  mock.storage.set('spellbook.recents', [{ id: collidingId, title: 'Legacy Custom Spec', action: 'copy', at: 123 }]);
 
   const worker = await startWorker(mock.orca);
   try {
-    const boot = await mock.handlers.get('atlas.bootstrap')();
+    const boot = await mock.handlers.get('spellbook.bootstrap')();
     assert.equal(boot.customTotal, 1);
     assert.equal(boot.customPrompts.length, 1);
     const migrated = boot.customPrompts[0];
@@ -656,16 +656,16 @@ test('worker migrates colliding pre-upgrade custom prompt IDs and remaps favorit
     assert.ok(boot.packWarnings.some((w) => w.includes('Migrated 1 custom prompt ID') && w.includes(collidingId)));
 
     // Built-in lookup still resolves cleanly to the built-in prompt, while old custom key was removed.
-    const builtinLookup = await mock.handlers.get('atlas.getPrompt')({ id: collidingId });
+    const builtinLookup = await mock.handlers.get('spellbook.getPrompt')({ id: collidingId });
     assert.equal(builtinLookup.ok, true);
     assert.equal(builtinLookup.prompt.sourceId, 'addy-osmani');
-    assert.equal(mock.storage.has(`atlas.custom.${collidingId}`), false);
+    assert.equal(mock.storage.has(`spellbook.custom.${collidingId}`), false);
 
     // Export page includes the migrated custom prompt.
-    const page = await mock.handlers.get('atlas.listPromptsPage')({ source: 'custom', offset: 0, limit: 20 });
+    const page = await mock.handlers.get('spellbook.listPromptsPage')({ source: 'custom', offset: 0, limit: 20 });
     assert.equal(page.total, 1);
     assert.equal(page.items[0].id, migrated.id);
-    assert.equal(mock.storage.has('atlas.migrationPending'), false);
+    assert.equal(mock.storage.has('spellbook.migrationPending'), false);
   } finally {
     await worker.stop();
   }
@@ -675,16 +675,16 @@ test('migration recovers cleanly across restarts after transient favorites/recen
   const collidingId = 'addy-spec-driven-development';
   const expectedNewId = `custom-${collidingId}`;
   const cases = [
-    ['get', 'atlas.favorites'],
-    ['set', 'atlas.favorites'],
-    ['get', 'atlas.recents'],
-    ['set', 'atlas.recents'],
+    ['get', 'spellbook.favorites'],
+    ['set', 'spellbook.favorites'],
+    ['get', 'spellbook.recents'],
+    ['set', 'spellbook.recents'],
   ];
 
   for (const [failOp, failKey] of cases) {
     const mock = createMockOrca();
-    mock.storage.set('atlas.customIndex', [collidingId]);
-    mock.storage.set(`atlas.custom.${collidingId}`, {
+    mock.storage.set('spellbook.customIndex', [collidingId]);
+    mock.storage.set(`spellbook.custom.${collidingId}`, {
       id: collidingId,
       title: 'Legacy Custom Spec',
       prompt: 'Body {{x}}',
@@ -692,8 +692,8 @@ test('migration recovers cleanly across restarts after transient favorites/recen
       sourceId: 'custom',
       origin: 'custom',
     });
-    mock.storage.set('atlas.favorites', [collidingId]);
-    mock.storage.set('atlas.recents', [{ id: collidingId, title: 'Legacy Custom Spec', action: 'copy', at: 1 }]);
+    mock.storage.set('spellbook.favorites', [collidingId]);
+    mock.storage.set('spellbook.recents', [{ id: collidingId, title: 'Legacy Custom Spec', action: 'copy', at: 1 }]);
 
     const origGet = mock.orca.storage.get;
     const origSet = mock.orca.storage.set;
@@ -714,31 +714,31 @@ test('migration recovers cleanly across restarts after transient favorites/recen
     };
 
     const w1 = await startWorker(mock.orca);
-    const b1 = await mock.handlers.get('atlas.bootstrap')();
+    const b1 = await mock.handlers.get('spellbook.bootstrap')();
     assert.equal(b1.customStorageUnavailable, true, `${failOp} ${failKey} should fail closed`);
     assert.ok(b1.packWarnings.length > 0, `${failOp} ${failKey} should surface warning`);
-    assert.equal(mock.storage.has('atlas.migrationPending'), true, `${failOp} ${failKey} should keep durable journal`);
-    assert.equal(mock.storage.has(`atlas.custom.${collidingId}`), true, `${failOp} ${failKey} must not delete old key before remapping`);
+    assert.equal(mock.storage.has('spellbook.migrationPending'), true, `${failOp} ${failKey} should keep durable journal`);
+    assert.equal(mock.storage.has(`spellbook.custom.${collidingId}`), true, `${failOp} ${failKey} must not delete old key before remapping`);
     await w1.stop();
 
     const w2 = await startWorker(mock.orca);
-    const b2 = await mock.handlers.get('atlas.bootstrap')();
+    const b2 = await mock.handlers.get('spellbook.bootstrap')();
     assert.equal(b2.customStorageUnavailable, false, `${failOp} ${failKey} restart should recover`);
     assert.equal(b2.customTotal, 1);
     assert.equal(b2.customPrompts[0].id, expectedNewId);
     assert.deepEqual(b2.favorites, [expectedNewId]);
     assert.equal(b2.recents[0].id, expectedNewId);
-    assert.equal(mock.storage.has(`atlas.custom.${collidingId}`), false);
-    assert.equal(mock.storage.has('atlas.migrationPending'), false);
+    assert.equal(mock.storage.has(`spellbook.custom.${collidingId}`), false);
+    assert.equal(mock.storage.has('spellbook.migrationPending'), false);
     await w2.stop();
   }
 });
 
 test('migration index-write failure blocks silent incomplete export and surfaces warning', async () => {
   const collidingId = 'addy-spec-driven-development';
-  const mock = createMockOrca({ storageFailWriteKey: 'atlas.customIndex' });
-  mock.storage.set('atlas.customIndex', [collidingId, 'other-custom']);
-  mock.storage.set(`atlas.custom.${collidingId}`, {
+  const mock = createMockOrca({ storageFailWriteKey: 'spellbook.customIndex' });
+  mock.storage.set('spellbook.customIndex', [collidingId, 'other-custom']);
+  mock.storage.set(`spellbook.custom.${collidingId}`, {
     id: collidingId,
     title: 'Colliding',
     prompt: 'Keep me',
@@ -746,7 +746,7 @@ test('migration index-write failure blocks silent incomplete export and surfaces
     sourceId: 'custom',
     origin: 'custom',
   });
-  mock.storage.set('atlas.custom.other-custom', {
+  mock.storage.set('spellbook.custom.other-custom', {
     id: 'other-custom',
     title: 'Other',
     prompt: 'Keep me too',
@@ -757,10 +757,10 @@ test('migration index-write failure blocks silent incomplete export and surfaces
 
   const worker = await startWorker(mock.orca);
   try {
-    const boot = await mock.handlers.get('atlas.bootstrap')();
+    const boot = await mock.handlers.get('spellbook.bootstrap')();
     assert.equal(boot.customStorageUnavailable, true);
     assert.ok(boot.packWarnings.some((w) => w.includes('Failed updating custom prompt index during ID migration')));
-    const page = await mock.handlers.get('atlas.listPromptsPage')({ source: 'custom', offset: 0, limit: 20 });
+    const page = await mock.handlers.get('spellbook.listPromptsPage')({ source: 'custom', offset: 0, limit: 20 });
     assert.equal(page.ok, false);
     assert.equal(page.error, 'storage_write_failed');
   } finally {
@@ -768,12 +768,12 @@ test('migration index-write failure blocks silent incomplete export and surfaces
   }
 });
 
-test('promptAtlas.summary waits for in-flight importPack via shared enqueue serialization', async () => {
+test('spellbook.summary waits for in-flight importPack via shared enqueue serialization', async () => {
   const collidingId = 'addy-spec-driven-development';
   const expectedNewId = `custom-${collidingId}`;
   const mock = createMockOrca();
-  mock.storage.set('atlas.customIndex', [collidingId]);
-  mock.storage.set(`atlas.custom.${collidingId}`, {
+  mock.storage.set('spellbook.customIndex', [collidingId]);
+  mock.storage.set(`spellbook.custom.${collidingId}`, {
     id: collidingId,
     title: 'Legacy',
     prompt: 'Keep me',
@@ -788,7 +788,7 @@ test('promptAtlas.summary waits for in-flight importPack via shared enqueue seri
   const gatePromise = new Promise((r) => { releaseImportWrite = r; });
   const origSet = mock.orca.storage.set;
   mock.orca.storage.set = async (k, v) => {
-    if (k === 'atlas.custom.other-new') {
+    if (k === 'spellbook.custom.other-new') {
       importWriteEntered();
       await gatePromise;
     }
@@ -796,18 +796,18 @@ test('promptAtlas.summary waits for in-flight importPack via shared enqueue seri
   };
 
   const w1 = await startWorker(mock.orca);
-  const importPromise = mock.handlers.get('atlas.importPack')({
+  const importPromise = mock.handlers.get('spellbook.importPack')({
     pack: [{ id: 'other-new', title: 'Other', prompt: 'Body' }],
   });
   await enteredPromise;
 
   let summaryResolved = false;
-  const summaryPromise = mock.commands.get('promptAtlas.summary')().then((text) => {
+  const summaryPromise = mock.commands.get('spellbook.summary')().then((text) => {
     summaryResolved = true;
     return text;
   });
   for (let i = 0; i < 8; i++) await Promise.resolve();
-  assert.equal(summaryResolved, false, 'promptAtlas.summary must wait behind in-flight importPack');
+  assert.equal(summaryResolved, false, 'spellbook.summary must wait behind in-flight importPack');
 
   releaseImportWrite();
   const [importRes, summaryText] = await Promise.all([importPromise, summaryPromise]);
@@ -825,8 +825,8 @@ test('pending migration faults keep intervening push, submit, and launch history
   for (const faultKind of ['journal-delete', 'recents-set']) {
     for (const action of ['push', 'submit', 'launch']) {
       const mock = createMockOrca();
-      mock.storage.set('atlas.customIndex', [collidingId]);
-      mock.storage.set(`atlas.custom.${collidingId}`, {
+      mock.storage.set('spellbook.customIndex', [collidingId]);
+      mock.storage.set(`spellbook.custom.${collidingId}`, {
         id: collidingId,
         title: 'Legacy Custom Spec',
         prompt: 'Keep me',
@@ -834,14 +834,14 @@ test('pending migration faults keep intervening push, submit, and launch history
         sourceId: 'custom',
         origin: 'custom',
       });
-      mock.storage.set('atlas.recents', [{ id: collidingId, title: 'Legacy Custom Spec', action, at: 1 }]);
+      mock.storage.set('spellbook.recents', [{ id: collidingId, title: 'Legacy Custom Spec', action, at: 1 }]);
 
       const origSet = mock.orca.storage.set;
       const origDel = mock.orca.storage.delete;
       let faultActive = true;
       let builtinWrites = 0;
       mock.orca.storage.set = async (k, v) => {
-        if (faultActive && k === 'atlas.recents') {
+        if (faultActive && k === 'spellbook.recents') {
           if (Array.isArray(v) && v.some((r) => r.title === builtin.title)) builtinWrites++;
           if (faultKind === 'recents-set') {
             throw new Error('transient_recents_write_fault');
@@ -850,22 +850,22 @@ test('pending migration faults keep intervening push, submit, and launch history
         return origSet(k, v);
       };
       mock.orca.storage.delete = async (k) => {
-        if (faultKind === 'journal-delete' && k === 'atlas.migrationPending' && faultActive) {
+        if (faultKind === 'journal-delete' && k === 'spellbook.migrationPending' && faultActive) {
           throw new Error('transient_journal_delete_fault');
         }
         return origDel(k);
       };
 
       const w1 = await startWorker(mock.orca, { now: () => 200 });
-      const b1 = await mock.handlers.get('atlas.bootstrap')();
+      const b1 = await mock.handlers.get('spellbook.bootstrap')();
       assert.equal(b1.customStorageUnavailable, true, `${faultKind}/${action}: bootstrap should fail closed`);
       if (faultKind === 'journal-delete') {
-        assert.deepEqual(mock.storage.get('atlas.migrationPending'), { map: {}, deleteOld: [] });
+        assert.deepEqual(mock.storage.get('spellbook.migrationPending'), { map: {}, deleteOld: [] });
       }
 
       const opRes = action === 'launch'
-        ? await mock.handlers.get('atlas.launchAgent')({ promptId: collidingId, title: builtin.title, text: builtin.prompt.slice(0, 120) })
-        : await mock.handlers.get('atlas.push')({ promptId: collidingId, title: builtin.title, text: builtin.prompt.slice(0, 120), enter: action === 'submit', workspaceId: 'ws-1', expectedIsAgent: true });
+        ? await mock.handlers.get('spellbook.launchAgent')({ promptId: collidingId, title: builtin.title, text: builtin.prompt.slice(0, 120) })
+        : await mock.handlers.get('spellbook.push')({ promptId: collidingId, title: builtin.title, text: builtin.prompt.slice(0, 120), enter: action === 'submit', workspaceId: 'ws-1', expectedIsAgent: true });
       assert.equal(opRes.ok, true, `${faultKind}/${action}: terminal action should still succeed`);
       assert.equal(opRes.recents, null, `${faultKind}/${action}: history write must defer while migration is pending`);
       assert.equal(builtinWrites, 0, `${faultKind}/${action}: built-in usage must not write during pending migration`);
@@ -874,15 +874,15 @@ test('pending migration faults keep intervening push, submit, and launch history
       // Clear transient fault and restart: legacy history survives under migrated ID, never overwritten.
       faultActive = false;
       const w2 = await startWorker(mock.orca, { now: () => 300 });
-      const b2 = await mock.handlers.get('atlas.bootstrap')();
+      const b2 = await mock.handlers.get('spellbook.bootstrap')();
       assert.equal(b2.customStorageUnavailable, false);
       assert.ok(b2.recents.some((r) => r.id === expectedNewId && r.title === 'Legacy Custom Spec' && r.action === action));
-      assert.equal(mock.storage.has('atlas.migrationPending'), false);
+      assert.equal(mock.storage.has('spellbook.migrationPending'), false);
 
       // Subsequent built-in push adds a separate entry without overwriting migrated custom history.
       const afterRes = action === 'launch'
-        ? await mock.handlers.get('atlas.launchAgent')({ promptId: collidingId, title: builtin.title, text: builtin.prompt.slice(0, 120) })
-        : await mock.handlers.get('atlas.push')({ promptId: collidingId, title: builtin.title, text: builtin.prompt.slice(0, 120), enter: action === 'submit', workspaceId: 'ws-1', expectedIsAgent: true });
+        ? await mock.handlers.get('spellbook.launchAgent')({ promptId: collidingId, title: builtin.title, text: builtin.prompt.slice(0, 120) })
+        : await mock.handlers.get('spellbook.push')({ promptId: collidingId, title: builtin.title, text: builtin.prompt.slice(0, 120), enter: action === 'submit', workspaceId: 'ws-1', expectedIsAgent: true });
       assert.equal(afterRes.ok, true);
       assert.ok(afterRes.recents.some((r) => r.id === expectedNewId && r.title === 'Legacy Custom Spec' && r.action === action));
       assert.ok(afterRes.recents.some((r) => r.id === collidingId && r.title === builtin.title && r.action === action));
@@ -894,8 +894,8 @@ test('pending migration faults keep intervening push, submit, and launch history
 test('malformed colliding legacy custom record fails closed and blocks silent incomplete export', async () => {
   const collidingId = 'addy-spec-driven-development';
   const mock = createMockOrca();
-  mock.storage.set('atlas.customIndex', [collidingId, 'ok-custom']);
-  mock.storage.set(`atlas.custom.${collidingId}`, {
+  mock.storage.set('spellbook.customIndex', [collidingId, 'ok-custom']);
+  mock.storage.set(`spellbook.custom.${collidingId}`, {
     id: collidingId,
     title: '',
     prompt: 'Malformed legacy record',
@@ -903,7 +903,7 @@ test('malformed colliding legacy custom record fails closed and blocks silent in
     sourceId: 'custom',
     origin: 'custom',
   });
-  mock.storage.set('atlas.custom.ok-custom', {
+  mock.storage.set('spellbook.custom.ok-custom', {
     id: 'ok-custom',
     title: 'Valid Custom',
     prompt: 'Keep me',
@@ -914,14 +914,14 @@ test('malformed colliding legacy custom record fails closed and blocks silent in
 
   const worker = await startWorker(mock.orca);
   try {
-    const boot = await mock.handlers.get('atlas.bootstrap')();
+    const boot = await mock.handlers.get('spellbook.bootstrap')();
     assert.equal(boot.customStorageUnavailable, true);
     assert.ok(boot.packWarnings.some((w) => w.includes('Skipped migrating invalid custom prompt') && w.includes(collidingId)));
-    const page1 = await mock.handlers.get('atlas.listPromptsPage')({ source: 'custom', offset: 0, limit: 20 });
+    const page1 = await mock.handlers.get('spellbook.listPromptsPage')({ source: 'custom', offset: 0, limit: 20 });
     assert.equal(page1.ok, false);
     assert.equal(page1.error, 'invalid_legacy_record');
-    assert.equal(mock.storage.has(`atlas.custom.${collidingId}`), true);
-    const page2 = await mock.handlers.get('atlas.listPromptsPage')({ source: 'custom', offset: 0, limit: 20 });
+    assert.equal(mock.storage.has(`spellbook.custom.${collidingId}`), true);
+    const page2 = await mock.handlers.get('spellbook.listPromptsPage')({ source: 'custom', offset: 0, limit: 20 });
     assert.equal(page2.ok, false);
     assert.equal(page2.error, 'invalid_legacy_record');
   } finally {
@@ -933,8 +933,8 @@ test('interrupted migration recovers valid staged replacement when original reco
   const collidingId = 'addy-spec-driven-development';
   const expectedNewId = `custom-${collidingId}`;
   const mock = createMockOrca();
-  mock.storage.set('atlas.customIndex', [collidingId, 'ok-custom']);
-  mock.storage.set(`atlas.custom.${collidingId}`, {
+  mock.storage.set('spellbook.customIndex', [collidingId, 'ok-custom']);
+  mock.storage.set(`spellbook.custom.${collidingId}`, {
     id: collidingId,
     title: 'Legacy',
     prompt: 'Legacy body',
@@ -942,7 +942,7 @@ test('interrupted migration recovers valid staged replacement when original reco
     sourceId: 'custom',
     origin: 'custom',
   });
-  mock.storage.set('atlas.custom.ok-custom', {
+  mock.storage.set('spellbook.custom.ok-custom', {
     id: 'ok-custom',
     title: 'Valid',
     prompt: 'Keep me',
@@ -953,19 +953,19 @@ test('interrupted migration recovers valid staged replacement when original reco
 
   const origSet = mock.orca.storage.set;
   mock.orca.storage.set = async (k, v) => {
-    if (k === 'atlas.customIndex') throw new Error('index_write_fault');
+    if (k === 'spellbook.customIndex') throw new Error('index_write_fault');
     return origSet(k, v);
   };
   const w1 = await startWorker(mock.orca);
-  const b1 = await mock.handlers.get('atlas.bootstrap')();
+  const b1 = await mock.handlers.get('spellbook.bootstrap')();
   assert.equal(b1.customStorageUnavailable, true);
-  assert.equal(mock.storage.has(`atlas.custom.${expectedNewId}`), true);
-  assert.equal(mock.storage.has('atlas.migrationPending'), true);
+  assert.equal(mock.storage.has(`spellbook.custom.${expectedNewId}`), true);
+  assert.equal(mock.storage.has('spellbook.migrationPending'), true);
   await w1.stop();
 
   // Restore storage writes and corrupt original colliding record before restart.
   mock.orca.storage.set = origSet;
-  mock.storage.set(`atlas.custom.${collidingId}`, {
+  mock.storage.set(`spellbook.custom.${collidingId}`, {
     id: collidingId,
     title: '',
     prompt: 'Corrupted legacy body',
@@ -976,18 +976,18 @@ test('interrupted migration recovers valid staged replacement when original reco
 
   const w2 = await startWorker(mock.orca);
   try {
-    const b2 = await mock.handlers.get('atlas.bootstrap')();
+    const b2 = await mock.handlers.get('spellbook.bootstrap')();
     assert.equal(b2.customStorageUnavailable, false);
     assert.equal(b2.customTotal, 2);
     const recovered = b2.customPrompts.find((p) => p.id === expectedNewId);
     assert.ok(recovered);
     assert.equal(recovered.title, 'Legacy');
     assert.ok(b2.customPrompts.some((p) => p.id === 'ok-custom'));
-    const page = await mock.handlers.get('atlas.listPromptsPage')({ source: 'custom', offset: 0, limit: 20 });
+    const page = await mock.handlers.get('spellbook.listPromptsPage')({ source: 'custom', offset: 0, limit: 20 });
     assert.equal(page.ok, true);
     assert.equal(page.total, 2);
-    assert.equal(mock.storage.has('atlas.migrationPending'), false);
-    assert.equal(mock.storage.has(`atlas.custom.${collidingId}`), false);
+    assert.equal(mock.storage.has('spellbook.migrationPending'), false);
+    assert.equal(mock.storage.has(`spellbook.custom.${collidingId}`), false);
   } finally {
     await w2.stop();
   }
@@ -995,11 +995,11 @@ test('interrupted migration recovers valid staged replacement when original reco
 
 test('listPromptsPage(pack) returns pack_read_failed when configured external pack triggers ENOENT', async () => {
   const mock = createMockOrca({
-    settings: { customPackPath: '/tmp/definitely-missing-prompt-atlas-pack-404.json' },
+    settings: { customPackPath: '/tmp/definitely-missing-spellbook-pack-404.json' },
   });
   const worker = await startWorker(mock.orca);
   try {
-    const page = await mock.handlers.get('atlas.listPromptsPage')({ source: 'pack', offset: 0, limit: 20 });
+    const page = await mock.handlers.get('spellbook.listPromptsPage')({ source: 'pack', offset: 0, limit: 20 });
     assert.equal(page.ok, false);
     assert.equal(page.error, 'pack_read_failed');
     assert.ok(Array.isArray(page.warnings) && page.warnings.length > 0);
@@ -1014,8 +1014,8 @@ test('Phase 4 interruption recovers missing, malformed, or mismatched staged rep
 
   for (const tamper of ['delete', 'malformed', 'mismatch-id']) {
     const mock = createMockOrca();
-    mock.storage.set('atlas.customIndex', [collidingId]);
-    mock.storage.set(`atlas.custom.${collidingId}`, {
+    mock.storage.set('spellbook.customIndex', [collidingId]);
+    mock.storage.set(`spellbook.custom.${collidingId}`, {
       id: collidingId,
       title: 'Original Valid',
       prompt: 'Unique surviving body',
@@ -1023,35 +1023,35 @@ test('Phase 4 interruption recovers missing, malformed, or mismatched staged rep
       sourceId: 'custom',
       origin: 'custom',
     });
-    mock.storage.set('atlas.favorites', [collidingId]);
+    mock.storage.set('spellbook.favorites', [collidingId]);
 
     const origSet = mock.orca.storage.set;
     mock.orca.storage.set = async (k, v) => {
-      if (k === 'atlas.favorites') throw new Error('phase4_fav_fault');
+      if (k === 'spellbook.favorites') throw new Error('phase4_fav_fault');
       return origSet(k, v);
     };
     const w1 = await startWorker(mock.orca);
-    const b1 = await mock.handlers.get('atlas.bootstrap')();
+    const b1 = await mock.handlers.get('spellbook.bootstrap')();
     assert.equal(b1.customStorageUnavailable, true, tamper);
-    assert.deepEqual(mock.storage.get('atlas.customIndex'), [expectedNewId], tamper);
+    assert.deepEqual(mock.storage.get('spellbook.customIndex'), [expectedNewId], tamper);
     await w1.stop();
 
     // Tamper staged replacement while keeping original colliding record intact.
     mock.orca.storage.set = origSet;
-    if (tamper === 'delete') mock.storage.delete(`atlas.custom.${expectedNewId}`);
-    else if (tamper === 'malformed') mock.storage.set(`atlas.custom.${expectedNewId}`, { id: expectedNewId, title: '', prompt: 'Corrupt' });
-    else mock.storage.set(`atlas.custom.${expectedNewId}`, { id: 'unrelated', title: 'Other', prompt: 'Wrong ID', category: 'build-code', sourceId: 'custom', origin: 'custom' });
+    if (tamper === 'delete') mock.storage.delete(`spellbook.custom.${expectedNewId}`);
+    else if (tamper === 'malformed') mock.storage.set(`spellbook.custom.${expectedNewId}`, { id: expectedNewId, title: '', prompt: 'Corrupt' });
+    else mock.storage.set(`spellbook.custom.${expectedNewId}`, { id: 'unrelated', title: 'Other', prompt: 'Wrong ID', category: 'build-code', sourceId: 'custom', origin: 'custom' });
 
     const w2 = await startWorker(mock.orca);
     try {
-      const b2 = await mock.handlers.get('atlas.bootstrap')();
+      const b2 = await mock.handlers.get('spellbook.bootstrap')();
       assert.equal(b2.customStorageUnavailable, false, tamper);
       assert.equal(b2.customTotal, 1, tamper);
       assert.equal(b2.customPrompts[0].id, expectedNewId, tamper);
       assert.equal(b2.customPrompts[0].prompt, 'Unique surviving body', tamper);
       assert.deepEqual(b2.favorites, [expectedNewId], tamper);
-      assert.equal(mock.storage.has(`atlas.custom.${collidingId}`), false, tamper);
-      assert.equal(mock.storage.has('atlas.migrationPending'), false, tamper);
+      assert.equal(mock.storage.has(`spellbook.custom.${collidingId}`), false, tamper);
+      assert.equal(mock.storage.has('spellbook.migrationPending'), false, tamper);
     } finally {
       await w2.stop();
     }
@@ -1062,8 +1062,8 @@ test('mismatched staged ID with malformed original fails closed and retains jour
   const collidingId = 'addy-spec-driven-development';
   const expectedNewId = `custom-${collidingId}`;
   const mock = createMockOrca();
-  mock.storage.set('atlas.customIndex', [collidingId]);
-  mock.storage.set(`atlas.custom.${collidingId}`, {
+  mock.storage.set('spellbook.customIndex', [collidingId]);
+  mock.storage.set(`spellbook.custom.${collidingId}`, {
     id: collidingId,
     title: 'Original',
     prompt: 'Body',
@@ -1074,24 +1074,24 @@ test('mismatched staged ID with malformed original fails closed and retains jour
 
   const origSet = mock.orca.storage.set;
   mock.orca.storage.set = async (k, v) => {
-    if (k === 'atlas.customIndex') throw new Error('index_write_fault');
+    if (k === 'spellbook.customIndex') throw new Error('index_write_fault');
     return origSet(k, v);
   };
   const w1 = await startWorker(mock.orca);
-  assert.equal((await mock.handlers.get('atlas.bootstrap')()).customStorageUnavailable, true);
+  assert.equal((await mock.handlers.get('spellbook.bootstrap')()).customStorageUnavailable, true);
   await w1.stop();
 
   mock.orca.storage.set = origSet;
-  mock.storage.set(`atlas.custom.${collidingId}`, { id: collidingId, title: '', prompt: 'Bad' });
-  mock.storage.set(`atlas.custom.${expectedNewId}`, { id: 'unrelated', title: 'Other', prompt: 'Wrong ID', category: 'build-code', sourceId: 'custom', origin: 'custom' });
+  mock.storage.set(`spellbook.custom.${collidingId}`, { id: collidingId, title: '', prompt: 'Bad' });
+  mock.storage.set(`spellbook.custom.${expectedNewId}`, { id: 'unrelated', title: 'Other', prompt: 'Wrong ID', category: 'build-code', sourceId: 'custom', origin: 'custom' });
 
   const w2 = await startWorker(mock.orca);
   try {
-    const page = await mock.handlers.get('atlas.listPromptsPage')({ source: 'custom', offset: 0, limit: 20 });
+    const page = await mock.handlers.get('spellbook.listPromptsPage')({ source: 'custom', offset: 0, limit: 20 });
     assert.equal(page.ok, false);
     assert.equal(page.error, 'invalid_legacy_record');
-    assert.equal(mock.storage.has(`atlas.custom.${collidingId}`), true);
-    assert.equal(mock.storage.has('atlas.migrationPending'), true);
+    assert.equal(mock.storage.has(`spellbook.custom.${collidingId}`), true);
+    assert.equal(mock.storage.has('spellbook.migrationPending'), true);
   } finally {
     await w2.stop();
   }
@@ -1101,8 +1101,8 @@ test('null original with valid staged replacement recovers cleanly after Phase 3
   const collidingId = 'addy-spec-driven-development';
   const expectedNewId = `custom-${collidingId}`;
   const mock = createMockOrca();
-  mock.storage.set('atlas.customIndex', [collidingId]);
-  mock.storage.set(`atlas.custom.${collidingId}`, {
+  mock.storage.set('spellbook.customIndex', [collidingId]);
+  mock.storage.set(`spellbook.custom.${collidingId}`, {
     id: collidingId,
     title: 'Original',
     prompt: 'Preserved staged body',
@@ -1110,29 +1110,29 @@ test('null original with valid staged replacement recovers cleanly after Phase 3
     sourceId: 'custom',
     origin: 'custom',
   });
-  mock.storage.set('atlas.favorites', [collidingId]);
+  mock.storage.set('spellbook.favorites', [collidingId]);
 
   const origSet = mock.orca.storage.set;
   mock.orca.storage.set = async (k, v) => {
-    if (k === 'atlas.customIndex') throw new Error('index_write_fault');
+    if (k === 'spellbook.customIndex') throw new Error('index_write_fault');
     return origSet(k, v);
   };
   const w1 = await startWorker(mock.orca);
-  assert.equal((await mock.handlers.get('atlas.bootstrap')()).customStorageUnavailable, true);
+  assert.equal((await mock.handlers.get('spellbook.bootstrap')()).customStorageUnavailable, true);
   await w1.stop();
 
   mock.orca.storage.set = origSet;
-  mock.storage.delete(`atlas.custom.${collidingId}`);
+  mock.storage.delete(`spellbook.custom.${collidingId}`);
 
   const w2 = await startWorker(mock.orca);
   try {
-    const b2 = await mock.handlers.get('atlas.bootstrap')();
+    const b2 = await mock.handlers.get('spellbook.bootstrap')();
     assert.equal(b2.customStorageUnavailable, false);
     assert.equal(b2.customTotal, 1);
     assert.equal(b2.customPrompts[0].id, expectedNewId);
     assert.equal(b2.customPrompts[0].prompt, 'Preserved staged body');
     assert.deepEqual(b2.favorites, [expectedNewId]);
-    assert.equal(mock.storage.has('atlas.migrationPending'), false);
+    assert.equal(mock.storage.has('spellbook.migrationPending'), false);
   } finally {
     await w2.stop();
   }
@@ -1151,7 +1151,7 @@ test('schema-invalid JSON pack returns readFailed: true without caching and fail
   const mock = createMockOrca({ settings: { customPackPath: pkgPath } });
   const worker = await startWorker(mock.orca);
   try {
-    const page = await mock.handlers.get('atlas.listPromptsPage')({ source: 'pack', offset: 0, limit: 20 });
+    const page = await mock.handlers.get('spellbook.listPromptsPage')({ source: 'pack', offset: 0, limit: 20 });
     assert.equal(page.ok, false);
     assert.equal(page.error, 'pack_read_failed');
   } finally {
@@ -1165,8 +1165,8 @@ test('legacy cleanup journal with empty map fails closed without deleting surviv
 
   for (const mode of ['cleanup-only', 'stale-index']) {
     const mock = createMockOrca();
-    mock.storage.set('atlas.customIndex', [mode === 'stale-index' ? collidingId : targetId]);
-    mock.storage.set(`atlas.custom.${collidingId}`, {
+    mock.storage.set('spellbook.customIndex', [mode === 'stale-index' ? collidingId : targetId]);
+    mock.storage.set(`spellbook.custom.${collidingId}`, {
       id: collidingId,
       title: 'Surviving Legacy',
       prompt: 'Keep me safe',
@@ -1175,7 +1175,7 @@ test('legacy cleanup journal with empty map fails closed without deleting surviv
       origin: 'custom',
     });
     if (mode === 'stale-index') {
-      mock.storage.set(`atlas.custom.${targetId}`, {
+      mock.storage.set(`spellbook.custom.${targetId}`, {
         id: targetId,
         title: 'Existing Replacement',
         prompt: 'Pre-existing replacement',
@@ -1184,17 +1184,17 @@ test('legacy cleanup journal with empty map fails closed without deleting surviv
         origin: 'custom',
       });
     }
-    mock.storage.set('atlas.migrationPending', { map: {}, deleteOld: [collidingId] });
+    mock.storage.set('spellbook.migrationPending', { map: {}, deleteOld: [collidingId] });
 
     const worker = await startWorker(mock.orca);
     try {
-      const page = await mock.handlers.get('atlas.listPromptsPage')({ source: 'custom', offset: 0, limit: 20 });
+      const page = await mock.handlers.get('spellbook.listPromptsPage')({ source: 'custom', offset: 0, limit: 20 });
       assert.equal(page.ok, false, mode);
       assert.equal(page.error, 'migration_recovery_failed', mode);
-      assert.equal(mock.storage.has(`atlas.custom.${collidingId}`), true, mode);
-      assert.equal(mock.storage.has('atlas.migrationPending'), true, mode);
+      assert.equal(mock.storage.has(`spellbook.custom.${collidingId}`), true, mode);
+      assert.equal(mock.storage.has('spellbook.migrationPending'), true, mode);
       if (mode === 'stale-index') {
-        assert.equal(mock.storage.get(`atlas.custom.${targetId}`).prompt, 'Pre-existing replacement');
+        assert.equal(mock.storage.get(`spellbook.custom.${targetId}`).prompt, 'Pre-existing replacement');
       }
     } finally {
       await worker.stop();
@@ -1206,8 +1206,8 @@ test('mismatched legacy ID after Phase 3 interruption preserves valid staged rep
   const collidingId = 'addy-spec-driven-development';
   const targetId = `custom-${collidingId}`;
   const mock = createMockOrca();
-  mock.storage.set('atlas.customIndex', [collidingId]);
-  mock.storage.set(`atlas.custom.${collidingId}`, {
+  mock.storage.set('spellbook.customIndex', [collidingId]);
+  mock.storage.set(`spellbook.custom.${collidingId}`, {
     id: collidingId,
     title: 'Original',
     prompt: 'Legitimate body',
@@ -1218,15 +1218,15 @@ test('mismatched legacy ID after Phase 3 interruption preserves valid staged rep
 
   const origSet = mock.orca.storage.set;
   mock.orca.storage.set = async (k, v) => {
-    if (k === 'atlas.customIndex') throw new Error('index_write_fault');
+    if (k === 'spellbook.customIndex') throw new Error('index_write_fault');
     return origSet(k, v);
   };
   const w1 = await startWorker(mock.orca);
-  assert.equal((await mock.handlers.get('atlas.bootstrap')()).customStorageUnavailable, true);
+  assert.equal((await mock.handlers.get('spellbook.bootstrap')()).customStorageUnavailable, true);
   await w1.stop();
 
   mock.orca.storage.set = origSet;
-  mock.storage.set(`atlas.custom.${collidingId}`, {
+  mock.storage.set(`spellbook.custom.${collidingId}`, {
     id: 'different-id',
     title: 'Unrelated',
     prompt: 'Unrelated body',
@@ -1237,13 +1237,13 @@ test('mismatched legacy ID after Phase 3 interruption preserves valid staged rep
 
   const w2 = await startWorker(mock.orca);
   try {
-    const page = await mock.handlers.get('atlas.listPromptsPage')({ source: 'custom', offset: 0, limit: 20 });
+    const page = await mock.handlers.get('spellbook.listPromptsPage')({ source: 'custom', offset: 0, limit: 20 });
     assert.equal(page.ok, true);
     assert.equal(page.total, 1);
     assert.equal(page.items[0].id, targetId);
     assert.equal(page.items[0].prompt, 'Legitimate body');
-    assert.equal(mock.storage.has(`atlas.custom.${collidingId}`), false);
-    assert.equal(mock.storage.has('atlas.migrationPending'), false);
+    assert.equal(mock.storage.has(`spellbook.custom.${collidingId}`), false);
+    assert.equal(mock.storage.has('spellbook.migrationPending'), false);
   } finally {
     await w2.stop();
   }
@@ -1255,8 +1255,8 @@ test('Phase 2.5 fails closed when staged replacement is missing and legacy recor
 
   for (const legacyState of ['missing', 'malformed', 'mismatch-id']) {
     const mock = createMockOrca();
-    mock.storage.set('atlas.customIndex', [collidingId]);
-    mock.storage.set(`atlas.custom.${collidingId}`, {
+    mock.storage.set('spellbook.customIndex', [collidingId]);
+    mock.storage.set(`spellbook.custom.${collidingId}`, {
       id: collidingId,
       title: 'Original',
       prompt: 'Legitimate body',
@@ -1264,31 +1264,31 @@ test('Phase 2.5 fails closed when staged replacement is missing and legacy recor
       sourceId: 'custom',
       origin: 'custom',
     });
-    mock.storage.set('atlas.favorites', [collidingId]);
+    mock.storage.set('spellbook.favorites', [collidingId]);
 
     const origSet = mock.orca.storage.set;
     mock.orca.storage.set = async (k, v) => {
-      if (k === 'atlas.favorites') throw new Error('phase4_fav_fault');
+      if (k === 'spellbook.favorites') throw new Error('phase4_fav_fault');
       return origSet(k, v);
     };
     const w1 = await startWorker(mock.orca);
-    assert.equal((await mock.handlers.get('atlas.bootstrap')()).customStorageUnavailable, true, legacyState);
+    assert.equal((await mock.handlers.get('spellbook.bootstrap')()).customStorageUnavailable, true, legacyState);
     await w1.stop();
 
     mock.orca.storage.set = origSet;
-    mock.storage.delete(`atlas.custom.${targetId}`);
-    if (legacyState === 'missing') mock.storage.delete(`atlas.custom.${collidingId}`);
-    else if (legacyState === 'malformed') mock.storage.set(`atlas.custom.${collidingId}`, { id: collidingId, title: '', prompt: 'Corrupt' });
-    else mock.storage.set(`atlas.custom.${collidingId}`, { id: 'different-id', title: 'Other', prompt: 'Unrelated', category: 'build-code', sourceId: 'custom', origin: 'custom' });
+    mock.storage.delete(`spellbook.custom.${targetId}`);
+    if (legacyState === 'missing') mock.storage.delete(`spellbook.custom.${collidingId}`);
+    else if (legacyState === 'malformed') mock.storage.set(`spellbook.custom.${collidingId}`, { id: collidingId, title: '', prompt: 'Corrupt' });
+    else mock.storage.set(`spellbook.custom.${collidingId}`, { id: 'different-id', title: 'Other', prompt: 'Unrelated', category: 'build-code', sourceId: 'custom', origin: 'custom' });
 
     const w2 = await startWorker(mock.orca);
     try {
-      const page = await mock.handlers.get('atlas.listPromptsPage')({ source: 'custom', offset: 0, limit: 20 });
+      const page = await mock.handlers.get('spellbook.listPromptsPage')({ source: 'custom', offset: 0, limit: 20 });
       assert.equal(page.ok, false, legacyState);
       assert.equal(page.error, 'migration_recovery_failed', legacyState);
-      assert.equal(mock.storage.has('atlas.migrationPending'), true, legacyState);
+      assert.equal(mock.storage.has('spellbook.migrationPending'), true, legacyState);
       if (legacyState !== 'missing') {
-        assert.equal(mock.storage.has(`atlas.custom.${collidingId}`), true, legacyState);
+        assert.equal(mock.storage.has(`spellbook.custom.${collidingId}`), true, legacyState);
       }
     } finally {
       await w2.stop();
@@ -1300,8 +1300,8 @@ test('cleanup-only retry preserves replacement mapping and skips double-remappin
   const collidingId = 'addy-spec-driven-development';
   const targetId = `custom-${collidingId}`;
   const mock = createMockOrca();
-  mock.storage.set('atlas.customIndex', [collidingId]);
-  mock.storage.set(`atlas.custom.${collidingId}`, {
+  mock.storage.set('spellbook.customIndex', [collidingId]);
+  mock.storage.set(`spellbook.custom.${collidingId}`, {
     id: collidingId,
     title: 'Original',
     prompt: 'Legitimate body',
@@ -1309,18 +1309,18 @@ test('cleanup-only retry preserves replacement mapping and skips double-remappin
     sourceId: 'custom',
     origin: 'custom',
   });
-  mock.storage.set('atlas.favorites', [collidingId]);
-  mock.storage.set('atlas.recents', [{ id: collidingId, title: 'Legacy', action: 'copy', at: 1 }]);
+  mock.storage.set('spellbook.favorites', [collidingId]);
+  mock.storage.set('spellbook.recents', [{ id: collidingId, title: 'Legacy', action: 'copy', at: 1 }]);
 
   const origDel = mock.orca.storage.delete;
   mock.orca.storage.delete = async (k) => {
-    if (k === `atlas.custom.${collidingId}`) throw new Error('legacy_delete_fault');
+    if (k === `spellbook.custom.${collidingId}`) throw new Error('legacy_delete_fault');
     return origDel(k);
   };
   const w1 = await startWorker(mock.orca);
-  const p1 = await mock.handlers.get('atlas.listPromptsPage')({ source: 'custom', offset: 0, limit: 20 });
+  const p1 = await mock.handlers.get('spellbook.listPromptsPage')({ source: 'custom', offset: 0, limit: 20 });
   assert.equal(p1.ok, false);
-  assert.deepEqual(mock.storage.get('atlas.migrationPending'), {
+  assert.deepEqual(mock.storage.get('spellbook.migrationPending'), {
     map: { [collidingId]: targetId },
     deleteOld: [collidingId],
     remapped: true,
@@ -1330,24 +1330,24 @@ test('cleanup-only retry preserves replacement mapping and skips double-remappin
 
   // Simulate staged replacement loss before cleanup retry + new built-in usage in favorites and recents.
   mock.orca.storage.delete = origDel;
-  mock.storage.delete(`atlas.custom.${targetId}`);
-  mock.storage.set('atlas.favorites', [collidingId, targetId]);
-  mock.storage.set('atlas.recents', [
+  mock.storage.delete(`spellbook.custom.${targetId}`);
+  mock.storage.set('spellbook.favorites', [collidingId, targetId]);
+  mock.storage.set('spellbook.recents', [
     { id: collidingId, title: 'Built-in', action: 'copy', at: 500 },
     { id: targetId, title: 'Legacy', action: 'copy', at: 1 },
   ]);
 
   const w2 = await startWorker(mock.orca);
   try {
-    const b2 = await mock.handlers.get('atlas.bootstrap')();
+    const b2 = await mock.handlers.get('spellbook.bootstrap')();
     assert.equal(b2.customStorageUnavailable, false);
     assert.equal(b2.customTotal, 1);
     assert.equal(b2.customPrompts[0].prompt, 'Legitimate body');
     assert.deepEqual(b2.favorites, [collidingId, targetId]);
     assert.ok(b2.recents.some((r) => r.id === collidingId && r.title === 'Built-in'));
     assert.ok(b2.recents.some((r) => r.id === targetId && r.title === 'Legacy'));
-    assert.equal(mock.storage.has(`atlas.custom.${collidingId}`), false);
-    assert.equal(mock.storage.has('atlas.migrationPending'), false);
+    assert.equal(mock.storage.has(`spellbook.custom.${collidingId}`), false);
+    assert.equal(mock.storage.has('spellbook.migrationPending'), false);
   } finally {
     await w2.stop();
   }
@@ -1388,13 +1388,13 @@ test('worker accepts null IPC inputs safely, filters agent status ticks accurate
 
   try {
     // Null IPC input must not throw TypeError and both aiPolishCli & aiSuggestCli default to opt-in 'off'.
-    const boot = await mock.handlers.get('atlas.bootstrap')(null);
+    const boot = await mock.handlers.get('spellbook.bootstrap')(null);
     assert.equal(boot.settings.aiPolishCli, 'off');
     assert.equal(boot.settings.aiSuggestCli, 'off');
     assert.equal(boot.detectedAiCli, 'claude');
     assert.equal(boot.capabilities.canCreateTerminal, true);
-    assert.equal((await mock.handlers.get('atlas.push')(null)).error, 'empty_prompt');
-    assert.equal((await mock.handlers.get('atlas.aiSuggest')(null)).error, 'empty_draft');
+    assert.equal((await mock.handlers.get('spellbook.push')(null)).error, 'empty_prompt');
+    assert.equal((await mock.handlers.get('spellbook.aiSuggest')(null)).error, 'empty_draft');
 
     // Unrelated workspaceListId must NOT schedule a post after debounce window elapses.
     const postsBefore = mock.posts.length;
@@ -1412,26 +1412,26 @@ test('worker accepts null IPC inputs safely, filters agent status ticks accurate
     await new Promise((r) => realSetTimeout(r, 70));
     assert.equal(mock.posts.length, postsBefore + 2);
 
-    // atlas.createTerminal creates terminal and synthesizes it into targets if not yet listed.
-    const created = await mock.handlers.get('atlas.createTerminal')({ workspaceId: 'ws-1' });
+    // spellbook.createTerminal creates terminal and synthesizes it into targets if not yet listed.
+    const created = await mock.handlers.get('spellbook.createTerminal')({ workspaceId: 'ws-1' });
     assert.equal(created.ok, true);
     assert.equal(created.terminalId, 'term-created-1');
     assert.ok(created.targets.some((t) => t.terminalId === 'term-created-1'));
-    const staleCreate = await mock.handlers.get('atlas.createTerminal')({ workspaceId: 'ws-wrong' });
+    const staleCreate = await mock.handlers.get('spellbook.createTerminal')({ workspaceId: 'ws-wrong' });
     assert.equal(staleCreate.ok, false);
     assert.equal(staleCreate.error, 'workspace_changed');
 
     // While off, aiSuggest stays disabled until Orca Settings explicitly enables 'claude'.
-    assert.equal((await mock.handlers.get('atlas.aiSuggest')({ draft: 'valid draft text', lang: 'en' })).error, 'cli_disabled');
+    assert.equal((await mock.handlers.get('spellbook.aiSuggest')({ draft: 'valid draft text', lang: 'en' })).error, 'cli_disabled');
     settingsObj.aiSuggestCli = 'claude';
 
     const titleA = BUILTIN_PROMPTS[0].title;
     const titleB = BUILTIN_PROMPTS[1].title;
 
     // Single-flight abort: second suggest cancels first (wait until first actually starts).
-    const p1 = mock.handlers.get('atlas.aiSuggest')({ draft: 'first-slow-draft', lang: 'en', expectedCli: 'claude' });
+    const p1 = mock.handlers.get('spellbook.aiSuggest')({ draft: 'first-slow-draft', lang: 'en', expectedCli: 'claude' });
     await firstStarted;
-    const p2 = mock.handlers.get('atlas.aiSuggest')({ draft: 'second-fast-draft', lang: 'en', expectedCli: 'claude', relatedTitles: [titleA] });
+    const p2 = mock.handlers.get('spellbook.aiSuggest')({ draft: 'second-fast-draft', lang: 'en', expectedCli: 'claude', relatedTitles: [titleA] });
     const [r1, r2] = await Promise.all([p1, p2]);
     assert.equal(firstAbort?.aborted, true);
     assert.equal(r1.ok, false);
@@ -1441,33 +1441,33 @@ test('worker accepts null IPC inputs safely, filters agent status ticks accurate
 
     // Identical draft + allowlisted built-in titles hits LRU cache; different built-in titles misses; force bypasses.
     const callsBefore = suggestCalls;
-    const r3 = await mock.handlers.get('atlas.aiSuggest')({ draft: 'second-fast-draft', lang: 'en', expectedCli: 'claude', relatedTitles: [titleA] });
+    const r3 = await mock.handlers.get('spellbook.aiSuggest')({ draft: 'second-fast-draft', lang: 'en', expectedCli: 'claude', relatedTitles: [titleA] });
     assert.equal(r3.ok, true);
     assert.equal(r3.cached, true);
     assert.equal(suggestCalls, callsBefore);
 
-    const r4 = await mock.handlers.get('atlas.aiSuggest')({ draft: 'second-fast-draft', lang: 'en', expectedCli: 'claude', relatedTitles: [titleB] });
+    const r4 = await mock.handlers.get('spellbook.aiSuggest')({ draft: 'second-fast-draft', lang: 'en', expectedCli: 'claude', relatedTitles: [titleB] });
     assert.equal(r4.ok, true);
     assert.equal(r4.cached, false);
     assert.equal(suggestCalls, callsBefore + 1);
 
-    const r5 = await mock.handlers.get('atlas.aiSuggest')({ draft: 'second-fast-draft', lang: 'en', expectedCli: 'claude', relatedTitles: [titleB], force: true });
+    const r5 = await mock.handlers.get('spellbook.aiSuggest')({ draft: 'second-fast-draft', lang: 'en', expectedCli: 'claude', relatedTitles: [titleB], force: true });
     assert.equal(r5.ok, true);
     assert.equal(r5.cached, false);
     assert.equal(suggestCalls, callsBefore + 2);
 
     // Non-built-in titles sent over direct IPC are stripped strictly by worker allowlist.
-    await mock.handlers.get('atlas.aiSuggest')({ draft: 'private title test', lang: 'en', expectedCli: 'claude', relatedTitles: ['PRIVATE_PACK_TITLE', titleA] });
+    await mock.handlers.get('spellbook.aiSuggest')({ draft: 'private title test', lang: 'en', expectedCli: 'claude', relatedTitles: ['PRIVATE_PACK_TITLE', titleA] });
     assert.equal(receivedTitles.at(-1).includes('PRIVATE_PACK_TITLE'), false);
 
     // Raw draft length > MAX_SUGGEST_DRAFT_CHARS is rejected even when trimmed length is smaller.
     const padded = `${' '.repeat(3_995)}hello world`;
     assert.ok(padded.length > MAX_SUGGEST_DRAFT_CHARS);
-    assert.equal((await mock.handlers.get('atlas.aiSuggest')({ draft: padded, lang: 'en' })).error, 'draft_too_long');
+    assert.equal((await mock.handlers.get('spellbook.aiSuggest')({ draft: padded, lang: 'en' })).error, 'draft_too_long');
 
     // Setting aiSuggestCli back to 'off' disables aiSuggest again.
     settingsObj.aiSuggestCli = 'off';
-    const disabled = await mock.handlers.get('atlas.aiSuggest')({ draft: 'another draft here', lang: 'en' });
+    const disabled = await mock.handlers.get('spellbook.aiSuggest')({ draft: 'another draft here', lang: 'en' });
     assert.equal(disabled.ok, false);
     assert.equal(disabled.error, 'cli_disabled');
   } finally {
@@ -1532,22 +1532,22 @@ test('Gate 6 hardening: CLI args, static system prompt, settings fail-closed, cr
     },
   });
   try {
-    const boot = await mock.handlers.get('atlas.bootstrap')({});
+    const boot = await mock.handlers.get('spellbook.bootstrap')({});
     assert.equal(boot.settings.aiPolishCli, 'off');
-    assert.equal((await mock.handlers.get('atlas.aiSuggest')({ draft: 'valid draft text', lang: 'en' })).error, 'cli_disabled');
+    assert.equal((await mock.handlers.get('spellbook.aiSuggest')({ draft: 'valid draft text', lang: 'en' })).error, 'cli_disabled');
 
     // Enabled externally, then settings.get throws -> fails closed.
     settingsObj.aiSuggestCli = 'claude';
     fakeNow += 10_000;
     settingsGetThrows = true;
-    const failedLive = await mock.handlers.get('atlas.aiSuggest')({ draft: 'must fail closed', lang: 'en', expectedCli: 'claude' });
+    const failedLive = await mock.handlers.get('spellbook.aiSuggest')({ draft: 'must fail closed', lang: 'en', expectedCli: 'claude' });
     assert.equal(failedLive.ok, false);
     assert.equal(failedLive.error, 'settings_read_failed');
     assert.equal(slowSuggestAbort, null);
 
     // Recover and verify external onDidChange switching to 'off' aborts active in-flight suggest immediately.
     settingsGetThrows = false;
-    const pSlow = mock.handlers.get('atlas.aiSuggest')({ draft: 'stay running long', lang: 'en', expectedCli: 'claude' });
+    const pSlow = mock.handlers.get('spellbook.aiSuggest')({ draft: 'stay running long', lang: 'en', expectedCli: 'claude' });
     await slowStarted;
     assert.ok(slowSuggestAbort);
     settingsObj.aiSuggestCli = 'off';
@@ -1560,7 +1560,7 @@ test('Gate 6 hardening: CLI args, static system prompt, settings fail-closed, cr
     // P2 #7: panelCtx.signal aborts aiSuggest.
     settingsObj.aiSuggestCli = 'claude';
     const extAc = new AbortController();
-    const pCtx = mock.handlers.get('atlas.aiSuggest')({ draft: 'ctx abort test', lang: 'en', expectedCli: 'claude' }, { signal: extAc.signal });
+    const pCtx = mock.handlers.get('spellbook.aiSuggest')({ draft: 'ctx abort test', lang: 'en', expectedCli: 'claude' }, { signal: extAc.signal });
     await Promise.resolve();
     extAc.abort();
     assert.equal((await pCtx).ok, false);
@@ -1568,7 +1568,7 @@ test('Gate 6 hardening: CLI args, static system prompt, settings fail-closed, cr
     // P2 #6: stop() settles promptly even if settings.get hangs forever.
     fakeNow += 10_000;
     holdSettingsGet = new Promise(() => {});
-    const pHanging = mock.handlers.get('atlas.aiSuggest')({ draft: 'hang on settings', lang: 'en', expectedCli: 'claude' });
+    const pHanging = mock.handlers.get('spellbook.aiSuggest')({ draft: 'hang on settings', lang: 'en', expectedCli: 'claude' });
     await worker.stop();
     const hangRes = await pHanging;
     assert.equal(hangRes.ok, false);
@@ -1599,7 +1599,7 @@ test('Gate 6 hardening: CLI args, static system prompt, settings fail-closed, cr
         wsMock.setWorkspace('ws-2');
         wsMock.events.get('workspace.changed')({ context: { workspaceId: 'ws-2', displayName: 'other-repo', branch: 'feat', terminals: [] } });
       } else {
-        wsMock.events.get('workspace.changed')({ context: { workspaceId: 'ws-1', displayName: 'demo-repo', branch: 'main', terminals: [{ id: 'term-created-1', title: 'Prompt Atlas' }] } });
+        wsMock.events.get('workspace.changed')({ context: { workspaceId: 'ws-1', displayName: 'demo-repo', branch: 'main', terminals: [{ id: 'term-created-1', title: 'Spellbook' }] } });
       }
       return { terminalId: 'term-created-1' };
     }
@@ -1607,26 +1607,26 @@ test('Gate 6 hardening: CLI args, static system prompt, settings fail-closed, cr
   };
   const wsWorker = await startWorker(wsMock.orca, { notifyMs: 500 });
   try {
-    await wsMock.handlers.get('atlas.bootstrap')({});
-    const sameWsRes = await wsMock.handlers.get('atlas.createTerminal')({ workspaceId: 'ws-1' });
+    await wsMock.handlers.get('spellbook.bootstrap')({});
+    const sameWsRes = await wsMock.handlers.get('spellbook.createTerminal')({ workspaceId: 'ws-1' });
     assert.equal(sameWsRes.ok, true);
     assert.equal(focusCalls, 1);
 
     failFocus = true;
-    const focusFailRes = await wsMock.handlers.get('atlas.createTerminal')({ workspaceId: 'ws-1' });
+    const focusFailRes = await wsMock.handlers.get('spellbook.createTerminal')({ workspaceId: 'ws-1' });
     assert.equal(focusFailRes.ok, false);
     assert.equal(focusFailRes.error, 'focus_failed');
     failFocus = false;
 
     closeDuringFocus = true;
-    const closedRes = await wsMock.handlers.get('atlas.createTerminal')({ workspaceId: 'ws-1' });
+    const closedRes = await wsMock.handlers.get('spellbook.createTerminal')({ workspaceId: 'ws-1' });
     assert.equal(closedRes.ok, false);
     assert.equal(closedRes.error, 'targets_stale');
     closeDuringFocus = false;
 
     switchDuringCreate = true;
     focusCalls = 0;
-    const crossWsRes = await wsMock.handlers.get('atlas.createTerminal')({ workspaceId: 'ws-1' });
+    const crossWsRes = await wsMock.handlers.get('spellbook.createTerminal')({ workspaceId: 'ws-1' });
     assert.equal(crossWsRes.ok, false);
     assert.equal(crossWsRes.error, 'workspace_changed');
     assert.equal(focusCalls, 0);
@@ -1671,11 +1671,11 @@ test('Gate 6 Cycle 2: separate aiSuggestCli, settingsGen, onDidChange sync, expe
     },
   });
   try {
-    assert.equal((await mock.handlers.get('atlas.aiSuggest')({ draft: 'upgrade draft', lang: 'en' })).error, 'cli_disabled');
+    assert.equal((await mock.handlers.get('spellbook.aiSuggest')({ draft: 'upgrade draft', lang: 'en' })).error, 'cli_disabled');
     assert.equal(suggestCalls, 0);
 
     settingsObj.aiSuggestCli = 'claude';
-    const mismatch = await mock.handlers.get('atlas.aiSuggest')({ draft: 'mismatch check', lang: 'en', expectedCli: 'codex' });
+    const mismatch = await mock.handlers.get('spellbook.aiSuggest')({ draft: 'mismatch check', lang: 'en', expectedCli: 'codex' });
     assert.equal(mismatch.ok, false);
     assert.equal(mismatch.error, 'provider_mismatch');
     assert.equal(suggestCalls, 0);
@@ -1683,7 +1683,7 @@ test('Gate 6 Cycle 2: separate aiSuggestCli, settingsGen, onDidChange sync, expe
     // Delayed settings.get returning claude MUST NOT resurrect AI after newer external Off read commits.
     let releaseDelayed;
     delayedRead = new Promise((r) => { releaseDelayed = r; });
-    const staleSuggest = mock.handlers.get('atlas.aiSuggest')({ draft: 'stale read draft', lang: 'en', expectedCli: 'claude' });
+    const staleSuggest = mock.handlers.get('spellbook.aiSuggest')({ draft: 'stale read draft', lang: 'en', expectedCli: 'claude' });
     await Promise.resolve();
     delayedRead = null;
     settingsObj.aiSuggestCli = 'off';
@@ -1692,38 +1692,38 @@ test('Gate 6 Cycle 2: separate aiSuggestCli, settingsGen, onDidChange sync, expe
     await Promise.resolve();
     releaseDelayed({ settings: { aiPolishCli: 'codex', aiSuggestCli: 'claude' } });
     await staleSuggest;
-    assert.equal((await mock.handlers.get('atlas.aiSuggest')({ draft: 'must stay off', lang: 'en', expectedCli: 'claude' })).error, 'cli_disabled');
+    assert.equal((await mock.handlers.get('spellbook.aiSuggest')({ draft: 'must stay off', lang: 'en', expectedCli: 'claude' })).error, 'cli_disabled');
     assert.equal(suggestCalls, 0);
 
-    // External settings.onDidChange broadcasts atlas.settingsChanged.
+    // External settings.onDidChange broadcasts spellbook.settingsChanged.
     const postsBefore = mock.posts.length;
     settingsObj.aiSuggestCli = 'codex';
     for (const fn of settingsListeners) fn({ key: 'aiSuggestCli' });
     await Promise.resolve();
     await Promise.resolve();
     await Promise.resolve();
-    assert.ok(mock.posts.slice(postsBefore).some((p) => p.event === 'atlas.settingsChanged' && p.payload.settings.aiSuggestCli === 'codex'));
+    assert.ok(mock.posts.slice(postsBefore).some((p) => p.event === 'spellbook.settingsChanged' && p.payload.settings.aiSuggestCli === 'codex'));
 
     // Malformed settings response { ok: false } fails closed.
     returnMalformed = true;
-    const badRes = await mock.handlers.get('atlas.aiSuggest')({ draft: 'malformed check', lang: 'en', expectedCli: 'codex' });
+    const badRes = await mock.handlers.get('spellbook.aiSuggest')({ draft: 'malformed check', lang: 'en', expectedCli: 'codex' });
     assert.equal(badRes.ok, false);
     assert.equal(badRes.error, 'settings_read_failed');
     returnMalformed = false;
     settingsObj.aiSuggestCli = 'claude';
-    const recovered = await mock.handlers.get('atlas.aiSuggest')({ draft: 'recovered check', lang: 'en', expectedCli: 'claude' });
+    const recovered = await mock.handlers.get('spellbook.aiSuggest')({ draft: 'recovered check', lang: 'en', expectedCli: 'claude' });
     assert.equal(recovered.ok, true);
 
     // aiPolishCli='off' with aiSuggestCli='codex' stays strictly disabled for Deep Polish.
     settingsObj.aiSuggestCli = 'codex';
     settingsObj.aiPolishCli = 'off';
-    const noInheritPolish = await mock.handlers.get('atlas.aiPolish')({ draft: 'manual polish attempt', lang: 'en' });
+    const noInheritPolish = await mock.handlers.get('spellbook.aiPolish')({ draft: 'manual polish attempt', lang: 'en' });
     assert.equal(noInheritPolish.ok, false);
     assert.equal(noInheritPolish.error, 'cli_disabled');
 
     // handleCreateTerminal rejects missing workspaceId.
     const hostCallsBefore = mock.calls.length;
-    const noWsCreate = await mock.handlers.get('atlas.createTerminal')({});
+    const noWsCreate = await mock.handlers.get('spellbook.createTerminal')({});
     assert.equal(noWsCreate.ok, false);
     assert.equal(noWsCreate.error, 'workspace_changed');
     assert.equal(mock.calls.slice(hostCallsBefore).some((c) => c.method === 'terminal.create' || c.method === 'terminal.focus'), false);
@@ -1740,7 +1740,7 @@ test('Gate 6 Cycle 2: separate aiSuggestCli, settingsGen, onDidChange sync, expe
       aiSuggestFn: async () => { protoProviderCalls++; return { ok: true, cli: 'claude', suggestions: [{ id: 'ai-0', label: 'X', suffix: ' y', isAi: true, isStarter: false, lang: 'en' }] }; },
     });
     try {
-      const protoRes = await protoMock.handlers.get('atlas.aiSuggest')({ draft: 'inherited prop test', lang: 'en' });
+      const protoRes = await protoMock.handlers.get('spellbook.aiSuggest')({ draft: 'inherited prop test', lang: 'en' });
       assert.equal(protoRes.ok, false);
       assert.equal(protoRes.error, 'settings_read_failed');
       assert.equal(protoProviderCalls, 0);
@@ -1754,7 +1754,7 @@ test('Gate 6 Cycle 2: separate aiSuggestCli, settingsGen, onDidChange sync, expe
     freshBadMock.orca.host.call = async (method, params) => (method === 'settings.get' ? { settings: null } : freshOrigCall(method, params));
     const freshBadWorker = await startWorker(freshBadMock.orca, { detectCliFn: () => 'claude' });
     try {
-      const b = await freshBadMock.handlers.get('atlas.bootstrap')({});
+      const b = await freshBadMock.handlers.get('spellbook.bootstrap')({});
       assert.equal(b.settings.aiSuggestCli, 'off');
       assert.equal(b.settings.aiPolishCli, 'off');
     } finally {
@@ -1763,7 +1763,7 @@ test('Gate 6 Cycle 2: separate aiSuggestCli, settingsGen, onDidChange sync, expe
 
     // stop() settles immediately even when bootstrap is queued behind hanging settings.get.
     hangSettings = true;
-    const bootHang = mock.handlers.get('atlas.bootstrap')({});
+    const bootHang = mock.handlers.get('spellbook.bootstrap')({});
     await worker.stop();
     await bootHang;
   } finally {
@@ -1829,26 +1829,26 @@ test('Gate 6 read-only Orca settings: no settings.set/setAiMode/holdOptOut, onDi
 
   try {
     // Dual-writer IPC handlers and worker exports must be completely absent.
-    assert.equal(mock.handlers.has('atlas.setAiMode'), false);
-    assert.equal(mock.handlers.has('atlas.holdOptOut'), false);
-    assert.equal(mock.handlers.has('atlas.releaseOptOut'), false);
+    assert.equal(mock.handlers.has('spellbook.setAiMode'), false);
+    assert.equal(mock.handlers.has('spellbook.holdOptOut'), false);
+    assert.equal(mock.handlers.has('spellbook.releaseOptOut'), false);
     assert.equal(worker.setAiMode, undefined);
 
     // Explicit failure envelope fails closed with 0 provider calls and bootstrap returns settingsGen: -1.
     hostGet = async () => ({ ok: false, error: 'unavailable', settings: { aiSuggestCli: 'codex', aiPolishCli: 'claude' } });
-    assert.equal((await mock.handlers.get('atlas.aiSuggest')({ draft: 'should block', expectedCli: 'codex' })).error, 'settings_read_failed');
-    assert.equal((await mock.handlers.get('atlas.aiPolish')({ draft: 'should block', expectedCli: 'claude' })).error, 'settings_read_failed');
+    assert.equal((await mock.handlers.get('spellbook.aiSuggest')({ draft: 'should block', expectedCli: 'codex' })).error, 'settings_read_failed');
+    assert.equal((await mock.handlers.get('spellbook.aiPolish')({ draft: 'should block', expectedCli: 'claude' })).error, 'settings_read_failed');
     assert.equal(providerCalls, 0);
-    assert.equal((await mock.handlers.get('atlas.bootstrap')({ forceSettings: true })).settingsGen, -1);
+    assert.equal((await mock.handlers.get('spellbook.bootstrap')({ forceSettings: true })).settingsGen, -1);
 
     // Malformed { ok: 'false' } fails closed with 0 provider calls.
     hostGet = async () => ({ ok: 'false', settings: { aiSuggestCli: 'codex', aiPolishCli: 'claude' } });
-    assert.equal((await mock.handlers.get('atlas.aiSuggest')({ draft: 'bad ok flag', expectedCli: 'codex' })).error, 'settings_read_failed');
+    assert.equal((await mock.handlers.get('spellbook.aiSuggest')({ draft: 'bad ok flag', expectedCli: 'codex' })).error, 'settings_read_failed');
     assert.equal(providerCalls, 0);
 
     // Missing/null/empty/numeric/bogus expectedCli reject with provider_mismatch.
     hostGet = async () => ({ settings: { ...store } });
-    for (const handler of ['atlas.aiSuggest', 'atlas.aiPolish']) {
+    for (const handler of ['spellbook.aiSuggest', 'spellbook.aiPolish']) {
       for (const bad of [undefined, null, '', 42, 'bogus']) {
         const res = await mock.handlers.get(handler)({ draft: 'expectedCli check', expectedCli: bad });
         assert.equal(res.ok, false);
@@ -1857,7 +1857,7 @@ test('Gate 6 read-only Orca settings: no settings.set/setAiMode/holdOptOut, onDi
     }
 
     // Changing ONLY aiPolishCli during active aiSuggest does NOT abort active suggest.
-    const activeSug = mock.handlers.get('atlas.aiSuggest')({ draft: 'active codex suggest', expectedCli: 'codex' });
+    const activeSug = mock.handlers.get('spellbook.aiSuggest')({ draft: 'active codex suggest', expectedCli: 'codex' });
     await startedPromise;
     store.aiPolishCli = 'off';
     for (const fn of onChangeListeners) fn({ key: 'aiPolishCli' });
@@ -1876,9 +1876,9 @@ test('Gate 6 read-only Orca settings: no settings.set/setAiMode/holdOptOut, onDi
       if (readRound === 1) return new Promise((r) => { releaseRead1 = () => r({ settings: { aiSuggestCli: 'codex', aiPolishCli: 'claude' } }); });
       return { settings: { aiSuggestCli: 'off', aiPolishCli: 'claude' } };
     };
-    const staleSug = mock.handlers.get('atlas.aiSuggest')({ draft: 'should not send', expectedCli: 'codex' });
+    const staleSug = mock.handlers.get('spellbook.aiSuggest')({ draft: 'should not send', expectedCli: 'codex' });
     await pause();
-    const newerPolish = await mock.handlers.get('atlas.aiPolish')({ draft: 'polish read off', expectedCli: 'claude' });
+    const newerPolish = await mock.handlers.get('spellbook.aiPolish')({ draft: 'polish read off', expectedCli: 'claude' });
     assert.equal(newerPolish.ok, true);
     releaseRead1();
     const staleSugRes = await staleSug;
@@ -1895,11 +1895,11 @@ test('Gate 6 read-only Orca settings: no settings.set/setAiMode/holdOptOut, onDi
     postShouldThrow = true;
     for (const fn of onChangeListeners) fn({ key: 'theme' });
     await pause();
-    assert.equal(mock.posts.slice(postsBeforeThrow).some((p) => p.event === 'atlas.settingsChanged' && p.payload.settings.theme === 'dark'), false);
+    assert.equal(mock.posts.slice(postsBeforeThrow).some((p) => p.event === 'spellbook.settingsChanged' && p.payload.settings.theme === 'dark'), false);
     postShouldThrow = false;
-    await mock.handlers.get('atlas.bootstrap')({ forceSettings: true });
+    await mock.handlers.get('spellbook.bootstrap')({ forceSettings: true });
     await pause();
-    assert.equal(mock.posts.slice(postsBeforeThrow).some((p) => p.event === 'atlas.settingsChanged' && p.payload.settings.theme === 'dark'), true);
+    assert.equal(mock.posts.slice(postsBeforeThrow).some((p) => p.event === 'spellbook.settingsChanged' && p.payload.settings.theme === 'dark'), true);
 
     // Bootstrap reconciles secondary customPackPath changes mid-flight.
     store.customPackPath = new URL('../package.json', import.meta.url).pathname;
@@ -1910,7 +1910,7 @@ test('Gate 6 read-only Orca settings: no settings.set/setAiMode/holdOptOut, onDi
       if (bootCount === 1) return new Promise((r) => { releaseWs = () => r({ workspaceId: 'ws-1', displayName: 'demo-repo', branch: 'main', terminals: [] }); });
       return Promise.resolve({ workspaceId: 'ws-1', displayName: 'demo-repo', branch: 'main', terminals: [] });
     };
-    const bootP = mock.handlers.get('atlas.bootstrap')({ forceSettings: true });
+    const bootP = mock.handlers.get('spellbook.bootstrap')({ forceSettings: true });
     await new Promise((r) => realSetTimeout(r, 15));
     store.customPackPath = '';
     for (const fn of onChangeListeners) fn({ key: 'customPackPath' });
@@ -1932,7 +1932,7 @@ test('Gate 6 read-only Orca settings: no settings.set/setAiMode/holdOptOut, onDi
     const errStorageMock = createMockOrca();
     errStorageMock.orca.storage = {
       async get(k) {
-        if (k === 'atlas.customIndex') return { ok: false, error: 'disk_io_error' };
+        if (k === 'spellbook.customIndex') return { ok: false, error: 'disk_io_error' };
         return null;
       },
       async set() {},
@@ -1940,7 +1940,7 @@ test('Gate 6 read-only Orca settings: no settings.set/setAiMode/holdOptOut, onDi
     };
     const wErr = await startWorker(errStorageMock.orca);
     try {
-      const saveRes = await errStorageMock.handlers.get('atlas.saveCustomPrompt')({
+      const saveRes = await errStorageMock.handlers.get('spellbook.saveCustomPrompt')({
         title: 'Blocked',
         category: 'build-code',
         prompt: 'hello',
@@ -1955,7 +1955,7 @@ test('Gate 6 read-only Orca settings: no settings.set/setAiMode/holdOptOut, onDi
 
 test('Gate 6 target/workspace safety: post-commit Off, agent exit, ambiguity/truncation, mandatory bindings, unverified agents.list, malformed envelopes, cache gen guard, pack warnings & revision', async () => {
   const pause = () => new Promise((r) => setImmediate(r));
-  const ctxA = { panel: { id: 'panel-A', surface: 'editor', contributionId: 'prompt-atlas' } };
+  const ctxA = { panel: { id: 'panel-A', surface: 'editor', contributionId: 'spellbook' } };
 
   // Post-commit Off aborts provider dispatch in both orders.
   for (const order of ['suggest-first', 'polish-first']) {
@@ -1976,11 +1976,11 @@ test('Gate 6 target/workspace safety: post-commit Off, agent exit, ambiguity/tru
       let n = 0;
       getImpl = () => new Promise((r) => { if (++n === 1) releaseA = r; else releaseB = r; });
       const first = order === 'suggest-first'
-        ? mock.handlers.get('atlas.aiSuggest')({ draft: 'first private', expectedCli: 'codex' })
-        : mock.handlers.get('atlas.aiPolish')({ draft: 'first private', expectedCli: 'claude' });
+        ? mock.handlers.get('spellbook.aiSuggest')({ draft: 'first private', expectedCli: 'codex' })
+        : mock.handlers.get('spellbook.aiPolish')({ draft: 'first private', expectedCli: 'claude' });
       const second = order === 'suggest-first'
-        ? mock.handlers.get('atlas.aiPolish')({ draft: 'second check', expectedCli: 'claude' })
-        : mock.handlers.get('atlas.aiSuggest')({ draft: 'second check', expectedCli: 'codex' });
+        ? mock.handlers.get('spellbook.aiPolish')({ draft: 'second check', expectedCli: 'claude' })
+        : mock.handlers.get('spellbook.aiSuggest')({ draft: 'second check', expectedCli: 'codex' });
       await pause();
       releaseA({ settings: { ...store } });
       store.aiSuggestCli = 'off';
@@ -2031,14 +2031,14 @@ test('Gate 6 target/workspace safety: post-commit Off, agent exit, ambiguity/tru
       aiPolishFn: async (_d, o) => { seenStyles.push(['polish', o.style]); return { ok: true, cli: 'claude', text: 'ok' }; },
     });
     try {
-      await mock.handlers.get('atlas.bootstrap')({ forceSettings: true });
+      await mock.handlers.get('spellbook.bootstrap')({ forceSettings: true });
       for (const mode of ['suggest', 'polish']) {
         store.defaultStyle = 'claude-xml';
-        await mock.handlers.get('atlas.bootstrap')({ forceSettings: true });
+        await mock.handlers.get('spellbook.bootstrap')({ forceSettings: true });
         holdFirst = true;
         const reqP = mode === 'suggest'
-          ? mock.handlers.get('atlas.aiSuggest')({ draft: `style fresh ${mode}`, expectedCli: 'codex' })
-          : mock.handlers.get('atlas.aiPolish')({ draft: `style fresh ${mode}`, expectedCli: 'claude' });
+          ? mock.handlers.get('spellbook.aiSuggest')({ draft: `style fresh ${mode}`, expectedCli: 'codex' })
+          : mock.handlers.get('spellbook.aiPolish')({ draft: `style fresh ${mode}`, expectedCli: 'claude' });
         await pause();
         store.defaultStyle = 'matt-grill';
         store[mode === 'suggest' ? 'aiPolishCli' : 'aiSuggestCli'] = 'off';
@@ -2076,11 +2076,11 @@ test('Gate 6 target/workspace safety: post-commit Off, agent exit, ambiguity/tru
     });
     const w = await startWorker(mock.orca, { notifyMs: 200 });
     try {
-      const blocked = await mock.handlers.get('atlas.push')({ text: 'line one\nline two', terminalId: 'term-sh', workspaceId: 'ws-1', expectedIsAgent: true });
+      const blocked = await mock.handlers.get('spellbook.push')({ text: 'line one\nline two', terminalId: 'term-sh', workspaceId: 'ws-1', expectedIsAgent: true });
       assert.equal(blocked.error, 'targets_stale');
       assert.equal(mock.calls.filter((c) => c.method === 'terminal.sendText').length, 0);
       mock.setFocusOverride(null);
-      const safe = await mock.handlers.get('atlas.push')({ text: 'line one\nline two', terminalId: 'term-sh', workspaceId: 'ws-1', expectedIsAgent: false });
+      const safe = await mock.handlers.get('spellbook.push')({ text: 'line one\nline two', terminalId: 'term-sh', workspaceId: 'ws-1', expectedIsAgent: false });
       assert.equal(safe.ok, true);
       assert.equal(safe.mode, 'single-line');
       const sent = mock.calls.filter((c) => c.method === 'terminal.sendText');
@@ -2135,43 +2135,43 @@ test('Gate 6 target/workspace safety: post-commit Off, agent exit, ambiguity/tru
     };
     const w = await startWorker(mock.orca);
     try {
-      assert.equal((await mock.handlers.get('atlas.push')({ text: 'hi', terminalId: 't1', expectedIsAgent: false, enter: true })).error, 'invalid_workspace_id');
-      assert.equal((await mock.handlers.get('atlas.push')({ text: 'hi', terminalId: 't1', workspaceId: 'ws-1', enter: true })).error, 'invalid_target_kind');
-      assert.equal((await mock.handlers.get('atlas.push')({ text: 'hi', terminalId: 't1', workspaceId: 'ws-1', expectedIsAgent: 'true', enter: true })).error, 'invalid_target_kind');
+      assert.equal((await mock.handlers.get('spellbook.push')({ text: 'hi', terminalId: 't1', expectedIsAgent: false, enter: true })).error, 'invalid_workspace_id');
+      assert.equal((await mock.handlers.get('spellbook.push')({ text: 'hi', terminalId: 't1', workspaceId: 'ws-1', enter: true })).error, 'invalid_target_kind');
+      assert.equal((await mock.handlers.get('spellbook.push')({ text: 'hi', terminalId: 't1', workspaceId: 'ws-1', expectedIsAgent: 'true', enter: true })).error, 'invalid_target_kind');
 
       for (const mode of ['throw', 'err-envelope', 'malformed', 'malformed-null-row', 'malformed-empty-row', 'malformed-num-id', 'truncated-empty']) {
         agentsMode = mode;
-        const r = await mock.handlers.get('atlas.push')({ text: 'demo', enter: true, terminalId: 't1', workspaceId: 'ws-1', expectedIsAgent: false }, ctxA);
+        const r = await mock.handlers.get('spellbook.push')({ text: 'demo', enter: true, terminalId: 't1', workspaceId: 'ws-1', expectedIsAgent: false }, ctxA);
         assert.equal(r.error, 'target_kind_unverified', `agentsMode=${mode}`);
       }
       agentsMode = 'valid-null-tid';
-      assert.equal((await mock.handlers.get('atlas.push')({ text: 'demo', enter: true, terminalId: 't1', workspaceId: 'ws-1', expectedIsAgent: false }, ctxA)).ok, true);
+      assert.equal((await mock.handlers.get('spellbook.push')({ text: 'demo', enter: true, terminalId: 't1', workspaceId: 'ws-1', expectedIsAgent: false }, ctxA)).ok, true);
       agentsMode = 'truncated-with-agent';
-      assert.equal((await mock.handlers.get('atlas.push')({ text: 'demo', enter: true, terminalId: 't1', workspaceId: 'ws-1', expectedIsAgent: false }, ctxA)).error, 'target_kind_unverified');
-      assert.equal((await mock.handlers.get('atlas.push')({ text: 'demo', enter: true, terminalId: 'agent-1', workspaceId: 'ws-1', expectedIsAgent: true }, ctxA)).ok, true);
+      assert.equal((await mock.handlers.get('spellbook.push')({ text: 'demo', enter: true, terminalId: 't1', workspaceId: 'ws-1', expectedIsAgent: false }, ctxA)).error, 'target_kind_unverified');
+      assert.equal((await mock.handlers.get('spellbook.push')({ text: 'demo', enter: true, terminalId: 'agent-1', workspaceId: 'ws-1', expectedIsAgent: true }, ctxA)).ok, true);
       agentsMode = 'wrong-ws';
-      assert.equal((await mock.handlers.get('atlas.push')({ text: 'demo', enter: true, terminalId: 't2', workspaceId: 'ws-1', expectedIsAgent: true }, ctxA)).error, 'target_not_found');
+      assert.equal((await mock.handlers.get('spellbook.push')({ text: 'demo', enter: true, terminalId: 't2', workspaceId: 'ws-1', expectedIsAgent: true }, ctxA)).error, 'target_not_found');
 
       agentsMode = 'ok';
       ctxMode = 'fallback';
-      assert.equal((await mock.handlers.get('atlas.push')({ text: 'demo', enter: true, terminalId: 't1', workspaceId: 'ws-1', expectedIsAgent: false }, ctxA)).ok, true);
+      assert.equal((await mock.handlers.get('spellbook.push')({ text: 'demo', enter: true, terminalId: 't1', workspaceId: 'ws-1', expectedIsAgent: false }, ctxA)).ok, true);
       ctxMode = 'explicit';
       wsMode = 'failed';
-      assert.equal((await mock.handlers.get('atlas.push')({ text: 'demo', enter: true, terminalId: 't1', workspaceId: 'ws-1', expectedIsAgent: false }, ctxA)).error, 'target_kind_unverified');
+      assert.equal((await mock.handlers.get('spellbook.push')({ text: 'demo', enter: true, terminalId: 't1', workspaceId: 'ws-1', expectedIsAgent: false }, ctxA)).error, 'target_kind_unverified');
       wsMode = 'bad-trunc';
-      assert.equal((await mock.handlers.get('atlas.push')({ text: 'demo', enter: true, terminalId: 't1', workspaceId: 'ws-1', expectedIsAgent: false }, ctxA)).error, 'target_kind_unverified');
+      assert.equal((await mock.handlers.get('spellbook.push')({ text: 'demo', enter: true, terminalId: 't1', workspaceId: 'ws-1', expectedIsAgent: false }, ctxA)).error, 'target_kind_unverified');
       wsMode = 'ok';
       ctxMode = 'err-envelope';
-      assert.equal((await mock.handlers.get('atlas.push')({ text: 'demo', enter: true, terminalId: 't1', workspaceId: 'ws-1', expectedIsAgent: false }, ctxA)).ok, false);
+      assert.equal((await mock.handlers.get('spellbook.push')({ text: 'demo', enter: true, terminalId: 't1', workspaceId: 'ws-1', expectedIsAgent: false }, ctxA)).ok, false);
       ctxMode = 'explicit';
       termMode = 'failed';
-      assert.equal((await mock.handlers.get('atlas.push')({ text: 'demo', enter: true, terminalId: 't1', workspaceId: 'ws-1', expectedIsAgent: false }, ctxA)).error, 'target_kind_unverified');
+      assert.equal((await mock.handlers.get('spellbook.push')({ text: 'demo', enter: true, terminalId: 't1', workspaceId: 'ws-1', expectedIsAgent: false }, ctxA)).error, 'target_kind_unverified');
       termMode = 'ok';
       ctxMode = 'ambiguous';
       wsMode = 'ambiguous';
-      assert.equal((await mock.handlers.get('atlas.launchAgent')({ text: 'ambiguous' })).error, 'no_workspace');
+      assert.equal((await mock.handlers.get('spellbook.launchAgent')({ text: 'ambiguous' })).error, 'no_workspace');
       wsMode = 'truncated';
-      assert.equal((await mock.handlers.get('atlas.launchAgent')({ text: 'truncated' })).error, 'no_workspace');
+      assert.equal((await mock.handlers.get('spellbook.launchAgent')({ text: 'truncated' })).error, 'no_workspace');
       assert.equal(sends.length, 3);
     } finally {
       await w.stop();
@@ -2204,13 +2204,13 @@ test('Gate 6 target/workspace safety: post-commit Off, agent exit, ambiguity/tru
     };
     const w = await startWorker(mock.orca, { notifyMs: 500 });
     try {
-      const firstTargets = mock.handlers.get('atlas.targets')();
+      const firstTargets = mock.handlers.get('spellbook.targets')();
       await pause();
       ctxMode = 'no-id';
       mock.events.get('workspace.changed')({ context: { displayName: 'repo', branch: 'main', terminals: [{ id: 'term-A', title: 'zsh' }] } });
       releaseFirstList();
       assert.equal((await firstTargets).stale, true);
-      assert.equal((await mock.handlers.get('atlas.launchAgent')({ text: 'draft after change' })).error, 'no_workspace');
+      assert.equal((await mock.handlers.get('spellbook.launchAgent')({ text: 'draft after change' })).error, 'no_workspace');
       assert.equal(listCalls, 2);
     } finally {
       await w.stop();
@@ -2219,14 +2219,14 @@ test('Gate 6 target/workspace safety: post-commit Off, agent exit, ambiguity/tru
 
   // listPromptsPage(pack) warnings and bootstrap packRevision parity.
   {
-    const dir = await mkdtemp(join(tmpdir(), 'atlas-pack-warn-'));
+    const dir = await mkdtemp(join(tmpdir(), 'spellbook-pack-warn-'));
     const packFile = join(dir, 'pack.json');
     await writeFile(packFile, JSON.stringify([{ id: 'valid-one', title: 'Valid One', prompt: 'Hello' }, { bad: true }]), 'utf8');
     const mock = createMockOrca({ settings: { customPackPath: packFile } });
     const w = await startWorker(mock.orca);
     try {
-      const boot = await mock.handlers.get('atlas.bootstrap')({ forceSettings: true });
-      const page = await mock.handlers.get('atlas.listPromptsPage')({ source: 'pack', offset: 0, limit: 20 });
+      const boot = await mock.handlers.get('spellbook.bootstrap')({ forceSettings: true });
+      const page = await mock.handlers.get('spellbook.listPromptsPage')({ source: 'pack', offset: 0, limit: 20 });
       assert.equal(page.ok, true);
       assert.equal(page.items.length, 1);
       assert.ok(Array.isArray(page.warnings) && page.warnings.length >= 1);
@@ -2284,7 +2284,7 @@ test('parseGhostSuggestionsJson preserves embedded fences, fixes English sentenc
   assert.equal(shortRes.ok, false);
   assert.equal(shortRes.error, 'draft_too_short');
 
-  const tmp = await mkdtemp(join(tmpdir(), 'atlas-bin-'));
+  const tmp = await mkdtemp(join(tmpdir(), 'spellbook-bin-'));
   try {
     const { mkdir, chmod } = await import('node:fs/promises');
     const { relative } = await import('node:path');
@@ -2326,7 +2326,7 @@ test('parseGhostSuggestionsJson preserves embedded fences, fixes English sentenc
 test('Gate 6 Cycle 19: deferred broadcast after failed onDidChange read, per-ID migration remappedIds, and contradictory host error envelopes', async () => {
   const pause = () => new Promise((r) => setImmediate(r));
 
-  // C18-P2-03: transient settings.get failure on onDidChange still replays atlas.settingsChanged on next successful read.
+  // C18-P2-03: transient settings.get failure on onDidChange still replays spellbook.settingsChanged on next successful read.
   for (const [key, nextVal] of [
     ['theme', 'dark'],
     ['defaultStyle', 'matt-grill'],
@@ -2359,17 +2359,17 @@ test('Gate 6 Cycle 19: deferred broadcast after failed onDidChange read, per-ID 
     });
     try {
       await w.bootstrap();
-      const beforePosts = mock.posts.filter((p) => p.event === 'atlas.settingsChanged').length;
+      const beforePosts = mock.posts.filter((p) => p.event === 'spellbook.settingsChanged').length;
       store[key] = nextVal;
       failGet = true;
       change({ key });
       await pause();
-      assert.equal(mock.posts.filter((p) => p.event === 'atlas.settingsChanged').length, beforePosts);
+      assert.equal(mock.posts.filter((p) => p.event === 'spellbook.settingsChanged').length, beforePosts);
       failGet = false;
       const pol = await w.aiPolish({ draft: 'recover broadcast', expectedCli: 'claude' });
       assert.equal(pol.ok, true);
       await pause();
-      const emitted = mock.posts.filter((p) => p.event === 'atlas.settingsChanged').slice(beforePosts);
+      const emitted = mock.posts.filter((p) => p.event === 'spellbook.settingsChanged').slice(beforePosts);
       assert.ok(emitted.length >= 1, `expected deferred settingsChanged broadcast for ${key}`);
       assert.equal(emitted.at(-1).payload.settings[key], nextVal, `expected updated ${key} in deferred broadcast`);
     } finally {
@@ -2384,26 +2384,26 @@ test('Gate 6 Cycle 19: deferred broadcast after failed onDidChange read, per-ID 
     const newId = 'addy-x-anti-comprehension-debt';
     const newTarget = 'custom-addy-x-anti-comprehension-debt';
     const mock = createMockOrca();
-    mock.storage.set(`atlas.custom.${oldId}`, { id: oldId, title: 'Legacy Old', prompt: 'old body', category: 'build-code' });
-    mock.storage.set(`atlas.custom.${prevTarget}`, { id: prevTarget, title: 'Legacy Old', prompt: 'old body', category: 'build-code' });
-    mock.storage.set(`atlas.custom.${newId}`, { id: newId, title: 'Private New', prompt: 'new body', category: 'build-code' });
-    mock.storage.set('atlas.customIndex', [prevTarget, newId]);
-    mock.storage.set('atlas.migrationPending', {
+    mock.storage.set(`spellbook.custom.${oldId}`, { id: oldId, title: 'Legacy Old', prompt: 'old body', category: 'build-code' });
+    mock.storage.set(`spellbook.custom.${prevTarget}`, { id: prevTarget, title: 'Legacy Old', prompt: 'old body', category: 'build-code' });
+    mock.storage.set(`spellbook.custom.${newId}`, { id: newId, title: 'Private New', prompt: 'new body', category: 'build-code' });
+    mock.storage.set('spellbook.customIndex', [prevTarget, newId]);
+    mock.storage.set('spellbook.migrationPending', {
       map: { [oldId]: prevTarget },
       deleteOld: [oldId],
       remapped: true,
     });
-    mock.storage.set('atlas.favorites', [prevTarget, oldId, newId]);
-    mock.storage.set('atlas.recents', [
+    mock.storage.set('spellbook.favorites', [prevTarget, oldId, newId]);
+    mock.storage.set('spellbook.recents', [
       { id: oldId, title: 'Built-in Old', action: 'copy', at: 1 },
       { id: newId, title: 'Private New', action: 'copy', at: 2 },
     ]);
     const w = await startWorker(mock.orca, { detectCliFn: () => null });
     try {
       const boot = await w.bootstrap();
-      assert.equal(mock.storage.has('atlas.migrationPending'), false);
-      assert.equal(mock.storage.has(`atlas.custom.${oldId}`), false);
-      assert.equal(mock.storage.has(`atlas.custom.${newId}`), false);
+      assert.equal(mock.storage.has('spellbook.migrationPending'), false);
+      assert.equal(mock.storage.has(`spellbook.custom.${oldId}`), false);
+      assert.equal(mock.storage.has(`spellbook.custom.${newId}`), false);
       assert.deepEqual(boot.customPrompts.map((p) => p.id), [prevTarget, newTarget]);
       assert.deepEqual(boot.favorites, [prevTarget, oldId, newTarget]);
       assert.ok(boot.recents.some((r) => r.id === oldId && r.title === 'Built-in Old'));
@@ -2434,25 +2434,25 @@ test('Gate 6 Cycle 19: deferred broadcast after failed onDidChange read, per-ID 
     try {
       const pushBase = { text: 'example', terminalId: 'term-shell', workspaceId: 'ws-1', expectedIsAgent: false, enter: true };
       mode = 'focus-error';
-      assert.equal((await mock.handlers.get('atlas.push')(pushBase)).error, 'focus_failed');
+      assert.equal((await mock.handlers.get('spellbook.push')(pushBase)).error, 'focus_failed');
       assert.equal(sendCalls, 0);
 
       mode = 'send-str-false';
-      const r1 = await mock.handlers.get('atlas.push')(pushBase);
+      const r1 = await mock.handlers.get('spellbook.push')(pushBase);
       assert.equal(r1.ok, false);
       assert.equal(r1.error, 'send_rejected');
 
       mode = 'send-err-envelope';
-      const r2 = await mock.handlers.get('atlas.push')(pushBase);
+      const r2 = await mock.handlers.get('spellbook.push')(pushBase);
       assert.equal(r2.ok, false);
       assert.equal(r2.error, 'send_rejected');
-      assert.equal((mock.storage.get('atlas.recents') || []).length, 0);
+      assert.equal((mock.storage.get('spellbook.recents') || []).length, 0);
 
       mode = 'launch-err';
-      assert.equal((await mock.handlers.get('atlas.launchAgent')({ text: 'hello', workspaceId: 'ws-1' })).error, 'launch_failed');
+      assert.equal((await mock.handlers.get('spellbook.launchAgent')({ text: 'hello', workspaceId: 'ws-1' })).error, 'launch_failed');
 
       mode = 'create-err';
-      assert.equal((await mock.handlers.get('atlas.createTerminal')({ workspaceId: 'ws-1' })).error, 'create_failed');
+      assert.equal((await mock.handlers.get('spellbook.createTerminal')({ workspaceId: 'ws-1' })).error, 'create_failed');
     } finally {
       await w.stop();
     }
@@ -2478,7 +2478,7 @@ test('Gate 6 Cycle 20: pendingBroadcastGen prevents stale onDidChange dedupe fro
     });
     try {
       await w.bootstrap();
-      const pre = m.posts.filter((p) => p.event === 'atlas.settingsChanged').length;
+      const pre = m.posts.filter((p) => p.event === 'spellbook.settingsChanged').length;
       store.language = 'zh-CN';
       onChange({ key: 'language' });
       for (let i = 0; i < spacing; i++) await Promise.resolve();
@@ -2490,7 +2490,7 @@ test('Gate 6 Cycle 20: pendingBroadcastGen prevents stale onDidChange dedupe fro
       const pol = await w.aiPolish({ draft: 'check recovery', expectedCli: 'claude' });
       assert.equal(pol.ok, true);
       await new Promise((r) => setImmediate(r));
-      const events = m.posts.filter((p) => p.event === 'atlas.settingsChanged').slice(pre);
+      const events = m.posts.filter((p) => p.event === 'spellbook.settingsChanged').slice(pre);
       assert.ok(events.length >= 1, `spacing=${spacing} must emit deferred settingsChanged`);
       assert.equal(events.at(-1).payload.settings.language, 'zh-CN', `spacing=${spacing} must broadcast zh-CN language`);
       assert.equal(events.at(-1).payload.settings.theme, 'dark', `spacing=${spacing} must broadcast dark theme`);
