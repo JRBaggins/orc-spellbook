@@ -210,11 +210,11 @@ export async function startWorker(
   };
   let settingsLoadedOnce = false;
   let lastKnownSafeSettings = { ...settingsCache };
-  let settingsGen = 0;
+  let settingsGen = 1;
   let suggestWriteGen = 0;
   let polishWriteGen = 0;
   let polishGen = 0;
-  let deferredSettingsBroadcast = false;
+  let pendingBroadcastGen = 0;
   let lastBroadcastSig = '';
   let settingsSeq = 0;
   let settingsReadSeq = 0;
@@ -441,7 +441,7 @@ export async function startWorker(
           const prevPolish = settingsCache.aiPolishCli;
           latestCommittedReadId = readId;
           settingsSeq++;
-          settingsCache = { ...parsed, _seq: settingsSeq };
+          settingsCache = { ...parsed, _seq: settingsSeq, _readGen: startGen };
           lastKnownSafeSettings = { ...settingsCache };
           settingsLoadedOnce = true;
           externalSettingsDirty = false;
@@ -456,7 +456,7 @@ export async function startWorker(
             parsed.aiPolishCli,
             excludeAc
           );
-          if (deferredSettingsBroadcast) {
+          if (pendingBroadcastGen > 0) {
             broadcastSettingsChanged(settingsCache);
           }
           return {
@@ -1730,9 +1730,10 @@ export async function startWorker(
   function broadcastSettingsChanged(cfg) {
     if (stopped || cfg?._readFailed || !Number.isFinite(cfg?._seq) || cfg._seq < 0) return;
     const pub = publicSettings(cfg);
+    const cfgGen = Number.isFinite(cfg._readGen) ? cfg._readGen : 0;
     const sig = `${cfg._seq}:${pub.aiSuggestCli}:${pub.aiPolishCli}:${pub.language}:${pub.theme}:${pub.defaultStyle}:${pub.pasteMode}:${pub.customPackPath}`;
     if (sig === lastBroadcastSig) {
-      deferredSettingsBroadcast = false;
+      if (cfgGen >= pendingBroadcastGen) pendingBroadcastGen = 0;
       return;
     }
     try {
@@ -1741,10 +1742,10 @@ export async function startWorker(
         settingsGen: cfg._seq,
         detectedAiCli: detectCliFn(),
       });
-      deferredSettingsBroadcast = false;
       lastBroadcastSig = sig;
+      if (cfgGen >= pendingBroadcastGen) pendingBroadcastGen = 0;
     } catch {
-      deferredSettingsBroadcast = true;
+      pendingBroadcastGen = Math.max(pendingBroadcastGen, settingsGen, cfgGen || 1);
     }
   }
 
@@ -2511,7 +2512,7 @@ export async function startWorker(
       key === 'theme' ||
       key === 'pasteMode';
     if (broadcastTouched) {
-      deferredSettingsBroadcast = true;
+      pendingBroadcastGen = settingsGen;
       readSettings(true)
         .then((fresh) => {
           if (stopped || fresh._readFailed) return;

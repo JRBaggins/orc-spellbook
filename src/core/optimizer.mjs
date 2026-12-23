@@ -242,27 +242,55 @@ function getPack(lang) {
 // Prioritize explicit humanities/Lisp-DSL cues before engineering fallbacks so Li Jigang prompts classify accurately.
 const ARTIFACT_SUFFIX_EN = '(?:parser|generator|builder|validator|formatter|serializer|deserializer|compiler|transpiler|linter|client|server|sender|receiver|service|worker|handler|script|pipeline|queue|cron|bot|scraper|crawler|engine|tool|app|application|utility|helper|mailer|exporter|importer|notifier|dispatcher|processor|automation|workflow|system|library|module|class|function|program|endpoint|webhook|middleware|database|migration|schema|cli|sdk|daemon|plugin|extension|package|api)';
 const ENGINEERING_BUILD_EN = /\b(?:implement|build|builder|code|develop|program|parser|generator|compiler|transpiler|linter|formatter|validator|serializer|deserializer|client|server|sender|receiver|scraper|crawler|sdk|cli|api|endpoint|service|worker|handler|webhook|middleware|database|migration|pipeline|script|cron|queue|schema|library|module|package|function|class|bot|daemon|plugin|extension|engine|system|tool|app|application|utility|helper|mailer|exporter|importer|notifier|dispatcher|processor|automation|workflow)\b/i;
-const ENGINEERING_BUILD_ZH = /(实现|构建|开发|编写.{0,12}(程序|脚本|工具|服务|客户端|发送|解析|生成|校验|接口|模块|系统)|解析器|生成器|编译器|校验器|格式化|客户端|服务端|发送器|转换器|处理器|抓取器|自动化|工具|应用|软件|接口|服务|脚本|定时任务|队列|中间件|数据库|迁移|模块|函数|类|程序|爬虫|插件|系统)/;
+const ENGINEERING_BUILD_ZH = /(实现|构建|开发|编写.{0,12}(程序|脚本|工具|服务|客户端|发送|解析|生成|校验|接口|模块|系统)|解析器|生成器|编译器|校验器|格式化|客户端|服务端|发送器|转换器|处理器|抓取器|自动化|工具|应用|软件|接口|服务|脚本|定时任务|队列|中间件|数据库|迁移|模块|函数|类|程序|爬虫|插件|扩展|机器人|网页|命令|包|系统)/;
 const WRITING_NOUN_GUARD_EN = '(?:blog|post|article|essay|memo|report|postmortem|retrospective|pitch|proposal|prd|slides|deck|copywriting|tweet|thread|newsletter|email|summary|outline|review|about|on|of|for|regarding|concerning|explaining|covering|describing|comparing|summarizing|introducing|into|with|from)';
 const WRITING_CODE_OBJ_EN = new RegExp(`\\b(?:write|draft|compose|author)\\s+(?:(?:a|an|the)\\s+)?(?:(?!${WRITING_NOUN_GUARD_EN}(?!-)\\b)[a-z0-9_-]+\\s+){0,2}(?:code|program|script|tool|app|application|utility|function|method|class|module|library|package|service|worker|handler|bot|cli|sdk|plugin|extension|parser|generator|builder|validator|formatter|client|server|sender|mailer|pipeline|cron|api|endpoint|webhook|middleware|migration|schema|daemon|engine|system)\\b(?!-(?:facing|ready|specific|friendly|side|centric|centered|visible|focused|approved)\\b)(?!(?:\\s+(?!(?:to|for|that|which|with|from|into|of|on|in|and|or)\\b)[a-z0-9_-]+)?(?:\\s+|-)(?:emails?|memos?|reports?|articles?|blogs?|essays?|newsletters?|summar(?:y|ies)|outlines?|repl(?:y|ies)|responses?|messages?|letters?|proposals?|pitch(?:es)?|prds?|decks?|slides?|postmortems?|retrospectives?|tweets?|threads?|reviews?|updates?|guides?)\\b)`, 'i');
 const ZH_DOC_DELIVERABLE = '(?:分析报告|调研报告|复盘报告|产品方案|演讲稿?|公众号|小红书|周报|月报|复盘|总结|汇报|邮件|文章|博客|文案|提纲|报告|推文|简历|教程|指南|笔记|手册|文档)';
-const ZH_CODE_UNIT = '(?:代码|程序|脚本|函数|方法|类|模块|接口|服务|客户端|服务端|发送器|解析器|生成器|校验器|爬虫|插件|工具|应用|命令行|定时任务|中间件|工作流|系统|\\b(?:cli|sdk|api|bot|script|tool|app|service|worker|plugin|parser|generator|builder|validator|formatter|client|server|engine|function|class|module|program|endpoint|pipeline|cron|workflow)\\b)';
-const ZH_WRITING_EXCLUDE_AFTER = '(?!\\s*(?:的)?\\s*(?:[A-Za-z0-9_+#.-]+\\s*)?(?:代码|解析|生成|发送|校验|格式化|客户端|服务端|处理|采集|爬虫|服务|接口|脚本|引擎|模块|工具|系统|程序|导出|导入|汇总|推送|自动|器|端|流程|命令行|应用|插件|\\b(?:cli|sdk|api|bot|script|tool|app|service|worker|plugin|parser|generator|builder|validator|formatter|client|server|engine|function|class|module|program|endpoint|pipeline|cron|workflow)\\b))';
-const ZH_WRITING_HEAD = new RegExp(`(?:^|[^编])(?:写|起草|撰写|润色|整理)(?:一个|一份|一篇|一封|一段|几份|几篇)?(?:(?:关于|针对|围绕|有关|介绍|讲解|说明|总结|分析|面向|给)[^，。！？\\n]{0,24}的)?[^，。！？\\n]{0,24}${ZH_DOC_DELIVERABLE}${ZH_WRITING_EXCLUDE_AFTER}`, 'i');
-const ZH_WRITING_OUTER_CLASSIFIER = new RegExp(`(?:^|[^编])(?:写|起草|撰写|润色|整理)(?:(?:一篇|一封)[^，。！？\\n]{0,36}|(?:一份|一段)(?:关于|针对|围绕|有关|介绍|讲解|说明)[^，。！？\\n]{0,32})${ZH_DOC_DELIVERABLE}${ZH_WRITING_EXCLUDE_AFTER}`, 'i');
-const ZH_META_TOPIC_SUFFIX = new RegExp(`^(?:的)?(?:(?:用法|使用|原理|规范|风格|性能|质量|重构|优化|调优|架构|设计|最佳|实践|经验|入门|进阶|排查|调试|测试|部署|运维|安全|选型|迁移|开发|接入|集成|配置|安装|升级|发布|治理|说明|参考|常见|问题)(?:的)?){0,3}(?:${ZH_DOC_DELIVERABLE}|介绍|对比|评测|分析)(?=$|[，。！？、；：,\\.!?;:\\s（(\\[【—-]|给|面向|用于分享|发给)${ZH_WRITING_EXCLUDE_AFTER}`, 'i');
-const ZH_CODE_VERB_AFTER = /^[^，。！？\n]{0,16}(?:并|来|去|用于|用来|自动)(?:生成|解析|发送|导出|导入|汇总|推送|抓取|采集|校验|转换|读取|处理|总结)/;
-const ZH_CODE_OBJ_WRITE_RE = new RegExp(`(?:写|编写|撰写)[^，。！？\\n]{0,24}?${ZH_CODE_UNIT}(?:\\s*${ZH_CODE_UNIT})?`, 'gi');
+const ZH_DOC_END_RE = new RegExp(`${ZH_DOC_DELIVERABLE}$`);
+const ZH_DOC_LEAD_RE = new RegExp(`^(?:一个|一份|一篇|一封|一段|几份|几篇)?${ZH_DOC_DELIVERABLE}(?:介绍|讲解|说明|分析|总结|探讨|分享|梳理|记录)`);
+const ZH_OUTER_DOC_WRAPPER_RE = new RegExp(`^(?:(?:一篇|一封)[^，。！？；\\n]{0,40}|(?:一份|一段)(?:关于|针对|围绕|有关|介绍|讲解|说明)[^，。！？；\\n]{0,36})${ZH_DOC_DELIVERABLE}$`);
+const ZH_CODE_EXEC_ACTOR = '(?:代码|程序|脚本|函数|方法|工具|解析器|生成器|插件|扩展|机器人|爬虫|客户端|服务端|发送器|页面|网页|组件|界面|\\b(?:javascript|js|typescript|ts|python|golang|go|rust|java|bash|shell|node(?:\\.js)?|c\\+\\+|php|ruby|sql|swift|kotlin|cli|sdk|bot|script|tool|worker|plugin|parser|generator|function)\\b)';
+const ZH_CODE_EXEC_RE = new RegExp(`${ZH_CODE_EXEC_ACTOR}[^，。！？；\\n]{0,20}?(?:(?:并|来|去|用于|用来|自动|可以|能够)?(?:生成|解析|发送|导出|导入|汇总|推送|抓取|采集|校验|转换|读取|处理|提取|渲染|写入|输出|构建|编译|展示|显示)|(?:总结|分析)(?!报告)(?=[\\u4e00-\\u9fffA-Za-z0-9]))`, 'i');
+const ZH_GEN_ARTIFACT_RE = new RegExp(`(?:写|编写|开发|实现|构建|做)[^，。！？；\\n]{0,24}(?:生成|解析|导出|发送|汇总|推送|采集|处理)[^，。！？；\\n]{0,16}${ZH_DOC_DELIVERABLE}的`);
 
-function isZhCodeObjectWrite(s) {
-  if (ZH_WRITING_OUTER_CLASSIFIER.test(s)) return false;
-  ZH_CODE_OBJ_WRITE_RE.lastIndex = 0;
-  let m;
-  while ((m = ZH_CODE_OBJ_WRITE_RE.exec(s)) !== null) {
-    const rest = s.slice(m.index + m[0].length).trim();
-    if (!ZH_META_TOPIC_SUFFIX.test(rest) || ZH_CODE_VERB_AFTER.test(rest)) return true;
+function analyzeZhWriting(s) {
+  const sentences = s.split(/[，。！？；\n]/);
+  let matchedSentence = '';
+  let verbMatch = null;
+  for (const part of sentences) {
+    const m = part.match(/(?:^|[^编])(?:写|起草|撰写|润色|整理)(.{1,120})$/);
+    if (m) {
+      matchedSentence = part;
+      verbMatch = m;
+      break;
+    }
   }
-  return false;
+  if (!verbMatch) {
+    return { isWritingHead: false, blockWritingFallback: ZH_GEN_ARTIFACT_RE.test(s) };
+  }
+  let clause = verbMatch[1].trim();
+  clause = clause.replace(/(?:\s*[（(][^）)\n]{0,40}[）)])+\s*$/g, '').trim();
+  if (!ZH_DOC_END_RE.test(clause)) {
+    clause = clause.replace(/(?:\s*(?:[-—–]+|[:：])\s*[^，。！？；\n]{0,24}|(?:给|面向|发给)[^，。！？；\n]{1,14})$/, '').trim();
+    clause = clause.replace(/(?:\s*[（(][^）)\n]{0,40}[）)])+\s*$/g, '').trim();
+  }
+  if (ZH_DOC_LEAD_RE.test(clause)) {
+    return { isWritingHead: true, blockWritingFallback: false };
+  }
+  if (!ZH_DOC_END_RE.test(clause)) {
+    return { isWritingHead: false, blockWritingFallback: true };
+  }
+  if (ZH_OUTER_DOC_WRAPPER_RE.test(clause)) {
+    return { isWritingHead: true, blockWritingFallback: false };
+  }
+  const prefixBeforeFinalDoc = clause.replace(ZH_DOC_END_RE, '');
+  if (ZH_CODE_EXEC_RE.test(matchedSentence)) {
+    if (/如何[^，。！？；\n]{0,24}的$/.test(prefixBeforeFinalDoc)) {
+      return { isWritingHead: true, blockWritingFallback: false };
+    }
+    return { isWritingHead: false, blockWritingFallback: true };
+  }
+  return { isWritingHead: true, blockWritingFallback: false };
 }
 const PERIODIC_REVIEW_EN = /\b(?:weekly|monthly|quarterly|annual|year[- ]end|performance|peer|self|status|executive)[\s-]+review\b/gi;
 const CODE_REVIEW_EN = /\b(?:code\s+review|pr\s+review|audit|critique|red[- ]team|redteam|findings|pr\s+diff)\b/i;
@@ -273,7 +301,7 @@ const SCENARIO_PATTERNS = [
   {
     id: 'writing',
     en: new RegExp(`\\b(?:write|draft|compose|author|edit|rewrite|polish)\\b.{0,90}\\b(?:blog(?:\\s+post)?|article|essay|memo|postmortem|retrospective|pitch|proposal|prd|slides|deck|copywriting|tweet|(?:x|twitter|social)\\s+thread|newsletter|email|summary|outline|guide|(?:weekly|quarterly|monthly|annual|year[- ]end|executive|status|performance|peer|self)[\\s-]+(?:report|memo|summary|update|review)|report)\\b(?!(?:[\\s-]+(?:(?!(?:to|for|about|on|of|in|with|from|into|introducing|explaining|covering|describing|comparing|summarizing)\\b)[a-z0-9_-]+[\\s-]+)?${ARTIFACT_SUFFIX_EN}\\b))`, 'i'),
-    zh: ZH_WRITING_HEAD,
+    zh: null,
   },
   { id: 'debug', en: /\b(?:debug|fix|bug|bugs|error|errors|crash|fail|failing|flaky|race|incident|stack\s+trace)\b/i, zh: /(报错|修复|调试|排障|崩溃|故障|偶发)/ },
   { id: 'refactor', en: /\b(?:refactor|cleanup|clean\s+up|simplify|slop|bloat|no-prose|purge|dead\s+code)\b/i, zh: /(重构|清理|简化|瘦身|冗余|小作文)/ },
@@ -286,13 +314,22 @@ const SCENARIO_PATTERNS = [
 
 export function detectScenario(draft) {
   const s = String(draft || '');
-  const isCodeObjectWrite = WRITING_CODE_OBJ_EN.test(s) || isZhCodeObjectWrite(s);
+  const isEnCodeObj = WRITING_CODE_OBJ_EN.test(s);
+  const zhInfo = analyzeZhWriting(s);
   for (const row of SCENARIO_PATTERNS) {
     if (row.id === 'review') {
       if (CODE_REVIEW_EN.test(s) || row.en.test(s.replace(PERIODIC_REVIEW_EN, ' ')) || row.zh.test(s)) return 'review';
       continue;
     }
-    if (row.id === 'writing' && isCodeObjectWrite) continue;
+    if (row.id === 'writing') {
+      if (row.zh === null) {
+        if (zhInfo.isWritingHead) return 'writing';
+        if (!isEnCodeObj && row.en.test(s)) return 'writing';
+        continue;
+      }
+      if (!isEnCodeObj && !zhInfo.blockWritingFallback && (row.en.test(s) || row.zh.test(s))) return 'writing';
+      continue;
+    }
     if (row.en.test(s) || row.zh.test(s)) return row.id;
   }
   return 'general';

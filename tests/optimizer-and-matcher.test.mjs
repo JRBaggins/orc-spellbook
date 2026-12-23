@@ -291,6 +291,13 @@ test('writing scenario omits git-worktree boilerplate, buildLineDiff handles reo
     ZH_SAMPLES.zhComposeCodeOptSummaryForTeam,
     ZH_SAMPLES.zhWriteCliToolUsageManual,
     ZH_SAMPLES.zhWriteSdkIntegrationDoc,
+    ZH_SAMPLES.zhWriteApiCallGuideExamples,
+    ZH_SAMPLES.zhWriteSysOpsManual,
+    ZH_SAMPLES.zhWriteSysIncidentRetroReport,
+    ZH_SAMPLES.zhWriteCustomerSatSurveyReport,
+    ZH_SAMPLES.zhWriteWorkflowSpecDoc,
+    ZH_SAMPLES.zhWriteApiChangeNoticeEmail,
+    ZH_SAMPLES.zhShareNextWeekApiCallGuide,
   ]) {
     assert.equal(detectScenario(writingZh), 'writing', `expected writing scenario for: ${writingZh}`);
     for (const style of OPTIMIZATION_STYLES) {
@@ -308,6 +315,13 @@ test('writing scenario omits git-worktree boilerplate, buildLineDiff handles reo
     ZH_SAMPLES.zhWriteAutoGenApiDocCli,
     ZH_SAMPLES.zhWriteGenApiDocTool,
     ZH_SAMPLES.zhWriteFnToGenWeekly,
+    ZH_SAMPLES.zhWriteJsAutoGenApiDoc,
+    ZH_SAMPLES.zhUsePyWriteWeeklyBot,
+    ZH_SAMPLES.zhWriteDocGenVsCodeExt,
+    ZH_SAMPLES.zhWriteAutoGenDocWebpage,
+    ZH_SAMPLES.zhWriteDocGenNpmPkg,
+    ZH_SAMPLES.zhWriteEmailQueue,
+    ZH_SAMPLES.zhUsePyWriteAutoGenApiDoc,
   ]) {
     assert.equal(detectScenario(engZh), 'general', `expected general engineering scenario for: ${engZh}`);
   }

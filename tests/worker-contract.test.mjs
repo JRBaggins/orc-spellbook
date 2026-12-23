@@ -2458,3 +2458,45 @@ test('Gate 6 Cycle 19: deferred broadcast after failed onDidChange read, per-ID 
     }
   }
 });
+
+test('Gate 6 Cycle 20: pendingBroadcastGen prevents stale onDidChange dedupe from clearing newer failed-read deferred broadcast', async () => {
+  for (const spacing of [0, 1, 2, 3, 4]) {
+    const store = { theme: 'light', language: 'en', aiPolishCli: 'claude', aiSuggestCli: 'off' };
+    const m = createMockOrca({ settings: store });
+    let onChange = null;
+    let fail = false;
+    m.orca.settings = { onDidChange(cb) { onChange = cb; return { dispose() {} }; } };
+    const orig = m.orca.host.call.bind(m.orca.host);
+    m.orca.host.call = (k, p) => (
+      k === 'settings.get'
+        ? (fail ? { ok: false, error: 'busy' } : { settings: { ...store } })
+        : orig(k, p)
+    );
+    const w = await startWorker(m.orca, {
+      detectCliFn: () => null,
+      aiPolishFn: async () => ({ ok: true, cli: 'claude', text: 'ok' }),
+    });
+    try {
+      await w.bootstrap();
+      const pre = m.posts.filter((p) => p.event === 'atlas.settingsChanged').length;
+      store.language = 'zh-CN';
+      onChange({ key: 'language' });
+      for (let i = 0; i < spacing; i++) await Promise.resolve();
+      store.theme = 'dark';
+      fail = true;
+      onChange({ key: 'theme' });
+      await new Promise((r) => setImmediate(r));
+      fail = false;
+      const pol = await w.aiPolish({ draft: 'check recovery', expectedCli: 'claude' });
+      assert.equal(pol.ok, true);
+      await new Promise((r) => setImmediate(r));
+      const events = m.posts.filter((p) => p.event === 'atlas.settingsChanged').slice(pre);
+      assert.ok(events.length >= 1, `spacing=${spacing} must emit deferred settingsChanged`);
+      assert.equal(events.at(-1).payload.settings.language, 'zh-CN', `spacing=${spacing} must broadcast zh-CN language`);
+      assert.equal(events.at(-1).payload.settings.theme, 'dark', `spacing=${spacing} must broadcast dark theme`);
+      assert.ok(events.at(-1).payload.settingsGen >= 2, `spacing=${spacing} must carry committed positive settingsGen`);
+    } finally {
+      await w.stop();
+    }
+  }
+});
