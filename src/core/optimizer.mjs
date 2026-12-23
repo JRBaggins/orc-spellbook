@@ -240,19 +240,25 @@ function getPack(lang) {
 
 // Strict word-boundary checks for ASCII terms; substring checks strictly for CJK phrases.
 // Prioritize explicit humanities/Lisp-DSL cues before engineering fallbacks so Li Jigang prompts classify accurately.
-const ARTIFACT_SUFFIX_EN = '(?:parser|generator|builder|validator|formatter|serializer|deserializer|compiler|transpiler|linter|client|server|sender|receiver|service|worker|handler|script|pipeline|queue|cron|bot|scraper|crawler|engine|tool|app|application|utility|helper|mailer|exporter|importer|notifier|dispatcher|processor|automation|workflow|system|library|module|class|function|program)';
+const ARTIFACT_SUFFIX_EN = '(?:parser|generator|builder|validator|formatter|serializer|deserializer|compiler|transpiler|linter|client|server|sender|receiver|service|worker|handler|script|pipeline|queue|cron|bot|scraper|crawler|engine|tool|app|application|utility|helper|mailer|exporter|importer|notifier|dispatcher|processor|automation|workflow|system|library|module|class|function|program|endpoint|webhook|middleware|database|migration|schema|cli|sdk|daemon|plugin|extension|package)';
 const ENGINEERING_BUILD_EN = /\b(?:implement|build|code|develop|program|parser|generator|compiler|transpiler|linter|formatter|validator|serializer|deserializer|client|server|sender|receiver|scraper|crawler|sdk|cli|endpoint|service|worker|handler|webhook|middleware|database|migration|pipeline|script|cron|queue|schema|library|module|package|function|class|bot|daemon|plugin|extension|tool|app|application|utility|helper|mailer|exporter|importer|notifier|dispatcher|processor|automation|workflow)\b/i;
 const ENGINEERING_BUILD_ZH = /(实现|构建|开发|编写.{0,12}(程序|脚本|工具|服务|客户端|发送|解析|生成|校验|接口|模块|系统)|解析器|生成器|编译器|校验器|格式化|客户端|服务端|发送器|转换器|处理器|抓取器|自动化|工具|应用|软件|接口|服务|脚本|定时任务|队列|中间件|数据库|迁移|模块|函数|类|程序|爬虫|插件|系统)/;
-const WRITING_CODE_OBJ_EN = /\b(?:write|draft|compose|author)\s+(?:a|an|the)?\s*(?:[a-z0-9_-]+\s+){0,2}(?:program|script|tool|app|application|utility|function|method|class|module|library|package|service|worker|handler|bot|cli|sdk|plugin|extension|parser|generator|validator|formatter|client|server|sender|mailer|pipeline|cron)\b/i;
-const WRITING_CODE_OBJ_ZH = /(?:写|编写)(?:(?!文章|博客|介绍|讲解|说明|总结|分析|复盘|文案|演讲|提纲).){0,12}(?:程序|脚本|函数|类|模块|接口|服务|客户端|服务端|发送器|解析器|生成器|校验器|爬虫|插件|工具)/;
+const WRITING_NOUN_GUARD_EN = '(?:blog|post|article|essay|memo|report|postmortem|retrospective|pitch|proposal|prd|slides|deck|copywriting|tweet|thread|newsletter|email|summary|outline|review|about|on|of|for|regarding|concerning|explaining|covering|describing|comparing|summarizing|introducing|into|with|from)';
+const WRITING_CODE_OBJ_EN = new RegExp(`\\b(?:write|draft|compose|author)\\s+(?:(?:a|an|the)\\s+)?(?:(?!${WRITING_NOUN_GUARD_EN}\\b)[a-z0-9_-]+\\s+){0,2}(?:program|script|tool|app|application|utility|function|method|class|module|library|package|service|worker|handler|bot|cli|sdk|plugin|extension|parser|generator|validator|formatter|client|server|sender|mailer|pipeline|cron|endpoint|webhook|middleware|migration|schema|daemon)\\b`, 'i');
+const ZH_WRITING_EXCLUDE_AFTER = '(?!\\s*(?:的)?(?:解析|生成|发送|校验|格式化|客户端|服务端|处理|采集|爬虫|服务|接口|脚本|引擎|模块|工具|系统|程序|导出|导入|汇总|推送|自动|器|端))';
+const ZH_WRITING_HEAD = new RegExp(`(?:^|[^编])(?:写|起草|撰写|润色|整理)(?:一个|一份|一篇|一封|一段|几份|几篇)?(?:(?:关于|针对|围绕|有关|介绍|讲解|说明|总结|分析|面向|给)[^，。！？\\n]{0,24}的)?[^，。！？\\n]{0,12}(?:周报|月报|复盘|总结|汇报|演讲稿?|邮件|文章|博客|公众号|文案|提纲|调研报告|分析报告|产品方案|推文|小红书|简历)${ZH_WRITING_EXCLUDE_AFTER}`);
+const ZH_WRITING_OUTER_CLASSIFIER = new RegExp(`(?:^|[^编])(?:写|起草|撰写|润色|整理)(?:一篇|一封|一份|一段)[^，。！？\\n]{0,28}(?:文章|博客|邮件|报告|周报|月报|复盘|总结|文案|演讲稿?|提纲)${ZH_WRITING_EXCLUDE_AFTER}`);
+const WRITING_CODE_OBJ_ZH = /(?:写|编写)[^，。！？\n]{0,14}(?:程序|脚本|函数|类|模块|接口|服务|客户端|服务端|发送器|解析器|生成器|校验器|爬虫|插件|工具)(?!的(?:用法|原理|文章|介绍|教程|对比|评测|分析|总结|博客|复盘|报告|指南|笔记))/;
+const PERIODIC_REVIEW_EN = /\b(?:weekly|monthly|quarterly|annual|year[- ]end|performance|peer|self|status|executive)\s+review\b/gi;
+const CODE_REVIEW_EN = /\b(?:code\s+review|pr\s+review|audit|critique|red[- ]team|redteam|findings|pr\s+diff)\b/i;
 
 const SCENARIO_PATTERNS = [
   { id: 'humanities', en: /\(defun\s|\b(?:lisp|metaphor|humanities|socratic|feynman|etymology|philosophy|xinjie|lijigang|reinterpret-word|word-card)\b/i, zh: /(李继刚|汉语新解|问题之锤|说人话|费曼|方法论大师|人文|隐喻|苏格拉底|词根|词卡|微故事)/ },
-  { id: 'review', en: /\b(?:code\s+review|pr\s+review|audit|critique|red[- ]team|redteam|findings|pr\s+diff)\b|(?<!\b(?:weekly|monthly|quarterly|annual|year[- ]end|performance)\s)\breview\b/i, zh: /(审查|评审|红队|审计)/ },
+  { id: 'review', en: /\breview\b/i, zh: /(审查|评审|红队|审计)/ },
   {
     id: 'writing',
-    en: new RegExp(`\\b(?:write|draft|compose|author|edit|rewrite|polish)\\b.{0,90}\\b(?:blog(?:\\s+post)?|article|essay|memo|postmortem|retrospective|pitch|proposal|prd|slides|deck|copywriting|tweet|(?:x|twitter|social)\\s+thread|newsletter|email|summary|outline|(?:weekly|quarterly|monthly|executive|status)\\s+(?:report|memo|summary|update|review)|report)\\b(?!\\s+(?:(?!(?:to|for|about|on|of|in|with|from|into|introducing|explaining|covering|describing|comparing|summarizing)\\b)[a-z0-9_-]+\\s+)?${ARTIFACT_SUFFIX_EN}\\b)`, 'i'),
-    zh: /(?:^|[^编])(?:写|起草|撰写|润色|整理|总结).{0,12}(周报|月报|复盘|总结|汇报|演讲稿?|邮件|文章|博客|公众号|文案|提纲|调研报告|分析报告|产品方案|推文|小红书|简历)(?!(?:解析|生成|发送|校验|格式化|客户端|服务端|处理|采集|爬虫|服务|接口|脚本|引擎|模块|工具|系统|程序))/,
+    en: new RegExp(`\\b(?:write|draft|compose|author|edit|rewrite|polish)\\b.{0,90}\\b(?:blog(?:\\s+post)?|article|essay|memo|postmortem|retrospective|pitch|proposal|prd|slides|deck|copywriting|tweet|(?:x|twitter|social)\\s+thread|newsletter|email|summary|outline|(?:weekly|quarterly|monthly|annual|year[- ]end|executive|status|performance|peer|self)\\s+(?:report|memo|summary|update|review)|report)\\b(?!\\s+(?:(?!(?:to|for|about|on|of|in|with|from|into|introducing|explaining|covering|describing|comparing|summarizing)\\b)[a-z0-9_-]+\\s+)?${ARTIFACT_SUFFIX_EN}\\b)`, 'i'),
+    zh: ZH_WRITING_HEAD,
   },
   { id: 'debug', en: /\b(?:debug|fix|bug|bugs|error|errors|crash|fail|failing|flaky|race|incident|stack\s+trace)\b/i, zh: /(报错|修复|调试|排障|崩溃|故障|偶发)/ },
   { id: 'refactor', en: /\b(?:refactor|cleanup|clean\s+up|simplify|slop|bloat|no-prose|purge|dead\s+code)\b/i, zh: /(重构|清理|简化|瘦身|冗余|小作文)/ },
@@ -265,8 +271,14 @@ const SCENARIO_PATTERNS = [
 
 export function detectScenario(draft) {
   const s = String(draft || '');
-  const isCodeObjectWrite = WRITING_CODE_OBJ_EN.test(s) || WRITING_CODE_OBJ_ZH.test(s);
+  const isCodeObjectWrite =
+    WRITING_CODE_OBJ_EN.test(s) ||
+    (!ZH_WRITING_OUTER_CLASSIFIER.test(s) && WRITING_CODE_OBJ_ZH.test(s));
   for (const row of SCENARIO_PATTERNS) {
+    if (row.id === 'review') {
+      if (CODE_REVIEW_EN.test(s) || row.en.test(s.replace(PERIODIC_REVIEW_EN, ' ')) || row.zh.test(s)) return 'review';
+      continue;
+    }
     if (row.id === 'writing' && isCodeObjectWrite) continue;
     if (row.en.test(s) || row.zh.test(s)) return row.id;
   }

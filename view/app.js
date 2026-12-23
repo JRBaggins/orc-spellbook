@@ -74,6 +74,8 @@ const state = {
   aiModeWriting: false,
   inFlightAiMode: null,
   pendingAiMode: null,
+  pendingAiModeBaseOffEpoch: null,
+  aiModeOffEpoch: { aiSuggestCli: 0, aiPolishCli: 0 },
   activeOptOutHoldId: '',
   optOutHoldSeq: 0,
   optimizerStyleUserChosen: false,
@@ -318,6 +320,7 @@ function translateWorkerError(res, textForCopy = '') {
     };
   }
   if (err === 'no_target' || err === 'target_not_found') return { msg: t.errNoTarget };
+  if (err === 'target_kind_unverified') return { msg: t.errTargetKindUnverified };
   if (err === 'target_kind_changed' || err === 'invalid_workspace_id' || err === 'invalid_target_kind') return { msg: t.targetChangedWarning };
   if (err === 'targets_stale' || err === 'workspace_changed') return { msg: t.errTargetsStale };
   if (err === 'focus_failed') return { msg: t.errFocusFailed };
@@ -332,6 +335,7 @@ function translateWorkerError(res, textForCopy = '') {
   if (err === 'storage_write_failed') return { msg: t.errStorageWrite };
   if (err === 'settings_write_failed') return { msg: t.errSettingsWriteFailed };
   if (err === 'settings_set_unavailable') return { msg: t.errSettingsUnavailable };
+  if (err === 'superseded_by_opt_out') return { msg: t.errSupersededByOptOut };
   if (err === 'provider_mismatch') return { msg: t.errProviderMismatch };
   return { msg: t.errGeneric(err) };
 }
@@ -1012,12 +1016,32 @@ function syncAiModeControl() {
   sel.classList.toggle('active', mode !== 'off');
 }
 
+function recordOffEpoch(ep) {
+  if (!ep || typeof ep !== 'object') return;
+  for (const k of ['aiSuggestCli', 'aiPolishCli']) {
+    if (Number.isInteger(ep[k]) && ep[k] > state.aiModeOffEpoch[k]) {
+      state.aiModeOffEpoch[k] = ep[k];
+    }
+  }
+  if (
+    state.pendingAiMode !== null &&
+    state.pendingAiMode !== 'off' &&
+    state.pendingAiModeBaseOffEpoch !== null &&
+    state.aiModeOffEpoch.aiSuggestCli > state.pendingAiModeBaseOffEpoch
+  ) {
+    state.pendingAiMode = null;
+    state.pendingAiModeBaseOffEpoch = null;
+  }
+}
+
 async function applyAiModeSelection(requestedMode) {
   const nextMode = normalizeAiMode(requestedMode);
+  const baseOffEpoch = state.aiModeOffEpoch.aiSuggestCli;
   invalidateAiSuggest();
   if (state.aiModeWriting) {
     // Queue latest selection while notifying worker immediately on opt-out so other panels cannot dispatch.
     state.pendingAiMode = nextMode;
+    state.pendingAiModeBaseOffEpoch = nextMode === 'off' ? null : baseOffEpoch;
     syncAiModeControl();
     if (nextMode === 'off' && !state.activeOptOutHoldId && !isPreviewMode) {
       const holdId = `${PANEL_INSTANCE_ID}:${++state.optOutHoldSeq}`;
@@ -1033,6 +1057,7 @@ async function applyAiModeSelection(requestedMode) {
 
   state.aiModeWriting = true;
   let targetMode = nextMode;
+  let targetBaseOffEpoch = nextMode === 'off' ? null : baseOffEpoch;
   let shouldScheduleAfter = false;
   let shouldShowToast = false;
   try {
@@ -1051,17 +1076,52 @@ async function applyAiModeSelection(requestedMode) {
           target: 'suggest',
           ownerId: PANEL_INSTANCE_ID,
           ...(holdId ? { holdId } : {}),
+          ...(targetMode !== 'off' && Number.isInteger(targetBaseOffEpoch)
+            ? { expectedOffEpoch: targetBaseOffEpoch }
+            : {}),
         });
         if (state.disposed) break;
+        if (res?.offEpoch) recordOffEpoch(res.offEpoch);
+        const offSupersedes =
+          targetMode !== 'off' &&
+          Number.isInteger(targetBaseOffEpoch) &&
+          Number.isInteger(res?.offEpoch?.aiSuggestCli) &&
+          res.offEpoch.aiSuggestCli > targetBaseOffEpoch;
         if (!res?.ok) {
-          state.settings.aiSuggestCli = state.lastConfirmedAiSuggestCli;
+          if (res?.error === 'superseded_by_opt_out' || offSupersedes) {
+            state.settings.aiSuggestCli = 'off';
+            state.lastConfirmedAiSuggestCli = 'off';
+            invalidateAiSuggest();
+            if (state.pendingAiMode === null) {
+              state.inFlightAiMode = null;
+              syncAiModeControl();
+            }
+            refreshGhostSuggestions();
+            updateStudioDerivedPanels();
+            showToast(translateWorkerError({ error: 'superseded_by_opt_out' }).msg, 'neutral');
+          } else {
+            state.settings.aiSuggestCli = state.lastConfirmedAiSuggestCli;
+            if (state.pendingAiMode === null) {
+              state.inFlightAiMode = null;
+              syncAiModeControl();
+            }
+            refreshGhostSuggestions();
+            updateStudioDerivedPanels();
+            showToast(translateWorkerError(res).msg, 'error');
+          }
+        } else if (offSupersedes) {
+          if (res.settings) {
+            applySettingsSnapshot({ ...res.settings, aiSuggestCli: 'off' }, res.detectedAiCli, res.settingsGen);
+          }
+          state.settings.aiSuggestCli = 'off';
+          state.lastConfirmedAiSuggestCli = 'off';
+          invalidateAiSuggest();
           if (state.pendingAiMode === null) {
             state.inFlightAiMode = null;
             syncAiModeControl();
           }
           refreshGhostSuggestions();
           updateStudioDerivedPanels();
-          showToast(translateWorkerError(res).msg, 'error');
         } else {
           let applied = true;
           if (res.settings) {
@@ -1105,11 +1165,14 @@ async function applyAiModeSelection(requestedMode) {
         showToast(t.errGeneric(err?.code || err?.message), 'error');
       }
       targetMode = state.pendingAiMode;
+      targetBaseOffEpoch = state.pendingAiModeBaseOffEpoch;
       state.pendingAiMode = null;
+      state.pendingAiModeBaseOffEpoch = null;
     }
   } finally {
     state.inFlightAiMode = null;
     state.aiModeWriting = false;
+    state.pendingAiModeBaseOffEpoch = null;
     if (!state.disposed && state.activeOptOutHoldId && !isPreviewMode) {
       const rel = state.activeOptOutHoldId;
       state.activeOptOutHoldId = '';
@@ -2204,7 +2267,7 @@ function renderLayer(layer) {
           </div>
           <div class="drawer-footer" style="justify-content:flex-end;">
             <button type="button" class="btn btn-sm" data-action="close-editor">${esc(t.btnCancel)}</button>
-            <button type="submit" class="btn btn-primary btn-sm">${esc(t.btnSave)}</button>
+            <button type="submit" class="btn btn-primary btn-sm"${ed.saving ? ' disabled' : ''}>${esc(t.btnSave)}</button>
           </div>
         </form>
       </div>`;
@@ -2391,6 +2454,7 @@ function openEditorModal(mode, prompt = {}, openerEl = document.activeElement) {
     state.editorModal = {
       sessionId: ++state.editorSessionSeq,
       editSeq: 0,
+      saving: false,
       mode,
       prompt: p,
       dirty: false,
@@ -2786,6 +2850,7 @@ async function bootstrap() {
   try {
     const data = await callWorker('atlas.bootstrap', {});
     if (!data) throw new Error('empty_bootstrap');
+    if (data.offEpoch) recordOffEpoch(data.offEpoch);
     let appliedSettings = true;
     const bootFailed = data.settingsGen === -1;
     if (data.settings) {
@@ -3059,6 +3124,7 @@ document.addEventListener('click', async (ev) => {
             let snapWarnings = null;
             let total = res.total;
             let scanFailed = false;
+            let scanCompleted = false;
             let lastScanErr = null;
             for (let snapRetry = 0; snapRetry < 2; snapRetry++) {
               freshItems = [];
@@ -3068,6 +3134,7 @@ document.addEventListener('click', async (ev) => {
               let offset = 0;
               let driftedMidScan = false;
               scanFailed = false;
+              scanCompleted = false;
               lastScanErr = null;
               for (let guard = 0; guard < 100; guard++) {
                 const scan = await callWorker('atlas.listPromptsPage', { source: 'pack', offset, limit: 50 });
@@ -3084,7 +3151,10 @@ document.addEventListener('click', async (ev) => {
                 }
                 if (Array.isArray(scan.warnings)) snapWarnings = scan.warnings;
                 if (Number.isFinite(scan.total)) total = scan.total;
-                if (scan.items.length === 0) break;
+                if (scan.items.length === 0) {
+                  if (offset >= total) scanCompleted = true;
+                  break;
+                }
                 for (const item of scan.items) {
                   if (item?.id && !freshSeen.has(item.id)) {
                     freshSeen.add(item.id);
@@ -3092,18 +3162,22 @@ document.addEventListener('click', async (ev) => {
                   }
                 }
                 offset += scan.items.length;
-                if (!scan.hasMore || offset >= total) break;
+                if (!scan.hasMore || offset >= total) {
+                  scanCompleted = true;
+                  break;
+                }
               }
-              if (!driftedMidScan || scanFailed) break;
+              if (scanFailed || (scanCompleted && !driftedMidScan)) break;
+              scanCompleted = false;
             }
             if (isPackStale()) return;
-            if (!scanFailed) {
+            if (scanCompleted && !scanFailed) {
               state.packPrompts = freshItems;
               state.packTotal = Math.max(total, freshItems.length);
               if (snapRevision) state.packRevision = snapRevision;
               if (Array.isArray(snapWarnings)) state.packWarnings = snapWarnings;
             } else {
-              showToast(translateWorkerError(lastScanErr).msg, 'error');
+              showToast(lastScanErr ? translateWorkerError(lastScanErr).msg : tr().errPackChangedRetry, 'error');
             }
           } else {
             state.packTotal = Math.min(state.packTotal, state.packPrompts.length);
@@ -3624,7 +3698,7 @@ document.addEventListener('submit', async (ev) => {
   if (!(form instanceof HTMLFormElement) || form.id !== 'custom-prompt-form') return;
   ev.preventDefault();
   const activeEditor = state.editorModal;
-  if (!activeEditor) return;
+  if (!activeEditor || activeEditor.saving) return;
   const submitSessionId = activeEditor.sessionId;
   const submitEditSeq = activeEditor.editSeq;
   const mode = activeEditor.mode === 'edit' ? 'edit' : 'create';
@@ -3667,14 +3741,22 @@ document.addEventListener('submit', async (ev) => {
         prompt: curPrompt,
       };
 
+  activeEditor.saving = true;
   const submitBtn = form.querySelector('button[type="submit"]');
   if (submitBtn) submitBtn.disabled = true;
+
+  const releaseEditorSave = () => {
+    if (state.editorModal?.sessionId !== submitSessionId) return;
+    state.editorModal.saving = false;
+    const liveBtn = document.querySelector('#custom-prompt-form button[type="submit"]');
+    if (liveBtn) liveBtn.disabled = false;
+  };
 
   let res;
   try {
     res = await callWorker('atlas.saveCustomPrompt', payload);
   } catch (err) {
-    if (submitBtn && state.editorModal?.sessionId === submitSessionId) submitBtn.disabled = false;
+    releaseEditorSave();
     showToast(tr().errGeneric(err?.code || err?.message), 'error');
     return;
   }
@@ -3750,9 +3832,10 @@ document.addEventListener('submit', async (ev) => {
         }
       }
       state.editorModal.dirty = true;
-      if (submitBtn) submitBtn.disabled = false;
+      releaseEditorSave();
       showToast(refreshFailed ? tr().errSaveRefreshFailed : tr().toastSavedKeepEditing, 'neutral', { ms: 4800 });
     } else if (sameSession) {
+      activeEditor.saving = false;
       const savedId = res.prompt?.id;
       const wasTop = getTopOpenLayer() === 'editor';
       closeLayer('editor');
@@ -3771,7 +3854,7 @@ document.addEventListener('submit', async (ev) => {
       }
     }
   } else {
-    if (submitBtn && state.editorModal?.sessionId === submitSessionId) submitBtn.disabled = false;
+    releaseEditorSave();
     showToast(translateWorkerError(res).msg, 'error');
   }
 });
@@ -4015,6 +4098,7 @@ function cleanupHostListeners() {
     const holdId = state.activeOptOutHoldId;
     state.activeOptOutHoldId = '';
     state.pendingAiMode = null;
+    state.pendingAiModeBaseOffEpoch = null;
     callWorker('atlas.setAiMode', {
       mode: 'off',
       target: 'suggest',
@@ -4055,6 +4139,15 @@ if (api?.plugin?.on) {
 
   const settingsDisp = api.plugin.on('atlas.settingsChanged', (payload) => {
     if (!payload?.settings || typeof payload.settings !== 'object') return;
+    if (payload.offEpoch) recordOffEpoch(payload.offEpoch);
+    if (
+      normalizeAiMode(payload.settings.aiSuggestCli) === 'off' &&
+      state.pendingAiMode !== null &&
+      state.pendingAiMode !== 'off'
+    ) {
+      state.pendingAiMode = null;
+      state.pendingAiModeBaseOffEpoch = null;
+    }
     applySettingsSnapshot(payload.settings, payload.detectedAiCli, payload.settingsGen);
   });
   if (settingsDisp) hostDisposers.push(settingsDisp);

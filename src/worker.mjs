@@ -216,6 +216,10 @@ export async function startWorker(
   let polishGen = 0;
   let pendingSuggestOffWrites = 0;
   let pendingPolishOffWrites = 0;
+  let modeArrivalSeq = 0;
+  const latestOffArrivalSeq = { aiSuggestCli: 0, aiPolishCli: 0 };
+  const offEpoch = { aiSuggestCli: 0, aiPolishCli: 0 };
+  const publicOffEpoch = () => ({ aiSuggestCli: offEpoch.aiSuggestCli, aiPolishCli: offEpoch.aiPolishCli });
   const optOutHolds = new Map();
   let settingsSeq = 0;
   let settingsReadSeq = 0;
@@ -329,10 +333,22 @@ export async function startWorker(
     return () => {};
   }
 
+  function resolvePanelOwnerId(ctx, clean) {
+    if (typeof ctx?.panel?.id === 'string' && ctx.panel.id.trim()) return ctx.panel.id.trim();
+    if (typeof clean?.ownerId === 'string' && clean.ownerId.trim()) return clean.ownerId.trim();
+    return '';
+  }
+
+  function parseOptOutTargetKey(rawTarget) {
+    if (rawTarget === 'polish') return 'aiPolishCli';
+    if (rawTarget === 'suggest') return 'aiSuggestCli';
+    return '';
+  }
+
   function claimOptOutHold(holdId, expectedOwnerId = '', expectedKey = '') {
-    if (!holdId || !optOutHolds.has(holdId)) return null;
+    if (!holdId || !expectedKey || !optOutHolds.has(holdId)) return null;
     const entry = optOutHolds.get(holdId);
-    if ((entry.ownerId && entry.ownerId !== expectedOwnerId) || (expectedKey && entry.key !== expectedKey)) {
+    if (entry.ownerId !== expectedOwnerId || entry.key !== expectedKey) {
       return null;
     }
     optOutHolds.delete(holdId);
@@ -372,6 +388,10 @@ export async function startWorker(
     const suggestChanged = prevLoaded && prevSuggest !== nextSuggest;
     const polishChanged = prevLoaded && prevPolish !== nextPolish;
     if (suggestChanged) {
+      if (nextSuggest === 'off') {
+        offEpoch.aiSuggestCli++;
+        latestOffArrivalSeq.aiSuggestCli = ++modeArrivalSeq;
+      }
       suggestWriteGen++;
       suggestGen++;
       suggestCache.clear();
@@ -384,6 +404,10 @@ export async function startWorker(
       }
     }
     if (polishChanged) {
+      if (nextPolish === 'off') {
+        offEpoch.aiPolishCli++;
+        latestOffArrivalSeq.aiPolishCli = ++modeArrivalSeq;
+      }
       polishWriteGen++;
       polishGen++;
       const reason = nextPolish === 'off' ? 'cli_disabled' : 'settings_changed';
@@ -1123,6 +1147,7 @@ export async function startWorker(
       ? { workspaceId: activeRow.id }
       : undefined;
 
+    const agentsPresent = has('agents.list');
     const [agentsRes, termListRes] = activeRow?.id
       ? await Promise.all([
           call('agents.list', agentParams),
@@ -1135,9 +1160,17 @@ export async function startWorker(
       return enforceTargetsBudget({ workspace: lastWorkspace, targets: lastTargets, seq, stale: true }, ANSWER_MAX_BYTES);
     }
 
+    const agentsHasErr =
+      !isPlainObject(agentsRes) ||
+      (Object.prototype.hasOwnProperty.call(agentsRes, 'ok') && ownProp(agentsRes, 'ok') !== true) ||
+      (ownProp(agentsRes, 'error') !== undefined && ownProp(agentsRes, 'error') !== null && ownProp(agentsRes, 'error') !== '');
+    const agentsOk = Boolean(activeRow?.id) && agentsPresent && !agentsHasErr && Array.isArray(ownProp(agentsRes, 'agents'));
+    const agentsLookupFailed = Boolean(activeRow?.id) && (!agentsPresent || !agentsOk);
+    const agentsTruncated = agentsOk && ownProp(agentsRes, 'truncated') === true;
+
     context = ctx ?? null;
     const targetsById = new Map();
-    const agents = Array.isArray(agentsRes?.agents) ? agentsRes.agents : [];
+    const agents = agentsOk ? ownProp(agentsRes, 'agents') : [];
     for (const a of agents) {
       if (!a || typeof a.terminalId !== 'string' || !a.terminalId) continue;
       targetsById.set(a.terminalId, {
@@ -1186,7 +1219,16 @@ export async function startWorker(
     if (seq !== targetRefreshSeq) {
       return enforceTargetsBudget({ workspace: lastWorkspace, targets: lastTargets, seq, stale: true }, ANSWER_MAX_BYTES);
     }
-    return enforceTargetsBudget({ workspace: lastWorkspace, targets: lastTargets, seq }, ANSWER_MAX_BYTES);
+    return enforceTargetsBudget(
+      {
+        workspace: lastWorkspace,
+        targets: lastTargets,
+        seq,
+        ...(agentsLookupFailed ? { agentsLookupFailed: true } : {}),
+        ...(agentsTruncated ? { agentsTruncated: true } : {}),
+      },
+      ANSWER_MAX_BYTES
+    );
   }
 
   async function updateStatusBar() {
@@ -1271,6 +1313,7 @@ export async function startWorker(
       catalogUpdatedAt: CATALOG_UPDATED_AT,
       settings: publicSettings(latestCfg),
       settingsGen: bootSettingsSeq,
+      offEpoch: publicOffEpoch(),
       capabilities: {
         canSendTerminal: has('terminal.sendText'),
         canFocusTerminal: has('terminal.focus'),
@@ -1444,6 +1487,9 @@ export async function startWorker(
     }
     if (!target?.terminalId) {
       return { ok: false, error: 'no_target' };
+    }
+    if (fresh.agentsLookupFailed || (fresh.agentsTruncated && !target.isAgent)) {
+      return { ok: false, error: 'target_kind_unverified', terminalId: target.terminalId };
     }
     if (Boolean(target.isAgent) !== input.expectedIsAgent) {
       return { ok: false, error: 'target_kind_changed', terminalId: target.terminalId };
@@ -1683,6 +1729,7 @@ export async function startWorker(
       orca.panels?.post?.('atlas.settingsChanged', {
         settings: publicSettings(cfg),
         settingsGen: cfg._seq,
+        offEpoch: publicOffEpoch(),
         detectedAiCli: detectCliFn(),
       });
     } catch {
@@ -1690,14 +1737,23 @@ export async function startWorker(
     }
   }
 
-  async function handleSetAiMode(rawInput = {}, externalReleaseOff = null, signal = null) {
+  async function handleSetAiMode(rawInput = {}, externalReleaseOff = null, signal = null, meta = null) {
     const input = asObj(rawInput);
     const mode = typeof input.mode === 'string' ? input.mode.trim() : '';
     if (!VALID_AI_MODES.has(mode)) {
       if (externalReleaseOff) externalReleaseOff();
       return { ok: false, error: 'invalid_mode' };
     }
-    const key = input.target === 'polish' ? 'aiPolishCli' : 'aiSuggestCli';
+    const rawTarget = input.target === undefined ? 'suggest' : input.target;
+    const key = parseOptOutTargetKey(rawTarget);
+    if (!key) {
+      if (externalReleaseOff) externalReleaseOff();
+      return { ok: false, error: 'invalid_target' };
+    }
+    const arrivalSeq = Number.isInteger(meta?.arrivalSeq) ? meta.arrivalSeq : ++modeArrivalSeq;
+    const expectedOffEpoch = Number.isInteger(meta?.expectedOffEpoch) && meta.expectedOffEpoch >= 0
+      ? meta.expectedOffEpoch
+      : null;
     if (!has('settings.set')) {
       if (externalReleaseOff) externalReleaseOff();
       return { ok: false, error: 'settings_set_unavailable' };
@@ -1711,8 +1767,27 @@ export async function startWorker(
       if (mode !== 'off' && signal?.aborted) {
         return { ok: false, error: 'aborted' };
       }
+      // Reject older queued or stale-epoch opt-ins superseded by a newer cross-panel opt-out or active Off hold.
+      const pendingOffCount = key === 'aiSuggestCli' ? pendingSuggestOffWrites : pendingPolishOffWrites;
+      if (
+        mode !== 'off' &&
+        (pendingOffCount > 0 ||
+          arrivalSeq < latestOffArrivalSeq[key] ||
+          (expectedOffEpoch !== null && expectedOffEpoch < offEpoch[key]))
+      ) {
+        const isConfirmedOff =
+          settingsLoadedOnce && !externalSettingsDirty && settingsCache._seq >= 0 && settingsCache[key] === 'off';
+        return {
+          ok: false,
+          error: 'superseded_by_opt_out',
+          [key]: 'off',
+          offEpoch: publicOffEpoch(),
+          ...(isConfirmedOff ? { settings: publicSettings(settingsCache), settingsGen: settingsCache._seq } : {}),
+        };
+      }
       const writeStartGen = settingsGen;
       const writeStartCommitId = latestCommittedReadId;
+      const writeStartOffEpoch = offEpoch[key];
       try {
         const r = await raceHostCall(orca.host.call('settings.set', { key, value: mode }), null);
         if (r.stopped || stopped) {
@@ -1748,13 +1823,21 @@ export async function startWorker(
       }
 
       // Reconcile against the authoritative store whenever the cache was dirty, expired, or superseded mid-write.
+      const supersededDuringWrite =
+        mode !== 'off' &&
+        (offEpoch[key] > writeStartOffEpoch ||
+          (key === 'aiSuggestCli' ? pendingSuggestOffWrites : pendingPolishOffWrites) > 0);
       if (!canFastPatch) {
         externalSettingsDirty = true;
         if (key === 'aiSuggestCli') externalSuggestDirty = true;
         else if (key === 'aiPolishCli') externalPolishDirty = true;
         settingsCache = { ...settingsCache, [key]: mode, at: -Infinity, _seq: -1 };
         const fresh = await readSettings(true);
-        if (!fresh._readFailed) {
+        const supersededAfterRead =
+          mode !== 'off' &&
+          (offEpoch[key] > writeStartOffEpoch ||
+            (key === 'aiSuggestCli' ? pendingSuggestOffWrites : pendingPolishOffWrites) > 0);
+        if (!fresh._readFailed && !supersededAfterRead) {
           broadcastSettingsChanged(fresh);
         }
         return {
@@ -1763,6 +1846,7 @@ export async function startWorker(
           aiPolishCli: fresh.aiPolishCli,
           settings: publicSettings(fresh),
           settingsGen: fresh._readFailed ? -1 : fresh._seq,
+          offEpoch: publicOffEpoch(),
           detectedAiCli: detectCliFn(),
         };
       }
@@ -1775,13 +1859,16 @@ export async function startWorker(
         _seq: settingsSeq,
       };
       lastKnownSafeSettings = { ...settingsCache };
-      broadcastSettingsChanged(settingsCache);
+      if (!supersededDuringWrite) {
+        broadcastSettingsChanged(settingsCache);
+      }
       return {
         ok: true,
         aiSuggestCli: settingsCache.aiSuggestCli,
         aiPolishCli: settingsCache.aiPolishCli,
         settings: publicSettings(settingsCache),
         settingsGen: settingsSeq,
+        offEpoch: publicOffEpoch(),
         detectedAiCli: detectCliFn(),
       };
     } finally {
@@ -2490,11 +2577,9 @@ export async function startWorker(
     const holdId = typeof clean.holdId === 'string' ? clean.holdId.trim().slice(0, 160) : '';
     if (!holdId) return { ok: false, error: 'invalid_hold_id' };
     if (stopped) return { ok: true };
-    const key = clean.target === 'polish' ? 'aiPolishCli' : 'aiSuggestCli';
-    const ownerId =
-      (typeof ctx?.panelId === 'string' && ctx.panelId.trim()) ||
-      (typeof clean.ownerId === 'string' && clean.ownerId.trim()) ||
-      '';
+    const key = parseOptOutTargetKey(clean.target);
+    if (!key) return { ok: false, error: 'invalid_target' };
+    const ownerId = resolvePanelOwnerId(ctx, clean);
     if (optOutHolds.has(holdId)) {
       const existing = optOutHolds.get(holdId);
       if (existing.ownerId === ownerId && existing.key === key) return { ok: true };
@@ -2513,11 +2598,9 @@ export async function startWorker(
     const clean = asObj(input);
     const holdId = typeof clean.holdId === 'string' ? clean.holdId.trim() : '';
     if (!holdId) return { ok: true };
-    const key = clean.target === 'polish' ? 'aiPolishCli' : (clean.target === 'suggest' ? 'aiSuggestCli' : '');
-    const ownerId =
-      (typeof ctx?.panelId === 'string' && ctx.panelId.trim()) ||
-      (typeof clean.ownerId === 'string' && clean.ownerId.trim()) ||
-      '';
+    const key = parseOptOutTargetKey(clean.target);
+    if (!key) return { ok: false, error: 'invalid_target' };
+    const ownerId = resolvePanelOwnerId(ctx, clean);
     const entry = optOutHolds.get(holdId);
     if (!entry) return { ok: true };
     const claimed = claimOptOutHold(holdId, ownerId, key);
@@ -2528,19 +2611,25 @@ export async function startWorker(
   register(() => orca.panels?.handle('atlas.setAiMode', (input, ctx) => {
     const clean = asObj(input);
     const mode = typeof clean.mode === 'string' ? clean.mode.trim() : '';
-    const key = clean.target === 'polish' ? 'aiPolishCli' : 'aiSuggestCli';
+    const rawTarget = clean.target === undefined ? 'suggest' : clean.target;
+    const key = parseOptOutTargetKey(rawTarget);
     const holdId = typeof clean.holdId === 'string' ? clean.holdId.trim() : '';
-    const ownerId =
-      (typeof ctx?.panelId === 'string' && ctx.panelId.trim()) ||
-      (typeof clean.ownerId === 'string' && clean.ownerId.trim()) ||
-      '';
-    const claimed = mode === 'off' && holdId ? claimOptOutHold(holdId, ownerId, key) : null;
-    const releaseOff = claimed || (VALID_AI_MODES.has(mode) && has('settings.set')
+    const ownerId = resolvePanelOwnerId(ctx, clean);
+    const arrivalSeq = ++modeArrivalSeq;
+    const expectedOffEpoch = Number.isInteger(clean.expectedOffEpoch) && clean.expectedOffEpoch >= 0
+      ? clean.expectedOffEpoch
+      : null;
+    if (!stopped && mode === 'off' && key) {
+      latestOffArrivalSeq[key] = arrivalSeq;
+      offEpoch[key]++;
+    }
+    const claimed = mode === 'off' && holdId && key ? claimOptOutHold(holdId, ownerId, key) : null;
+    const releaseOff = claimed || (key && VALID_AI_MODES.has(mode) && has('settings.set')
       ? beginPendingOffBarrier(key, mode)
       : () => {});
     let p;
     try {
-      p = enqueue(() => handleSetAiMode(clean, releaseOff, ctx?.signal), 'setAiMode');
+      p = enqueue(() => handleSetAiMode(clean, releaseOff, ctx?.signal, { arrivalSeq, expectedOffEpoch }), 'setAiMode');
     } catch (err) {
       releaseOff();
       throw err;

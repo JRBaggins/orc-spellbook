@@ -1777,12 +1777,19 @@ test('Gate 6 Cycle 9 UI: pagehide preserves pending Off, sidebar card swap stays
     });
     try {
       await ctx.flush();
+      // Live panel: Off stays displayed across intermediate codex broadcast both while pending and while in-flight.
       const sel = ctx.document.getElementById('ai-mode-select');
       sel.value = 'codex';
       sel.dispatchEvent(new Event('change', { bubbles: true }));
       await pause();
       sel.value = 'off';
       sel.dispatchEvent(new Event('change', { bubbles: true }));
+      await pause();
+      assert.equal(sel.value, 'off');
+      ctx.emitPlugin('atlas.settingsChanged', {
+        settings: { ...store, aiSuggestCli: 'codex' },
+        settingsGen: 5,
+      });
       await pause();
       assert.equal(sel.value, 'off');
 
@@ -1831,15 +1838,17 @@ test('Gate 6 Cycle 9 UI: pagehide preserves pending Off, sidebar card swap stays
     try {
       await ctx.flush();
       ctx.click('[data-tab="library"]');
-      ctx.input('#library-search', 'Original Red');
+      ctx.click('[data-src="custom"]');
       assert.ok(ctx.document.querySelector('[data-push-prompt="pack--x"]'));
+      assert.equal(ctx.document.body.textContent.includes('Original Red'), true);
       ctx.emitPlugin('atlas.settingsChanged', {
         settings: { ...boot.settings, customPackPath: '/b.json' },
         settingsGen: 2,
       });
       await ctx.flush();
-      ctx.input('#library-search', 'Replacement Blue');
+      // Assert immediately without touching #library-search so a missing auto-refresh cannot be masked.
       assert.equal(ctx.document.body.textContent.includes('Original Red'), false);
+      assert.equal(ctx.document.body.textContent.includes('Replacement Blue'), true);
       ctx.click('[data-push-prompt="pack--x"]');
       await ctx.flush();
       assert.equal(pushCalls.length, 1);
@@ -2004,6 +2013,193 @@ test('Gate 6 Cycle 9 UI: pagehide preserves pending Off, sidebar card swap stays
       assert.ok(ctx.document.querySelector('#library-results [data-card-id="pack--c"]'));
       assert.equal(ctx.document.querySelector('[data-load-more="pack"]'), null);
       assert.equal(ctx.document.body.textContent.includes('REV_UPDATED_WARN'), true);
+    } finally {
+      ctx.cleanup();
+    }
+  }
+});
+
+test('Gate 6 Cycle 10 UI: cross-panel Off beats queued opt-in, repeated pack drift preserves old snapshot, and editor rebuild keeps Save disabled', async () => {
+  const realSetTimeout = globalThis.setTimeout;
+  const pause = () => new Promise((r) => setImmediate(r));
+
+  // P1-1: Panel A queues Claude behind stalled Codex write; Panel B selects Off -> final stored & UI mode is Off with 0 provider calls.
+  {
+    const ctxA = { panel: { id: 'panel-A', surface: 'editor', contributionId: 'prompt-atlas' } };
+    const ctxB = { panel: { id: 'panel-B', surface: 'editor', contributionId: 'prompt-atlas' } };
+    const store = { language: 'en', theme: 'auto', defaultStyle: 'claude-xml', pasteMode: 'auto', aiSuggestCli: 'off', aiPolishCli: 'off', customPackPath: '' };
+    const writes = [];
+    const dispatched = [];
+    let releaseFirstSet = null;
+    let ctx;
+    const handlers = new Map();
+    const orca = {
+      api: { major: 1, minor: 10 },
+      log: () => {},
+      panels: {
+        handle: (k, h) => handlers.set(k, h),
+        post: (ev, payload) => { if (ctx) ctx.emitPlugin(ev, payload); },
+      },
+      events: { on: () => ({ dispose() {} }) },
+      commands: { register: () => ({ dispose() {} }) },
+      storage: { get: async () => null, set: async () => {}, delete: async () => {} },
+      settings: { onDidChange: () => ({ dispose() {} }) },
+      host: {
+        has: () => true,
+        call: async (m, p) => {
+          if (m === 'settings.get') return { settings: { ...store } };
+          if (m === 'settings.set') {
+            writes.push(p.value);
+            if (!releaseFirstSet) {
+              return new Promise((r) => {
+                releaseFirstSet = () => { store[p.key] = p.value; r({ ok: true }); };
+              });
+            }
+            store[p.key] = p.value;
+            return { ok: true };
+          }
+          if (m === 'workspace.readContext') return { workspaceId: 'ws-1', displayName: 'demo', branch: 'main', terminals: [] };
+          if (m === 'workspace.list') return { workspaces: [{ id: 'ws-1', name: 'demo', branch: 'main', path: '' }] };
+          if (m === 'agents.list') return { agents: [] };
+          if (m === 'terminal.list') return { terminals: [] };
+          return {};
+        },
+      },
+    };
+    const w = await startWorker(orca, {
+      detectCliFn: () => 'claude',
+      aiSuggestFn: async (_d, o) => {
+        dispatched.push(o.cli);
+        return { ok: true, cli: o.cli, suggestions: [{ id: 'ai-0', label: 'X', suffix: ' x.', isAi: true, isStarter: false, lang: 'en' }] };
+      },
+    });
+    ctx = await mountController({
+      mode: 'tab',
+      handler: (name, input) => handlers.get(name)(input, ctxA),
+    });
+    try {
+      await ctx.flush();
+      ctx.input('#studio-draft', 'sample draft for cross panel off');
+      const sel = ctx.document.getElementById('ai-mode-select');
+      sel.value = 'codex';
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+      await pause();
+      sel.value = 'claude';
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+      await pause();
+      const offP = handlers.get('atlas.setAiMode')({ mode: 'off', target: 'suggest' }, ctxB);
+      releaseFirstSet();
+      const offRes = await offP;
+      assert.equal(offRes.ok, true);
+      assert.equal(offRes.aiSuggestCli, 'off');
+      await ctx.flush();
+      await new Promise((r) => realSetTimeout(r, 20));
+      assert.deepEqual(writes, ['codex', 'off']);
+      assert.equal(store.aiSuggestCli, 'off');
+      assert.equal(sel.value, 'off');
+      assert.equal(dispatched.length, 0);
+    } finally {
+      ctx.cleanup();
+      await w.stop();
+    }
+  }
+
+  // P2-1: repeated mid-scan revision drift preserves initial snapshot A and reports error toast.
+  {
+    const mk = (id, title) => ({ id, title, summary: 's', whenToUse: 'w', category: 'build-code', sourceId: 'custom', tags: [], prompt: `BODY_${id}`, origin: 'pack' });
+    const boot = makeBootstrap({
+      workspace: { id: 'ws-1', name: 'demo' },
+      targets: [{ terminalId: 'term-1', label: 'zsh', agent: null, state: 'terminal', isAgent: false, supportsBracketedPaste: false }],
+    });
+    boot.settings.customPackPath = '/drift.json';
+    boot.settingsGen = 1;
+    boot.packPrompts = [mk('pack--a0', 'Old Snapshot A')];
+    boot.packTotal = 3;
+    boot.packRevision = 'revA';
+    const pages = [
+      { ok: true, source: 'pack', offset: 1, total: 3, revision: 'revB', items: [mk('pack--b1', 'B1')], hasMore: true, warnings: [] },
+      { ok: true, source: 'pack', offset: 0, total: 3, revision: 'revB', items: [mk('pack--b0', 'B0')], hasMore: true, warnings: [] },
+      { ok: true, source: 'pack', offset: 1, total: 3, revision: 'revC', items: [mk('pack--c1', 'C1')], hasMore: true, warnings: [] },
+      { ok: true, source: 'pack', offset: 0, total: 3, revision: 'revC', items: [mk('pack--c0', 'Partial C0')], hasMore: true, warnings: [] },
+      { ok: true, source: 'pack', offset: 1, total: 3, revision: 'revD', items: [mk('pack--d1', 'D1')], hasMore: false, warnings: [] },
+    ];
+    let pageIdx = 0;
+    const ctx = await mountController({
+      mode: 'tab',
+      handler: async (name) => {
+        if (name === 'atlas.bootstrap') return boot;
+        if (name === 'atlas.listPromptsPage') return pages[pageIdx++] || pages[pages.length - 1];
+        return { ok: true };
+      },
+    });
+    try {
+      await ctx.flush();
+      ctx.click('[data-tab="library"]');
+      assert.ok(ctx.document.querySelector('#library-results [data-card-id="pack--a0"]'));
+      ctx.click('[data-load-more="pack"]');
+      await ctx.flush();
+      assert.ok(ctx.document.querySelector('#library-results [data-card-id="pack--a0"]'));
+      assert.equal(ctx.document.querySelector('#library-results [data-card-id="pack--c0"]'), null);
+      assert.match(ctx.document.getElementById('toast-root').textContent, /kept changing/i);
+    } finally {
+      ctx.cleanup();
+    }
+  }
+
+  // P2-2: overlay rebuild during pending create keeps Save disabled and prevents duplicate create requests.
+  {
+    const boot = makeBootstrap({
+      workspace: { id: 'ws-1', name: 'demo' },
+      targets: [{ terminalId: 'term-1', label: 'zsh', agent: null, state: 'terminal', isAgent: false, supportsBracketedPaste: false }],
+    });
+    boot.settingsGen = 1;
+    const saves = [];
+    let releaseSave = null;
+    const ctx = await mountController({
+      mode: 'tab',
+      handler: async (name, input) => {
+        if (name === 'atlas.bootstrap') return boot;
+        if (name === 'atlas.saveCustomPrompt') {
+          saves.push(input);
+          return new Promise((r) => {
+            releaseSave = () => r({
+              ok: true,
+              prompt: { id: 'custom-once', title: input.title, summary: '', whenToUse: '', avoidWhen: '', category: input.category, sourceId: 'custom', tags: [], prompt: input.prompt, origin: 'custom' },
+              customPrompts: [{ id: 'custom-once', title: input.title, summary: '', whenToUse: '', avoidWhen: '', category: input.category, sourceId: 'custom', tags: [], prompt: input.prompt, origin: 'custom' }],
+              customTotal: 1,
+            });
+          });
+        }
+        return { ok: true };
+      },
+    });
+    try {
+      await ctx.flush();
+      ctx.click('[data-tab="library"]');
+      ctx.click('[data-action="new-prompt"]');
+      ctx.input('#ed-title', 'Single Save');
+      ctx.input('#ed-prompt', 'draft abc');
+      const form1 = ctx.document.getElementById('custom-prompt-form');
+      form1.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      await pause();
+      assert.equal(form1.querySelector('button[type="submit"]').disabled, true);
+      assert.equal(saves.length, 1);
+
+      ctx.emitPlugin('atlas.settingsChanged', {
+        settings: { ...boot.settings, language: 'zh-CN' },
+        settingsGen: 2,
+      });
+      await pause();
+      const form2 = ctx.document.getElementById('custom-prompt-form');
+      assert.equal(form2.querySelector('button[type="submit"]').disabled, true);
+      form2.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      await pause();
+      assert.equal(saves.length, 1);
+
+      releaseSave();
+      await ctx.flush();
+      assert.equal(ctx.document.getElementById('custom-prompt-form'), null);
+      assert.equal(saves.length, 1);
     } finally {
       ctx.cleanup();
     }

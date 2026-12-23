@@ -2818,6 +2818,176 @@ test('Gate 6 Cycle 9: owner-scoped opt-out holds, workspace cache generation gua
   }
 });
 
+test('Gate 6 Cycle 10: ctx.panel.id hold ownership & strict target validation, unverified agents.list push blocking, and cross-panel opt-out epoch ordering', async () => {
+  const pause = () => new Promise((r) => setImmediate(r));
+  const ctxA = { panel: { id: 'panel-A', surface: 'editor', contributionId: 'prompt-atlas' } };
+  const ctxB = { panel: { id: 'panel-B', surface: 'editor', contributionId: 'prompt-atlas' } };
+
+  // P1-2: authoritative ctx.panel.id defeats matching spoofed ownerId and invalid/omitted target never bypasses key check.
+  {
+    const store = { aiSuggestCli: 'claude', aiPolishCli: 'off' };
+    let dispatched = 0;
+    const mock = createMockOrca({ settings: store });
+    const w = await startWorker(mock.orca, {
+      detectCliFn: () => 'claude',
+      aiSuggestFn: async () => {
+        dispatched++;
+        return { ok: true, cli: 'claude', suggestions: [{ id: 'ai-0', label: 'X', suffix: ' x.', isAi: true, isStarter: false, lang: 'en' }] };
+      },
+    });
+    try {
+      const hA = await mock.handlers.get('atlas.holdOptOut')({ target: 'suggest', holdId: 'shared-ctx', ownerId: 'same-id' }, ctxA);
+      assert.equal(hA.ok, true);
+      assert.equal((await mock.handlers.get('atlas.holdOptOut')({ target: 'bogus', holdId: 'bad-t', ownerId: 'same-id' }, ctxA)).error, 'invalid_target');
+      assert.equal((await mock.handlers.get('atlas.holdOptOut')({ holdId: 'missing-t', ownerId: 'same-id' }, ctxA)).error, 'invalid_target');
+
+      const dupB = await mock.handlers.get('atlas.holdOptOut')({ target: 'suggest', holdId: 'shared-ctx', ownerId: 'same-id' }, ctxB);
+      assert.equal(dupB.ok, false);
+      assert.equal(dupB.error, 'hold_conflict');
+
+      const relB = await mock.handlers.get('atlas.releaseOptOut')({ target: 'suggest', holdId: 'shared-ctx', ownerId: 'same-id' }, ctxB);
+      assert.equal(relB.ok, false);
+      assert.equal(relB.error, 'hold_owner_mismatch');
+
+      const relBadTarget = await mock.handlers.get('atlas.releaseOptOut')({ target: 'bogus', holdId: 'shared-ctx', ownerId: 'same-id' }, ctxA);
+      assert.equal(relBadTarget.ok, false);
+      assert.equal(relBadTarget.error, 'invalid_target');
+      const relMissingTarget = await mock.handlers.get('atlas.releaseOptOut')({ holdId: 'shared-ctx', ownerId: 'same-id' }, ctxA);
+      assert.equal(relMissingTarget.ok, false);
+      assert.equal(relMissingTarget.error, 'invalid_target');
+
+      const blocked = await mock.handlers.get('atlas.aiSuggest')({ draft: 'must stay blocked', expectedCli: 'claude' }, ctxB);
+      assert.equal(blocked.ok, false);
+      assert.equal(blocked.error, 'cli_disabled');
+      assert.equal(dispatched, 0);
+
+      assert.equal((await mock.handlers.get('atlas.releaseOptOut')({ target: 'suggest', holdId: 'shared-ctx', ownerId: 'same-id' }, ctxA)).ok, true);
+      assert.equal((await mock.handlers.get('atlas.aiSuggest')({ draft: 'allowed now', expectedCli: 'claude' }, ctxB)).ok, true);
+      assert.equal(dispatched, 1);
+    } finally {
+      await w.stop();
+    }
+  }
+
+  // P1-3: failed, malformed, error-enveloped, or truncated agents.list blocks unverified shell-bound submit.
+  {
+    const sends = [];
+    let agentsMode = 'throw';
+    const mock = createMockOrca();
+    const orig = mock.orca.host.call.bind(mock.orca.host);
+    mock.orca.host.call = async (k, p) => {
+      if (k === 'workspace.readContext') return { workspaceId: 'ws-1', branch: 'main', displayName: 'demo', terminals: [{ id: 'term-1', title: 'zsh' }] };
+      if (k === 'workspace.list') return { workspaces: [{ id: 'ws-1', name: 'demo', branch: 'main', path: '' }], truncated: false };
+      if (k === 'terminal.list') return { terminals: [{ id: 'term-1', title: 'zsh' }, { id: 'agent-1', title: 'Claude' }], truncated: false };
+      if (k === 'agents.list') {
+        if (agentsMode === 'throw') throw new Error('timeout');
+        if (agentsMode === 'err-envelope') return { ok: false, error: 'busy', agents: [] };
+        if (agentsMode === 'malformed') return { agents: 'not-an-array' };
+        if (agentsMode === 'truncated-empty') return { agents: [], truncated: true };
+        if (agentsMode === 'truncated-with-agent') {
+          return { agents: [{ terminalId: 'agent-1', agent: 'claude', state: 'waiting', title: 'Claude' }], truncated: true };
+        }
+      }
+      if (k === 'terminal.focus') return { focused: true };
+      if (k === 'terminal.sendText') { sends.push(p); return { accepted: true }; }
+      return orig(k, p);
+    };
+    const w = await startWorker(mock.orca);
+    try {
+      for (const mode of ['throw', 'err-envelope', 'malformed', 'truncated-empty']) {
+        agentsMode = mode;
+        const r = await mock.handlers.get('atlas.push')({ text: 'demo', enter: true, terminalId: 'term-1', workspaceId: 'ws-1', expectedIsAgent: false }, ctxA);
+        assert.equal(r.ok, false, `expected reject for agentsMode=${mode}`);
+        assert.equal(r.error, 'target_kind_unverified', `expected target_kind_unverified for agentsMode=${mode}`);
+      }
+      assert.equal(sends.length, 0);
+
+      agentsMode = 'truncated-with-agent';
+      const unverifiedShell = await mock.handlers.get('atlas.push')({ text: 'demo', enter: true, terminalId: 'term-1', workspaceId: 'ws-1', expectedIsAgent: false }, ctxA);
+      assert.equal(unverifiedShell.ok, false);
+      assert.equal(unverifiedShell.error, 'target_kind_unverified');
+      const verifiedAgent = await mock.handlers.get('atlas.push')({ text: 'demo', enter: true, terminalId: 'agent-1', workspaceId: 'ws-1', expectedIsAgent: true }, ctxA);
+      assert.equal(verifiedAgent.ok, true);
+      assert.equal(sends.length, 1);
+      assert.equal(sends[0].terminalId, 'agent-1');
+    } finally {
+      await w.stop();
+    }
+  }
+
+  // P1-1 worker-level: queued earlier opt-in, stale expectedOffEpoch after external Off, and active cross-panel hold all reject with superseded_by_opt_out.
+  {
+    const store = { aiSuggestCli: 'claude', aiPolishCli: 'off' };
+    const writes = [];
+    let releaseFirstSet = null;
+    let onSettingsChange = null;
+    const mock = createMockOrca({ settings: store });
+    mock.orca.settings = {
+      onDidChange(fn) {
+        onSettingsChange = fn;
+        return { dispose() {} };
+      },
+    };
+    const orig = mock.orca.host.call.bind(mock.orca.host);
+    mock.orca.host.call = (k, p) => {
+      if (k === 'settings.get') return { settings: { ...store } };
+      if (k === 'settings.set') {
+        writes.push(p.value);
+        if (writes.length === 1) {
+          return new Promise((r) => {
+            releaseFirstSet = () => { store[p.key] = p.value; r({ ok: true }); };
+          });
+        }
+        store[p.key] = p.value;
+        return Promise.resolve({ ok: true });
+      }
+      return orig(k, p);
+    };
+    const w = await startWorker(mock.orca, { detectCliFn: () => 'claude' });
+    try {
+      const boot = await mock.handlers.get('atlas.bootstrap')({ forceSettings: true });
+      const initialEpoch = boot.offEpoch.aiSuggestCli;
+
+      const codexP = mock.handlers.get('atlas.setAiMode')({ mode: 'codex', target: 'suggest', expectedOffEpoch: initialEpoch }, ctxA);
+      await pause();
+      const staleClaudeP = mock.handlers.get('atlas.setAiMode')({ mode: 'claude', target: 'suggest', expectedOffEpoch: initialEpoch }, ctxA);
+      await pause();
+      const offP = mock.handlers.get('atlas.setAiMode')({ mode: 'off', target: 'suggest' }, ctxB);
+      releaseFirstSet();
+      const [codexRes, staleRes, offRes] = await Promise.all([codexP, staleClaudeP, offP]);
+      assert.equal(codexRes.ok, true);
+      assert.equal(staleRes.ok, false);
+      assert.equal(staleRes.error, 'superseded_by_opt_out');
+      assert.equal(offRes.ok, true);
+      assert.deepEqual(writes, ['codex', 'off']);
+      assert.equal(store.aiSuggestCli, 'off');
+
+      // Stale epoch after external settings.onDidChange transition to off is also rejected without writing.
+      store.aiSuggestCli = 'claude';
+      onSettingsChange({ key: 'aiSuggestCli' });
+      await pause();
+      store.aiSuggestCli = 'off';
+      onSettingsChange({ key: 'aiSuggestCli' });
+      await pause();
+      const writeCountBefore = writes.length;
+      const staleAfterExt = await mock.handlers.get('atlas.setAiMode')({ mode: 'claude', target: 'suggest', expectedOffEpoch: initialEpoch }, ctxA);
+      assert.equal(staleAfterExt.ok, false);
+      assert.equal(staleAfterExt.error, 'superseded_by_opt_out');
+      assert.equal(writes.length, writeCountBefore);
+
+      // Active cross-panel hold blocks another panel's opt-in without writing.
+      assert.equal((await mock.handlers.get('atlas.holdOptOut')({ target: 'suggest', holdId: 'block-opt-in' }, ctxB)).ok, true);
+      const blockedOptIn = await mock.handlers.get('atlas.setAiMode')({ mode: 'claude', target: 'suggest', expectedOffEpoch: offRes.offEpoch.aiSuggestCli + 1 }, ctxA);
+      assert.equal(blockedOptIn.ok, false);
+      assert.equal(blockedOptIn.error, 'superseded_by_opt_out');
+      assert.equal(writes.length, writeCountBefore);
+      assert.equal((await mock.handlers.get('atlas.releaseOptOut')({ target: 'suggest', holdId: 'block-opt-in' }, ctxB)).ok, true);
+    } finally {
+      await w.stop();
+    }
+  }
+});
+
 test('parseGhostSuggestionsJson preserves embedded fences, fixes English sentence spacing, and resolveCliBinary rejects directories & relative PATH', async () => {
   const raw = '```json\n{"suggestions":[{"label":"Add profiling","suffix":"make this faster by profiling CPU hotspots first."},{"label":"Add profiling","suffix":"make this faster by profiling CPU hotspots first."}]}\n```';
   const parsed = parseGhostSuggestionsJson(raw, 'make this faster', 'en');
