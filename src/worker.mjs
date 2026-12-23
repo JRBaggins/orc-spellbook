@@ -617,7 +617,7 @@ export async function startWorker(
   function parseMigrationJournal(raw) {
     const map = new Map();
     const deleteOld = new Set();
-    let remapped = false;
+    const remappedIds = new Set();
     if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
       if (raw.map && typeof raw.map === 'object' && !Array.isArray(raw.map)) {
         for (const [k, v] of Object.entries(raw.map)) {
@@ -631,9 +631,16 @@ export async function startWorker(
           if (typeof k === 'string' && k) deleteOld.add(k);
         }
       }
-      remapped = raw.remapped === true;
+      if (Array.isArray(raw.remappedIds)) {
+        for (const k of raw.remappedIds) {
+          if (typeof k === 'string' && k) remappedIds.add(k);
+        }
+      } else if (raw.remapped === true) {
+        // Backward compatibility with pre-upgrade journals that stored a journal-wide boolean.
+        for (const oldId of map.keys()) remappedIds.add(oldId);
+      }
     }
-    return { map, deleteOld, remapped };
+    return { map, deleteOld, remappedIds };
   }
 
   async function runCustomIdMigration() {
@@ -643,7 +650,7 @@ export async function startWorker(
       publishMigrationWarning(`Could not read custom ID migration journal (${pendingRes.error}).`);
       return { ok: false, error: pendingRes.error, migrated: [], warnings: migrationWarnings };
     }
-    const { map: pendingMap, deleteOld: pendingDelete, remapped: journalRemapped } = parseMigrationJournal(pendingRes.value);
+    const { map: pendingMap, deleteOld: pendingDelete, remappedIds } = parseMigrationJournal(pendingRes.value);
     for (const oldId of pendingDelete) {
       if (!pendingMap.has(oldId)) {
         publishMigrationWarning(`Cannot safely clean up legacy custom prompt "${oldId}" without a verified replacement mapping.`);
@@ -836,6 +843,7 @@ export async function startWorker(
       const journalWrite = await writeStorageStrict(STORAGE_KEYS.migrationPending, {
         map: Object.fromEntries(pendingMap),
         deleteOld: [...pendingDelete],
+        remappedIds: [...remappedIds],
       });
       if (!journalWrite.ok) {
         publishMigrationWarning(`Failed saving custom ID migration journal (${journalWrite.error}).`);
@@ -854,7 +862,8 @@ export async function startWorker(
     }
 
     // Phase 4: remap favorites and recents STRICTLY BEFORE deleting old keys or clearing journal.
-    if (pendingMap.size > 0 && !journalRemapped) {
+    const toRemap = new Map([...pendingMap.entries()].filter(([oldId]) => !remappedIds.has(oldId)));
+    if (toRemap.size > 0) {
       const favRes = await readFavoritesStrict();
       if (!favRes.ok) {
         publishMigrationWarning(`Migrated custom IDs, but failed reading favorites (${favRes.error}).`);
@@ -864,7 +873,7 @@ export async function startWorker(
       const nextFav = [];
       let favChanged = false;
       for (const f of favRes.value) {
-        const mapped = pendingMap.get(f) || f;
+        const mapped = toRemap.get(f) || f;
         if (mapped !== f) favChanged = true;
         if (!seenFav.has(mapped)) {
           seenFav.add(mapped);
@@ -888,7 +897,7 @@ export async function startWorker(
       const nextRec = [];
       let recChanged = false;
       for (const r of recRes.value) {
-        const mapped = pendingMap.get(r.id) || r.id;
+        const mapped = toRemap.get(r.id) || r.id;
         if (mapped !== r.id) recChanged = true;
         const k = `${mapped}\0${r.action}`;
         if (!seenRec.has(k)) {
@@ -903,6 +912,7 @@ export async function startWorker(
           return { ok: false, error: rw.error, migrated: [], warnings: migrationWarnings };
         }
       }
+      for (const oldId of toRemap.keys()) remappedIds.add(oldId);
     }
 
     // Phase 5: delete old colliding keys, then remove durable journal.
@@ -929,6 +939,7 @@ export async function startWorker(
         map: remainingMap,
         deleteOld: remainingDelete,
         remapped: true,
+        remappedIds: remainingDelete.filter((id) => remappedIds.has(id)),
       });
       publishMigrationWarning(`Migrated custom IDs, but failed removing ${remainingDelete.length} legacy prompt record${remainingDelete.length === 1 ? '' : 's'}.`);
       return { ok: false, error: 'storage_delete_failed', migrated: [], warnings: migrationWarnings };
@@ -1508,8 +1519,8 @@ export async function startWorker(
 
     if (focus && has('terminal.focus')) {
       const focusRes = await call('terminal.focus', { terminalId: target.terminalId });
-      // Require explicit focused === true so rejected/timed-out focus calls (null) abort send.
-      if (focusRes?.focused !== true) {
+      // Require explicit focused === true without host error envelope so contradictory responses abort send.
+      if (isHostCallErrorEnvelope(focusRes) || ownProp(focusRes, 'focused') !== true) {
         return { ok: false, error: 'focus_failed', terminalId: target.terminalId };
       }
     }
@@ -1526,7 +1537,7 @@ export async function startWorker(
       enter: formatted.enter,
     });
 
-    if (!sendRes?.accepted) {
+    if (isHostCallErrorEnvelope(sendRes) || ownProp(sendRes, 'accepted') !== true) {
       return { ok: false, error: 'send_rejected', terminalId: target.terminalId };
     }
 
@@ -1596,7 +1607,10 @@ export async function startWorker(
     }
 
     const res = await call('agent.launch', { workspaceId, agent, prompt: rawText });
-    if (!res?.terminalId) {
+    const launchedTerminalId = !isHostCallErrorEnvelope(res) && typeof ownProp(res, 'terminalId') === 'string'
+      ? ownProp(res, 'terminalId').trim()
+      : '';
+    if (!launchedTerminalId) {
       return { ok: false, error: 'launch_failed' };
     }
 
@@ -1608,7 +1622,7 @@ export async function startWorker(
 
     return {
       ok: true,
-      terminalId: res.terminalId,
+      terminalId: launchedTerminalId,
       agent,
       workspaceId,
       recents: recRes.ok ? recRes.recents : null,
@@ -1642,7 +1656,10 @@ export async function startWorker(
     const title = typeof input.title === 'string' && input.title.trim() ? clipText(input.title.trim(), 64) : 'Prompt Atlas';
     if (stopped || signal?.aborted) return { ok: false, error: stopped ? 'worker_stopped' : 'aborted' };
     const created = await call('terminal.create', { workspaceId: activeWsId, title });
-    if (!created?.terminalId) {
+    const createdTerminalId = !isHostCallErrorEnvelope(created) && typeof ownProp(created, 'terminalId') === 'string'
+      ? ownProp(created, 'terminalId').trim()
+      : '';
+    if (!createdTerminalId) {
       return { ok: false, error: 'create_failed' };
     }
     const after = await refreshTargets();
@@ -1660,9 +1677,9 @@ export async function startWorker(
     let finalState = after;
     if (has('terminal.focus')) {
       if (stopped || signal?.aborted) return { ok: false, error: stopped ? 'worker_stopped' : 'aborted' };
-      const focusRes = await call('terminal.focus', { terminalId: created.terminalId });
-      if (focusRes?.focused !== true) {
-        return { ok: false, error: 'focus_failed', terminalId: created.terminalId };
+      const focusRes = await call('terminal.focus', { terminalId: createdTerminalId });
+      if (isHostCallErrorEnvelope(focusRes) || ownProp(focusRes, 'focused') !== true) {
+        return { ok: false, error: 'focus_failed', terminalId: createdTerminalId };
       }
       if (stopped || signal?.aborted) return { ok: false, error: stopped ? 'worker_stopped' : 'aborted' };
       if (workspaceEpoch !== arrivalEpoch) {
@@ -1678,10 +1695,10 @@ export async function startWorker(
           return { ok: false, error: 'targets_stale' };
         }
         const stillLive = (Array.isArray(postFocus.targets) ? postFocus.targets : []).some(
-          (t) => t.terminalId === created.terminalId
+          (t) => t.terminalId === createdTerminalId
         );
         if (!stillLive) {
-          return { ok: false, error: 'targets_stale', terminalId: created.terminalId };
+          return { ok: false, error: 'targets_stale', terminalId: createdTerminalId };
         }
         finalState = postFocus;
       }
@@ -1689,9 +1706,9 @@ export async function startWorker(
     const targets = (Array.isArray(finalState.targets) ? finalState.targets : []).filter(
       (t) => !t.workspaceId || t.workspaceId === activeWsId
     );
-    if (!targets.some((t) => t.terminalId === created.terminalId)) {
+    if (!targets.some((t) => t.terminalId === createdTerminalId)) {
       targets.push({
-        terminalId: created.terminalId,
+        terminalId: createdTerminalId,
         label: title,
         agent: null,
         state: 'terminal',
@@ -1703,7 +1720,7 @@ export async function startWorker(
     }
     return {
       ok: true,
-      terminalId: created.terminalId,
+      terminalId: createdTerminalId,
       workspace: finalState.workspace,
       targets,
       seq: finalState.seq,
@@ -2494,6 +2511,7 @@ export async function startWorker(
       key === 'theme' ||
       key === 'pasteMode';
     if (broadcastTouched) {
+      deferredSettingsBroadcast = true;
       readSettings(true)
         .then((fresh) => {
           if (stopped || fresh._readFailed) return;

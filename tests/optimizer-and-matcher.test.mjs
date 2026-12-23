@@ -284,6 +284,13 @@ test('writing scenario omits git-worktree boilerplate, buildLineDiff handles reo
     ZH_SAMPLES.zhWriteCodeOptTutorial,
     ZH_SAMPLES.zhWriteCodeOptReportForSummary,
     ZH_SAMPLES.zhWriteCodeOptGuideForNewbies,
+    ZH_SAMPLES.zhWriteCodeDeOptGuideNewbies,
+    ZH_SAMPLES.zhWriteCodeOptGuideWithExamples,
+    ZH_SAMPLES.zhWritePythonScriptUsageGuide,
+    ZH_SAMPLES.zhWriteCodeOptBestPracticesGuide,
+    ZH_SAMPLES.zhComposeCodeOptSummaryForTeam,
+    ZH_SAMPLES.zhWriteCliToolUsageManual,
+    ZH_SAMPLES.zhWriteSdkIntegrationDoc,
   ]) {
     assert.equal(detectScenario(writingZh), 'writing', `expected writing scenario for: ${writingZh}`);
     for (const style of OPTIMIZATION_STYLES) {
@@ -296,6 +303,11 @@ test('writing scenario omits git-worktree boilerplate, buildLineDiff handles reo
     ZH_SAMPLES.zhWriteCodeToGenAnalysisReport,
     ZH_SAMPLES.zhWriteFnSummarizeArticle,
     ZH_SAMPLES.zhWriteCodeOptApiPerfWeekly,
+    ZH_SAMPLES.zhWriteJsFnGenDoc,
+    ZH_SAMPLES.zhWriteJsFnAutoGenApiDoc,
+    ZH_SAMPLES.zhWriteAutoGenApiDocCli,
+    ZH_SAMPLES.zhWriteGenApiDocTool,
+    ZH_SAMPLES.zhWriteFnToGenWeekly,
   ]) {
     assert.equal(detectScenario(engZh), 'general', `expected general engineering scenario for: ${engZh}`);
   }

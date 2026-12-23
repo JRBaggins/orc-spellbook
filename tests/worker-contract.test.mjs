@@ -1324,6 +1324,7 @@ test('cleanup-only retry preserves replacement mapping and skips double-remappin
     map: { [collidingId]: targetId },
     deleteOld: [collidingId],
     remapped: true,
+    remappedIds: [collidingId],
   });
   await w1.stop();
 
@@ -2319,5 +2320,141 @@ test('parseGhostSuggestionsJson preserves embedded fences, fixes English sentenc
     assert.equal(childEnv.OPENAI_API_KEY, undefined);
   } finally {
     await rm(tmp, { recursive: true, force: true });
+  }
+});
+
+test('Gate 6 Cycle 19: deferred broadcast after failed onDidChange read, per-ID migration remappedIds, and contradictory host error envelopes', async () => {
+  const pause = () => new Promise((r) => setImmediate(r));
+
+  // C18-P2-03: transient settings.get failure on onDidChange still replays atlas.settingsChanged on next successful read.
+  for (const [key, nextVal] of [
+    ['theme', 'dark'],
+    ['defaultStyle', 'matt-grill'],
+    ['language', 'zh-CN'],
+    ['customPackPath', '/not-found.json'],
+    ['aiSuggestCli', 'codex'],
+  ]) {
+    let change = null;
+    let failGet = false;
+    const store = {
+      theme: 'light',
+      defaultStyle: 'claude-xml',
+      language: 'en',
+      pasteMode: 'auto',
+      customPackPath: '',
+      aiSuggestCli: 'off',
+      aiPolishCli: 'claude',
+    };
+    const mock = createMockOrca({ settings: store });
+    mock.orca.settings = { onDidChange(fn) { change = fn; return { dispose() {} }; } };
+    const orig = mock.orca.host.call.bind(mock.orca.host);
+    mock.orca.host.call = (k, p) => (
+      k === 'settings.get'
+        ? (failGet ? { ok: false, error: 'busy' } : { settings: { ...store } })
+        : orig(k, p)
+    );
+    const w = await startWorker(mock.orca, {
+      detectCliFn: () => null,
+      aiPolishFn: async () => ({ ok: true, cli: 'claude', text: 'ok' }),
+    });
+    try {
+      await w.bootstrap();
+      const beforePosts = mock.posts.filter((p) => p.event === 'atlas.settingsChanged').length;
+      store[key] = nextVal;
+      failGet = true;
+      change({ key });
+      await pause();
+      assert.equal(mock.posts.filter((p) => p.event === 'atlas.settingsChanged').length, beforePosts);
+      failGet = false;
+      const pol = await w.aiPolish({ draft: 'recover broadcast', expectedCli: 'claude' });
+      assert.equal(pol.ok, true);
+      await pause();
+      const emitted = mock.posts.filter((p) => p.event === 'atlas.settingsChanged').slice(beforePosts);
+      assert.ok(emitted.length >= 1, `expected deferred settingsChanged broadcast for ${key}`);
+      assert.equal(emitted.at(-1).payload.settings[key], nextVal, `expected updated ${key} in deferred broadcast`);
+    } finally {
+      await w.stop();
+    }
+  }
+
+  // C18-P2-04: pending cleanup journal with remapped:true still remaps newly colliding built-in IDs without double-remapping oldId.
+  {
+    const oldId = 'addy-spec-driven-development';
+    const prevTarget = 'custom-addy-spec-driven-development';
+    const newId = 'addy-x-anti-comprehension-debt';
+    const newTarget = 'custom-addy-x-anti-comprehension-debt';
+    const mock = createMockOrca();
+    mock.storage.set(`atlas.custom.${oldId}`, { id: oldId, title: 'Legacy Old', prompt: 'old body', category: 'build-code' });
+    mock.storage.set(`atlas.custom.${prevTarget}`, { id: prevTarget, title: 'Legacy Old', prompt: 'old body', category: 'build-code' });
+    mock.storage.set(`atlas.custom.${newId}`, { id: newId, title: 'Private New', prompt: 'new body', category: 'build-code' });
+    mock.storage.set('atlas.customIndex', [prevTarget, newId]);
+    mock.storage.set('atlas.migrationPending', {
+      map: { [oldId]: prevTarget },
+      deleteOld: [oldId],
+      remapped: true,
+    });
+    mock.storage.set('atlas.favorites', [prevTarget, oldId, newId]);
+    mock.storage.set('atlas.recents', [
+      { id: oldId, title: 'Built-in Old', action: 'copy', at: 1 },
+      { id: newId, title: 'Private New', action: 'copy', at: 2 },
+    ]);
+    const w = await startWorker(mock.orca, { detectCliFn: () => null });
+    try {
+      const boot = await w.bootstrap();
+      assert.equal(mock.storage.has('atlas.migrationPending'), false);
+      assert.equal(mock.storage.has(`atlas.custom.${oldId}`), false);
+      assert.equal(mock.storage.has(`atlas.custom.${newId}`), false);
+      assert.deepEqual(boot.customPrompts.map((p) => p.id), [prevTarget, newTarget]);
+      assert.deepEqual(boot.favorites, [prevTarget, oldId, newTarget]);
+      assert.ok(boot.recents.some((r) => r.id === oldId && r.title === 'Built-in Old'));
+      assert.ok(boot.recents.some((r) => r.id === newTarget && r.title === 'Private New'));
+    } finally {
+      await w.stop();
+    }
+  }
+
+  // C18-P3-01: contradictory host error envelopes abort focus, sendText, launchAgent, and createTerminal safely.
+  {
+    const mock = createMockOrca();
+    let mode = 'focus-error';
+    let sendCalls = 0;
+    const orig = mock.orca.host.call.bind(mock.orca.host);
+    mock.orca.host.call = async (k, p) => {
+      if (k === 'terminal.focus' && mode === 'focus-error') return { ok: false, error: 'focus_error', focused: true };
+      if (k === 'terminal.sendText') {
+        sendCalls++;
+        if (mode === 'send-str-false') return { accepted: 'false' };
+        if (mode === 'send-err-envelope') return { ok: false, error: 'send_err', accepted: true };
+      }
+      if (k === 'agent.launch' && mode === 'launch-err') return { ok: false, error: 'launch_err', terminalId: 'term-bad' };
+      if (k === 'terminal.create' && mode === 'create-err') return { ok: false, error: 'create_err', terminalId: 'term-bad' };
+      return orig(k, p);
+    };
+    const w = await startWorker(mock.orca, { detectCliFn: () => null });
+    try {
+      const pushBase = { text: 'example', terminalId: 'term-shell', workspaceId: 'ws-1', expectedIsAgent: false, enter: true };
+      mode = 'focus-error';
+      assert.equal((await mock.handlers.get('atlas.push')(pushBase)).error, 'focus_failed');
+      assert.equal(sendCalls, 0);
+
+      mode = 'send-str-false';
+      const r1 = await mock.handlers.get('atlas.push')(pushBase);
+      assert.equal(r1.ok, false);
+      assert.equal(r1.error, 'send_rejected');
+
+      mode = 'send-err-envelope';
+      const r2 = await mock.handlers.get('atlas.push')(pushBase);
+      assert.equal(r2.ok, false);
+      assert.equal(r2.error, 'send_rejected');
+      assert.equal((mock.storage.get('atlas.recents') || []).length, 0);
+
+      mode = 'launch-err';
+      assert.equal((await mock.handlers.get('atlas.launchAgent')({ text: 'hello', workspaceId: 'ws-1' })).error, 'launch_failed');
+
+      mode = 'create-err';
+      assert.equal((await mock.handlers.get('atlas.createTerminal')({ workspaceId: 'ws-1' })).error, 'create_failed');
+    } finally {
+      await w.stop();
+    }
   }
 });
