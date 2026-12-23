@@ -912,19 +912,6 @@ body[data-mode="tab"] .panel-card {
   box-shadow: none;
 }
 
-.kbd-pill.opt-in {
-  color: var(--accent);
-  border-color: color-mix(in srgb, var(--accent) 26%, transparent);
-  background: var(--accent-soft);
-  font-weight: 500;
-  box-shadow: none;
-}
-
-.kbd-pill.opt-in:hover {
-  background: var(--sel);
-  color: var(--accent);
-}
-
 .ai-status-pill {
   display: inline-flex;
   align-items: center;
@@ -952,9 +939,11 @@ body[data-mode="tab"] .panel-card {
   animation: aiPulse 1.1s ease-in-out infinite;
 }
 
-.ai-mode-select {
+.ai-mode-badge {
+  display: inline-flex;
+  align-items: center;
   height: 23px;
-  padding: 0 7px;
+  padding: 0 8px;
   font-family: var(--font-sans);
   font-size: 11px;
   font-weight: 500;
@@ -963,15 +952,10 @@ body[data-mode="tab"] .panel-card {
   color: var(--ctl-fg);
   border-radius: var(--radius-xs);
   white-space: nowrap;
-  cursor: pointer;
+  cursor: default;
 }
 
-.ai-mode-select:hover {
-  background: var(--pill);
-  color: var(--fg);
-}
-
-.ai-mode-select.active {
+.ai-mode-badge.active {
   background: var(--accent-soft);
   border-color: color-mix(in srgb, var(--accent) 24%, transparent);
   color: var(--accent);

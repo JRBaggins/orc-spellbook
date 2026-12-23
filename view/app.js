@@ -51,7 +51,6 @@ const ICON_THEME_DARK = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1
 
 const AI_SUGGEST_DEBOUNCE_MS = 550;
 const VALID_AI_MODES = ['off', 'claude', 'codex'];
-const PANEL_INSTANCE_ID = globalThis.crypto?.randomUUID?.() || `p-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 
 const state = {
   disposed: false,
@@ -70,16 +69,6 @@ const state = {
   },
   detectedAiCli: null,
   settingsGen: -1,
-  lastConfirmedAiSuggestCli: 'off',
-  aiModeWriting: false,
-  inFlightAiMode: null,
-  inFlightOffBaseEpoch: null,
-  pendingAiMode: null,
-  pendingAiModeBaseOffEpoch: null,
-  pendingAiModeQueuedAfterOwnOff: false,
-  aiModeOffEpoch: { aiSuggestCli: 0, aiPolishCli: 0 },
-  activeOptOutHoldId: '',
-  optOutHoldSeq: 0,
   optimizerStyleUserChosen: false,
   packRevision: '',
   capabilities: {
@@ -88,7 +77,6 @@ const state = {
     canCreateTerminal: true,
     canLaunchAgent: true,
     canStore: true,
-    canWriteSettings: true,
   },
   workspace: null,
   targets: [],
@@ -335,9 +323,6 @@ function translateWorkerError(res, textForCopy = '') {
   }
   if (err === 'storage_read_failed') return { msg: t.errStorageRead };
   if (err === 'storage_write_failed') return { msg: t.errStorageWrite };
-  if (err === 'settings_write_failed') return { msg: t.errSettingsWriteFailed };
-  if (err === 'settings_set_unavailable') return { msg: t.errSettingsUnavailable };
-  if (err === 'superseded_by_opt_out') return { msg: t.errSupersededByOptOut };
   if (err === 'provider_mismatch') return { msg: t.errProviderMismatch };
   return { msg: t.errGeneric(err) };
 }
@@ -358,22 +343,23 @@ function aiModeChipLabel() {
   return tr().aiModeLabel(normalizeAiMode(state.settings.aiSuggestCli), state.detectedAiCli);
 }
 
+function aiModeStatusTitle() {
+  const mode = normalizeAiMode(state.settings.aiSuggestCli);
+  return mode === 'off' ? tr().aiSuggestOffHint : tr().aiSuggestActiveHint(mode);
+}
+
 function syncSettingsAndInvalidate(nextSettings, detectedAiCli, incomingGen, { isBootstrap = false } = {}) {
-  if (!nextSettings || typeof nextSettings !== 'object') {
-    return { applied: false, suggestChanged: false, polishChanged: false, langChanged: false, packPathChanged: false, styleChanged: false, effectiveStyleChanged: false };
-  }
+  const empty = { applied: false, suggestChanged: false, polishChanged: false, langChanged: false, themeChanged: false, packPathChanged: false, styleChanged: false, effectiveStyleChanged: false };
+  if (!nextSettings || typeof nextSettings !== 'object') return empty;
   if (incomingGen === -1) {
-    if (state.settingsGen >= 0) {
-      return { applied: false, suggestChanged: false, polishChanged: false, langChanged: false, packPathChanged: false, styleChanged: false, effectiveStyleChanged: false };
-    }
+    if (state.settingsGen >= 0) return empty;
   } else if (Number.isFinite(incomingGen) && incomingGen >= 0) {
-    if (incomingGen < state.settingsGen || (isBootstrap && incomingGen <= state.settingsGen)) {
-      return { applied: false, suggestChanged: false, polishChanged: false, langChanged: false, packPathChanged: false, styleChanged: false, effectiveStyleChanged: false };
-    }
+    if (incomingGen < state.settingsGen || (isBootstrap && incomingGen <= state.settingsGen)) return empty;
     state.settingsGen = incomingGen;
   }
   const prevSuggest = normalizeAiMode(state.settings.aiSuggestCli);
   const prevPolish = normalizeAiMode(state.settings.aiPolishCli);
+  const prevTheme = ['auto', 'light', 'dark'].includes(state.settings.theme) ? state.settings.theme : 'auto';
   const prevDefaultStyle = state.settings.defaultStyle || 'claude-xml';
   const prevEffectiveStyle = state.optimizerStyle;
   const prevEffectiveLang = currentLang();
@@ -385,28 +371,33 @@ function syncSettingsAndInvalidate(nextSettings, detectedAiCli, incomingGen, { i
     aiSuggestCli: normalizeAiMode(nextSettings.aiSuggestCli ?? state.settings.aiSuggestCli),
   };
   state.settings = normalized;
-  state.lastConfirmedAiSuggestCli = normalized.aiSuggestCli;
   if (detectedAiCli !== undefined) state.detectedAiCli = detectedAiCli;
   if (!state.optimizerStyleUserChosen) {
     state.optimizerStyle = normalized.defaultStyle || 'claude-xml';
   }
   const nextEffectiveLang = currentLang();
+  const nextTheme = ['auto', 'light', 'dark'].includes(normalized.theme) ? normalized.theme : 'auto';
   const nextPackPath = String(normalized.customPackPath || '');
   const suggestChanged = prevSuggest !== normalized.aiSuggestCli;
   const polishChanged = prevPolish !== normalized.aiPolishCli;
   const langChanged = prevEffectiveLang !== nextEffectiveLang;
+  const themeChanged = prevTheme !== nextTheme;
   const packPathChanged = prevPackPath !== nextPackPath;
   const styleChanged = prevDefaultStyle !== (normalized.defaultStyle || 'claude-xml');
   const effectiveStyleChanged = prevEffectiveStyle !== state.optimizerStyle;
   if (suggestChanged || langChanged || effectiveStyleChanged) invalidateAiSuggest();
   if (polishChanged || langChanged || effectiveStyleChanged) invalidateAiPolish();
-  return { applied: true, suggestChanged, polishChanged, langChanged, packPathChanged, styleChanged, effectiveStyleChanged };
+  return { applied: true, suggestChanged, polishChanged, langChanged, themeChanged, packPathChanged, styleChanged, effectiveStyleChanged };
 }
 
 function applySettingsSnapshot(nextSettings, detectedAiCli, incomingGen, { isBootstrap = false } = {}) {
   const sync = syncSettingsAndInvalidate(nextSettings, detectedAiCli, incomingGen, { isBootstrap });
   if (!sync.applied || isBootstrap || state.disposed || typeof document === 'undefined') {
     return sync;
+  }
+  if (sync.themeChanged && !state.themeOverride) {
+    applyTheme();
+    patchTopbarAndDrawerTargets();
   }
   if (sync.packPathChanged) {
     state.packReloadSeq++;
@@ -571,18 +562,6 @@ async function callWorker(name, input = {}, timeoutMs = 25_000) {
   }
   if (name === 'atlas.createTerminal') {
     return { ok: true, previewMock: true, terminalId: 'mock-new-term' };
-  }
-  if (name === 'atlas.setAiMode') {
-    const mode = normalizeAiMode(input.mode);
-    const key = input.target === 'polish' ? 'aiPolishCli' : 'aiSuggestCli';
-    state.settings[key] = mode;
-    return {
-      ok: true,
-      aiSuggestCli: state.settings.aiSuggestCli,
-      aiPolishCli: state.settings.aiPolishCli,
-      settings: { ...state.settings },
-      detectedAiCli: 'claude',
-    };
   }
   if (name === 'atlas.aiSuggest') {
     return { ok: false, error: 'preview_offline' };
@@ -1003,210 +982,14 @@ function refreshGhostSuggestions() {
   state.ghost = updateGhostDraft(state.ghost, state.ghost.draft, list);
 }
 
-function displayedAiSuggestMode() {
-  if (state.pendingAiMode !== null) return state.pendingAiMode;
-  if (state.aiModeWriting && state.inFlightAiMode !== null) return state.inFlightAiMode;
-  return normalizeAiMode(state.settings.aiSuggestCli);
-}
-
 function syncAiModeControl() {
   if (state.disposed || typeof document === 'undefined') return;
-  const sel = document.getElementById('ai-mode-select');
-  if (!sel) return;
-  const mode = displayedAiSuggestMode();
-  sel.value = mode;
-  sel.classList.toggle('active', mode !== 'off');
-}
-
-function recordOffEpoch(ep) {
-  if (!ep || typeof ep !== 'object') return;
-  for (const k of ['aiSuggestCli', 'aiPolishCli']) {
-    if (Number.isInteger(ep[k]) && ep[k] > state.aiModeOffEpoch[k]) {
-      state.aiModeOffEpoch[k] = ep[k];
-    }
-  }
-  if (
-    state.pendingAiMode !== null &&
-    state.pendingAiMode !== 'off' &&
-    state.pendingAiModeBaseOffEpoch !== null &&
-    state.aiModeOffEpoch.aiSuggestCli > state.pendingAiModeBaseOffEpoch
-  ) {
-    // Allow exactly the +1 bump caused by this panel's own in-flight Off when the user re-opted in after it.
-    if (
-      state.pendingAiModeQueuedAfterOwnOff &&
-      state.inFlightOffBaseEpoch !== null &&
-      state.aiModeOffEpoch.aiSuggestCli === state.inFlightOffBaseEpoch + 1
-    ) {
-      state.pendingAiModeBaseOffEpoch = state.aiModeOffEpoch.aiSuggestCli;
-      state.pendingAiModeQueuedAfterOwnOff = false;
-      return;
-    }
-    state.pendingAiMode = null;
-    state.pendingAiModeBaseOffEpoch = null;
-    state.pendingAiModeQueuedAfterOwnOff = false;
-  }
-}
-
-async function applyAiModeSelection(requestedMode) {
-  const nextMode = normalizeAiMode(requestedMode);
-  const baseOffEpoch = state.aiModeOffEpoch.aiSuggestCli;
-  invalidateAiSuggest();
-  if (state.aiModeWriting) {
-    // Queue latest selection while notifying worker immediately on opt-out so other panels cannot dispatch.
-    state.pendingAiMode = nextMode;
-    state.pendingAiModeBaseOffEpoch = nextMode === 'off' ? null : baseOffEpoch;
-    state.pendingAiModeQueuedAfterOwnOff = nextMode !== 'off' && state.inFlightAiMode === 'off';
-    syncAiModeControl();
-    if (nextMode === 'off' && !state.activeOptOutHoldId && !isPreviewMode) {
-      const holdId = `${PANEL_INSTANCE_ID}:${++state.optOutHoldSeq}`;
-      state.activeOptOutHoldId = holdId;
-      callWorker('atlas.holdOptOut', { target: 'suggest', holdId, ownerId: PANEL_INSTANCE_ID }).catch(() => {});
-    } else if (nextMode !== 'off' && state.activeOptOutHoldId) {
-      const rel = state.activeOptOutHoldId;
-      state.activeOptOutHoldId = '';
-      callWorker('atlas.releaseOptOut', { target: 'suggest', holdId: rel, ownerId: PANEL_INSTANCE_ID }).catch(() => {});
-    }
-    return;
-  }
-
-  state.aiModeWriting = true;
-  let targetMode = nextMode;
-  let targetBaseOffEpoch = nextMode === 'off' ? null : baseOffEpoch;
-  let shouldScheduleAfter = false;
-  let shouldShowToast = false;
-  try {
-    while (targetMode !== null) {
-      if (state.disposed) break;
-      const t = tr();
-      shouldScheduleAfter = false;
-      shouldShowToast = false;
-      state.inFlightAiMode = targetMode;
-      state.inFlightOffBaseEpoch = targetMode === 'off' ? state.aiModeOffEpoch.aiSuggestCli : null;
-      syncAiModeControl();
-      const holdId = targetMode === 'off' && state.activeOptOutHoldId ? state.activeOptOutHoldId : '';
-      if (holdId) state.activeOptOutHoldId = '';
-      try {
-        const res = await callWorker('atlas.setAiMode', {
-          mode: targetMode,
-          target: 'suggest',
-          ownerId: PANEL_INSTANCE_ID,
-          ...(holdId ? { holdId } : {}),
-          ...(targetMode !== 'off' && Number.isInteger(targetBaseOffEpoch)
-            ? { expectedOffEpoch: targetBaseOffEpoch }
-            : {}),
-        });
-        if (state.disposed) break;
-        if (res?.offEpoch) recordOffEpoch(res.offEpoch);
-        const offSupersedes =
-          targetMode !== 'off' &&
-          Number.isInteger(targetBaseOffEpoch) &&
-          Number.isInteger(res?.offEpoch?.aiSuggestCli) &&
-          res.offEpoch.aiSuggestCli > targetBaseOffEpoch;
-        if (!res?.ok) {
-          if (res?.error === 'superseded_by_opt_out' || offSupersedes) {
-            state.settings.aiSuggestCli = 'off';
-            state.lastConfirmedAiSuggestCli = 'off';
-            invalidateAiSuggest();
-            if (state.pendingAiMode === null) {
-              state.inFlightAiMode = null;
-              syncAiModeControl();
-            }
-            refreshGhostSuggestions();
-            updateStudioDerivedPanels();
-            showToast(translateWorkerError({ error: 'superseded_by_opt_out' }).msg, 'neutral');
-          } else {
-            state.settings.aiSuggestCli = state.lastConfirmedAiSuggestCli;
-            if (state.pendingAiMode === null) {
-              state.inFlightAiMode = null;
-              syncAiModeControl();
-            }
-            refreshGhostSuggestions();
-            updateStudioDerivedPanels();
-            showToast(translateWorkerError(res).msg, 'error');
-          }
-        } else if (offSupersedes) {
-          if (res.settings) {
-            applySettingsSnapshot({ ...res.settings, aiSuggestCli: 'off' }, res.detectedAiCli, res.settingsGen);
-          }
-          state.settings.aiSuggestCli = 'off';
-          state.lastConfirmedAiSuggestCli = 'off';
-          invalidateAiSuggest();
-          if (state.pendingAiMode === null) {
-            state.inFlightAiMode = null;
-            syncAiModeControl();
-          }
-          refreshGhostSuggestions();
-          updateStudioDerivedPanels();
-        } else {
-          let applied = true;
-          if (res.settings) {
-            applied = applySettingsSnapshot(res.settings, res.detectedAiCli, res.settingsGen).applied;
-            if (!applied && res.settingsGen === -1) {
-              if (targetMode === 'off') {
-                // Fail closed locally even when post-write settings reconciliation failed.
-                state.settings.aiSuggestCli = 'off';
-                state.lastConfirmedAiSuggestCli = 'off';
-                invalidateAiSuggest();
-                applied = true;
-              } else {
-                state.settings.aiSuggestCli = state.lastConfirmedAiSuggestCli;
-              }
-            }
-          } else {
-            const confirmed = normalizeAiMode(res.aiSuggestCli ?? targetMode);
-            state.settings.aiSuggestCli = confirmed;
-            state.lastConfirmedAiSuggestCli = confirmed;
-            if (res.detectedAiCli !== undefined) state.detectedAiCli = res.detectedAiCli;
-          }
-          if (state.pendingAiMode === null) {
-            state.inFlightAiMode = null;
-            syncAiModeControl();
-          }
-          updateStudioDerivedPanels();
-          if (applied && state.pendingAiMode === null) {
-            shouldScheduleAfter = state.ghost.draft.trim().length >= 4 && isAiSuggestEnabled() && !isPreviewMode;
-            shouldShowToast = true;
-          }
-        }
-      } catch (err) {
-        if (state.disposed) break;
-        state.settings.aiSuggestCli = state.lastConfirmedAiSuggestCli;
-        if (state.pendingAiMode === null) {
-          state.inFlightAiMode = null;
-          syncAiModeControl();
-        }
-        refreshGhostSuggestions();
-        updateStudioDerivedPanels();
-        showToast(t.errGeneric(err?.code || err?.message), 'error');
-      }
-      targetMode = state.pendingAiMode;
-      targetBaseOffEpoch = state.pendingAiModeBaseOffEpoch;
-      state.pendingAiMode = null;
-      state.pendingAiModeBaseOffEpoch = null;
-      state.pendingAiModeQueuedAfterOwnOff = false;
-      state.inFlightOffBaseEpoch = null;
-    }
-  } finally {
-    state.inFlightAiMode = null;
-    state.inFlightOffBaseEpoch = null;
-    state.aiModeWriting = false;
-    state.pendingAiModeBaseOffEpoch = null;
-    state.pendingAiModeQueuedAfterOwnOff = false;
-    if (!state.disposed && state.activeOptOutHoldId && !isPreviewMode) {
-      const rel = state.activeOptOutHoldId;
-      state.activeOptOutHoldId = '';
-      callWorker('atlas.releaseOptOut', { target: 'suggest', holdId: rel, ownerId: PANEL_INSTANCE_ID }).catch(() => {});
-    }
-  }
-  if (!state.disposed && shouldShowToast) {
-    if (shouldScheduleAfter) {
-      scheduleAiSuggest({ immediate: true });
-    } else {
-      refreshGhostSuggestions();
-      syncGhostCaretAndDom();
-    }
-    showToast(tr().aiModeChanged(aiModeChipLabel()), 'neutral');
-  }
+  const badge = document.getElementById('ai-mode-badge');
+  if (!badge) return;
+  const enabled = isAiSuggestEnabled();
+  badge.textContent = aiModeChipLabel();
+  badge.title = aiModeStatusTitle();
+  badge.classList.toggle('active', enabled);
 }
 
 function scheduleAiSuggest({ immediate = false, force = false } = {}) {
@@ -1221,7 +1004,7 @@ function scheduleAiSuggest({ immediate = false, force = false } = {}) {
     syncGhostCaretAndDom();
     return;
   }
-  if (state.aiModeWriting || state.pendingAiMode !== null || !isAiSuggestEnabled() || isPreviewMode || trimmed.length < 4) {
+  if (!isAiSuggestEnabled() || isPreviewMode || trimmed.length < 4) {
     state.aiSuggestSource = 'local';
     state.aiSuggestError = '';
     state.ghost = updateGhostDraft(state.ghost, draft, computeGhostSuggestions(draft, { lang: currentLang() }));
@@ -1345,10 +1128,6 @@ function syncGhostCaretAndDom() {
 
   if (hintBar) {
     const canRefreshAi = isAiSuggestEnabled() && !isPreviewMode && state.ghost.draft.trim().length >= 4 && !state.aiSuggestPending;
-    const canOptInAi = !isAiSuggestEnabled() && !isPreviewMode && (state.detectedAiCli === 'claude' || state.detectedAiCli === 'codex');
-    const optInPill = canOptInAi
-      ? `<button type="button" class="kbd-pill opt-in" data-action="enable-detected-ai" title="${esc(t.aiEnableDetectedTitle(state.detectedAiCli))}">${esc(t.aiEnableDetected(state.detectedAiCli))}</button>`
-      : '';
     let inner = '';
     if (state.aiSuggestPending) {
       inner = `<span class="ai-status-pill"><span class="ai-pulse-dot"></span>${esc(t.aiSuggestThinking)}</span>${canUndoGhost(state.ghost) ? `<button type="button" class="kbd-pill" data-action="ghost-undo">${esc(t.ghostUndoHint)}</button>` : ''}`;
@@ -1359,12 +1138,10 @@ function syncGhostCaretAndDom() {
         ${state.ghost.suggestions.length > 1 ? `<button type="button" class="kbd-pill" data-action="ghost-cycle" title="${esc(t.ghostCycleTitle)}">${state.ghost.activeIndex + 1}/${state.ghost.suggestions.length} · ${esc(t.ghostCycle)}</button>` : ''}
         <button type="button" class="kbd-pill" data-action="ghost-dismiss" title="${esc(t.ghostDismissTitle)}">${esc(t.ghostDismiss)}</button>
         ${state.aiSuggestError ? `<span class="ai-status-pill fallback">${esc(t.aiSuggestFallbackNote(state.aiSuggestError))}</span>` : ''}
-        ${canRefreshAi ? `<button type="button" class="kbd-pill" data-action="refresh-ai-suggest" title="${esc(t.aiSuggestRefresh)}">↻</button>` : ''}
-        ${optInPill}`;
+        ${canRefreshAi ? `<button type="button" class="kbd-pill" data-action="refresh-ai-suggest" title="${esc(t.aiSuggestRefresh)}">↻</button>` : ''}`;
     } else {
       inner = `${canUndoGhost(state.ghost) ? `<button type="button" class="kbd-pill" data-action="ghost-undo">${esc(t.ghostUndoHint)}</button>` : ''}
-        ${canRefreshAi ? `<button type="button" class="kbd-pill" data-action="refresh-ai-suggest" title="${esc(t.aiSuggestRefresh)}">↻ AI</button>` : ''}
-        ${optInPill}`;
+        ${canRefreshAi ? `<button type="button" class="kbd-pill" data-action="refresh-ai-suggest" title="${esc(t.aiSuggestRefresh)}">↻ AI</button>` : ''}`;
     }
     const len = state.ghost.draft.length;
     const over = len > MAX_TERMINAL_TEXT_CHARS;
@@ -1681,9 +1458,7 @@ function renderStudioViewHtml() {
               <p id="studio-composer-hint" class="section-sub">${esc(t.studioComposerHint)}</p>
             </div>
             <div class="composer-head-actions">
-              <select id="ai-mode-select" class="ai-mode-select ${displayedAiSuggestMode() !== 'off' ? 'active' : ''}" data-ai-mode-select="true" aria-label="${esc(t.aiModeSelectLabel)}" title="${esc(t.aiModeToggleTitle)}">
-                ${VALID_AI_MODES.map((m) => `<option value="${esc(m)}" ${displayedAiSuggestMode() === m ? 'selected' : ''}>${esc(t.aiModeOption(m, state.detectedAiCli))}</option>`).join('')}
-              </select>
+              <span id="ai-mode-badge" class="ai-mode-badge ${isAiSuggestEnabled() ? 'active' : ''}" data-ai-mode-badge="true" title="${esc(aiModeStatusTitle())}">${esc(aiModeChipLabel())}</span>
               <button type="button" class="btn btn-sm btn-ghost" data-action="clear-draft">${esc(t.btnClear)}</button>
             </div>
           </div>
@@ -2869,7 +2644,6 @@ async function bootstrap() {
   try {
     const data = await callWorker('atlas.bootstrap', {});
     if (!data) throw new Error('empty_bootstrap');
-    if (data.offEpoch) recordOffEpoch(data.offEpoch);
     let appliedSettings = true;
     const bootFailed = data.settingsGen === -1;
     if (data.settings) {
@@ -3436,10 +3210,6 @@ document.addEventListener('click', async (ev) => {
     if (hadFocus) {
       document.querySelector('.topbar [data-action="toggle-lang"]')?.focus();
     }
-  } else if (act === 'enable-detected-ai') {
-    if (state.detectedAiCli === 'claude' || state.detectedAiCli === 'codex') {
-      await applyAiModeSelection(state.detectedAiCli);
-    }
   } else if (act === 'refresh-ai-suggest') {
     scheduleAiSuggest({ immediate: true, force: true });
   } else if (act === 'create-terminal') {
@@ -3697,8 +3467,6 @@ document.addEventListener('change', async (ev) => {
     state.selectedTerminalIsAgent = selTarget ? Boolean(selTarget.isAgent) : null;
     state.targetNeedsReselect = state.targets.length > 0 && !el.value;
     patchTopbarAndDrawerTargets();
-  } else if (el.dataset?.aiModeSelect === 'true') {
-    await applyAiModeSelection(el.value);
   } else if (el.id === 'pack-file-input' && el.files?.[0]) {
     try {
       const text = await el.files[0].text();
@@ -4112,23 +3880,6 @@ function cleanupHostListeners() {
   clearAiSuggestTimer();
   clearTimeout(state.toastTimer);
   clearTimeout(state.copiedTimer);
-  if (state.pendingAiMode === 'off' && !isPreviewMode) {
-    // Hand off pending opt-out directly to the worker so teardown never drops an outstanding Off request.
-    const holdId = state.activeOptOutHoldId;
-    state.activeOptOutHoldId = '';
-    state.pendingAiMode = null;
-    state.pendingAiModeBaseOffEpoch = null;
-    callWorker('atlas.setAiMode', {
-      mode: 'off',
-      target: 'suggest',
-      ownerId: PANEL_INSTANCE_ID,
-      ...(holdId ? { holdId } : {}),
-    }).catch(() => {});
-  } else if (state.activeOptOutHoldId && !isPreviewMode) {
-    const rel = state.activeOptOutHoldId;
-    state.activeOptOutHoldId = '';
-    callWorker('atlas.releaseOptOut', { target: 'suggest', holdId: rel, ownerId: PANEL_INSTANCE_ID }).catch(() => {});
-  }
   for (const d of hostDisposers) {
     try {
       if (typeof d === 'function') d();
@@ -4158,21 +3909,7 @@ if (api?.plugin?.on) {
 
   const settingsDisp = api.plugin.on('atlas.settingsChanged', (payload) => {
     if (!payload?.settings || typeof payload.settings !== 'object') return;
-    if (payload.offEpoch) recordOffEpoch(payload.offEpoch);
-    const sync = applySettingsSnapshot(payload.settings, payload.detectedAiCli, payload.settingsGen);
-    // For mock broadcasts without offEpoch, cancel pending opt-in only on a fresh transition into Off.
-    if (
-      !payload.offEpoch &&
-      sync.applied &&
-      sync.suggestChanged &&
-      normalizeAiMode(state.settings.aiSuggestCli) === 'off' &&
-      state.pendingAiMode !== null &&
-      state.pendingAiMode !== 'off'
-    ) {
-      state.pendingAiMode = null;
-      state.pendingAiModeBaseOffEpoch = null;
-      syncAiModeControl();
-    }
+    applySettingsSnapshot(payload.settings, payload.detectedAiCli, payload.settingsGen);
   });
   if (settingsDisp) hostDisposers.push(settingsDisp);
 }

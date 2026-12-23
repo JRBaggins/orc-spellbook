@@ -636,14 +636,13 @@ test('Push auto-copies cleanly with + Terminal action when targets are empty (na
   }
 });
 
-test('AI Deep Polish supports Diff view, explicit opt-in reverts on write failure, filters custom titles, and clears stale AI state', async () => {
+test('AI Deep Polish supports Diff view, read-only Settings badge reflects Orca Settings, filters custom titles, and clears stale AI state', async () => {
   const realSetTimeout = globalThis.setTimeout;
   let resolveSuggest1;
   let resolveSuggest2;
   let rejectSuggest3;
   let resolveSuggest4;
   const suggestInputs = [];
-  let setAiModeFails = true;
   const boot = makeBootstrap({
     customPrompts: [makeCustom('custom-go-secret', 'Optimize Go API secret internal runbook', 'SECRET_CUSTOM_GO_TITLE')],
     customTotal: 1,
@@ -654,16 +653,6 @@ test('AI Deep Polish supports Diff view, explicit opt-in reverts on write failur
     mode: 'tab',
     handler: async (name, input) => {
       if (name === 'atlas.bootstrap') return boot;
-      if (name === 'atlas.setAiMode') {
-        if (setAiModeFails) return { ok: false, error: 'settings_write_failed' };
-        return {
-          ok: true,
-          aiSuggestCli: input.mode,
-          aiPolishCli: 'claude',
-          settings: { ...boot.settings, aiSuggestCli: input.mode, aiPolishCli: 'claude' },
-          detectedAiCli: 'claude',
-        };
-      }
       if (name === 'atlas.aiSuggest') {
         suggestInputs.push(input);
         if (suggestInputs.length === 1) return new Promise((r) => { resolveSuggest1 = r; });
@@ -678,23 +667,23 @@ test('AI Deep Polish supports Diff view, explicit opt-in reverts on write failur
     },
   });
   try {
-    // Starts explicitly Off with a 1-click opt-in pill when a local CLI is detected.
-    const sel = ctx.document.getElementById('ai-mode-select');
-    assert.ok(sel);
-    assert.equal(sel.value, 'off');
-    assert.match(ctx.document.querySelector('[data-action="enable-detected-ai"]').textContent, /Enable Claude/);
+    // Starts explicitly Off with a read-only status badge (no in-panel settings writer controls).
+    assert.equal(ctx.document.getElementById('ai-mode-select'), null);
+    assert.equal(ctx.document.querySelector('[data-action="enable-detected-ai"]'), null);
+    const badge = ctx.document.getElementById('ai-mode-badge');
+    assert.ok(badge);
+    assert.equal(badge.textContent, 'AI: Off');
+    assert.equal(badge.classList.contains('active'), false);
+    assert.match(badge.getAttribute('title'), /Settings/);
 
-    // Failed persistence reverts select back to off and shows error toast.
-    ctx.click('[data-action="enable-detected-ai"]');
-    await ctx.flush();
-    assert.equal(ctx.document.getElementById('ai-mode-select').value, 'off');
-    assert.ok(ctx.document.querySelector('#toast-root .toast.error'));
-
-    // Succeeding opt-in enables Claude cleanly.
-    setAiModeFails = false;
-    ctx.click('[data-action="enable-detected-ai"]');
-    await ctx.flush();
-    assert.equal(ctx.document.getElementById('ai-mode-select').value, 'claude');
+    // Enabling via Orca Settings broadcast updates the read-only badge cleanly.
+    ctx.emitPlugin('atlas.settingsChanged', {
+      settings: { ...boot.settings, aiSuggestCli: 'claude', aiPolishCli: 'claude' },
+      settingsGen: 1,
+      detectedAiCli: 'claude',
+    });
+    assert.equal(ctx.document.getElementById('ai-mode-badge').textContent, 'AI: Claude');
+    assert.equal(ctx.document.getElementById('ai-mode-badge').classList.contains('active'), true);
 
     ctx.input('#studio-draft', 'Optimize Go API');
     assert.match(ctx.document.getElementById('ghost-hint-bar').textContent, /AI thinking/);
@@ -840,7 +829,7 @@ test('P1 #4/#5: intermediate empty targets preserve reselect guard and createTer
   }
 });
 
-test('Gate 6 Cycle 2 UI: upgraded aiPolishCli stays opted out of suggest, overlapping writes serialize, empty workspace never auto-selects, and Library->Studio preserves AI pending', async () => {
+test('Gate 6 Cycle 2 UI: upgraded aiPolishCli stays opted out of suggest, empty workspace never auto-selects, and Library->Studio preserves AI pending', async () => {
   const realSetTimeout = globalThis.setTimeout;
   const boot = makeBootstrap({ targets: [] });
   boot.settings.aiPolishCli = 'codex';
@@ -848,7 +837,6 @@ test('Gate 6 Cycle 2 UI: upgraded aiPolishCli stays opted out of suggest, overla
   boot.detectedAiCli = 'claude';
   const pushCalls = [];
   const suggestCalls = [];
-  const modeResolvers = [];
 
   const ctx = await mountController({
     mode: 'tab',
@@ -857,9 +845,6 @@ test('Gate 6 Cycle 2 UI: upgraded aiPolishCli stays opted out of suggest, overla
       if (name === 'atlas.push') {
         pushCalls.push(input);
         return { ok: true, terminalId: input.terminalId, targetLabel: 'Shell', mode: 'single-line' };
-      }
-      if (name === 'atlas.setAiMode') {
-        return new Promise((resolve) => modeResolvers.push({ input, resolve }));
       }
       if (name === 'atlas.aiSuggest') {
         suggestCalls.push(input);
@@ -870,7 +855,7 @@ test('Gate 6 Cycle 2 UI: upgraded aiPolishCli stays opted out of suggest, overla
   });
   try {
     // P1 #1: upgraded user with aiPolishCli='codex' and aiSuggestCli='off' must NOT fire live suggest.
-    assert.equal(ctx.document.getElementById('ai-mode-select').value, 'off');
+    assert.equal(ctx.document.getElementById('ai-mode-badge').textContent, 'AI: Off');
     ctx.input('#studio-draft', 'Write an API spec');
     await new Promise((r) => realSetTimeout(r, 620));
     await ctx.flush();
@@ -887,27 +872,13 @@ test('Gate 6 Cycle 2 UI: upgraded aiPolishCli stays opted out of suggest, overla
     await ctx.flush();
     assert.equal(pushCalls.length, 0);
 
-    // P1 #4: overlapping Codex (succeeds) -> Off (fails) reconciles selector strictly to confirmed 'codex'.
-    const sel = ctx.document.getElementById('ai-mode-select');
-    sel.value = 'codex';
-    sel.dispatchEvent(new Event('change', { bubbles: true }));
-    sel.value = 'off';
-    sel.dispatchEvent(new Event('change', { bubbles: true }));
-    assert.equal(modeResolvers.length, 1);
-    assert.equal(modeResolvers[0].input.mode, 'codex');
-    modeResolvers[0].resolve({
-      ok: true,
-      aiSuggestCli: 'codex',
-      aiPolishCli: 'codex',
+    // Enabling via Orca Settings syncs badge to Codex.
+    ctx.emitPlugin('atlas.settingsChanged', {
       settings: { ...boot.settings, aiSuggestCli: 'codex', aiPolishCli: 'codex' },
+      settingsGen: 1,
       detectedAiCli: 'claude',
     });
-    await ctx.flush();
-    assert.equal(modeResolvers.length, 2);
-    assert.equal(modeResolvers[1].input.mode, 'off');
-    modeResolvers[1].resolve({ ok: false, error: 'settings_write_failed' });
-    await ctx.flush();
-    assert.equal(ctx.document.getElementById('ai-mode-select').value, 'codex');
+    assert.equal(ctx.document.getElementById('ai-mode-badge').textContent, 'AI: Codex');
 
     // P2 #10: switching Studio -> Library -> Studio while AI thinking must NOT restore local ghost or allow Tab accept.
     ctx.input('#studio-draft', 'Debug auth race condition');
@@ -922,29 +893,28 @@ test('Gate 6 Cycle 2 UI: upgraded aiPolishCli stays opted out of suggest, overla
     // P1 #3: atlas.settingsChanged syncs open panel to external setting change.
     ctx.emitPlugin('atlas.settingsChanged', {
       settings: { ...boot.settings, aiSuggestCli: 'off', aiPolishCli: 'off' },
+      settingsGen: 2,
       detectedAiCli: 'claude',
     });
-    assert.equal(ctx.document.getElementById('ai-mode-select').value, 'off');
+    assert.equal(ctx.document.getElementById('ai-mode-badge').textContent, 'AI: Off');
     assert.equal(ctx.document.getElementById('ghost-hint-bar').textContent.includes('AI thinking'), false);
   } finally {
     ctx.cleanup();
   }
 });
 
-test('Gate 6 Cycle 3 UI: pending Off blocks sends, delayed bootstrap cannot revert settingsGen or auto-select shell, Library opt-out clears AI ghost, and null ws disables + Terminal', async () => {
+test('Gate 6 Cycle 3 UI: delayed bootstrap cannot revert settingsGen or auto-select shell, Library opt-out clears AI ghost, theme syncs from Settings, and null ws disables + Terminal', async () => {
   const realSetTimeout = globalThis.setTimeout;
   const suggestCalls = [];
   const pushCalls = [];
   const createCalls = [];
   let releaseBoot;
-  let releaseOff;
   const bootPromise = new Promise((r) => { releaseBoot = r; });
 
   const ctx = await mountController({
     mode: 'tab',
     handler: async (name, input) => {
       if (name === 'atlas.bootstrap') return bootPromise;
-      if (name === 'atlas.setAiMode') return new Promise((r) => { releaseOff = () => r({ ok: true, aiSuggestCli: 'off', aiPolishCli: 'off', settings: { language: 'en', theme: 'auto', defaultStyle: 'claude-xml', pasteMode: 'auto', aiSuggestCli: 'off', aiPolishCli: 'off' }, settingsGen: 4 }); });
       if (name === 'atlas.aiSuggest') {
         suggestCalls.push(input);
         return { ok: true, cli: 'claude', suggestions: [{ id: 'ai-0', label: 'AI Tip', suffix: ' OLD_AI_TIP.', isAi: true, isStarter: false, lang: 'en' }] };
@@ -983,19 +953,22 @@ test('Gate 6 Cycle 3 UI: pending Off blocks sends, delayed bootstrap cannot reve
     releaseBoot(staleBoot);
     await ctx.flush();
 
-    assert.equal(ctx.document.getElementById('ai-mode-select').value, 'off', 'late bootstrap must not revert newer Off settings');
+    assert.equal(ctx.document.getElementById('ai-mode-badge').textContent, 'AI: Off', 'late bootstrap must not revert newer Off settings');
     assert.equal(ctx.document.getElementById('target-select').value, '', 'late bootstrap must not auto-select shell after empty targetsChanged');
     ctx.input('#studio-draft', 'hello world');
     ctx.click('[data-action="submit-draft"]');
     await ctx.flush();
     assert.equal(pushCalls.length, 0);
 
-    // P2 #6: AI suggestion generated in Studio is cleared when disabled externally while in Library.
+    // Theme changes from Orca Settings apply when no manual theme override is set.
     ctx.emitPlugin('atlas.settingsChanged', {
-      settings: { language: 'en', theme: 'auto', defaultStyle: 'claude-xml', pasteMode: 'auto', aiSuggestCli: 'claude', aiPolishCli: 'off' },
-      settingsGen: 1,
+      settings: { language: 'en', theme: 'dark', defaultStyle: 'claude-xml', pasteMode: 'auto', aiSuggestCli: 'claude', aiPolishCli: 'off' },
+      settingsGen: 2,
       detectedAiCli: 'claude',
     });
+    assert.equal(ctx.document.documentElement.dataset.theme, 'dark');
+
+    // P2 #6: AI suggestion generated in Studio is cleared when disabled externally while in Library.
     ctx.input('#studio-draft', 'Optimize Go latency');
     await new Promise((r) => realSetTimeout(r, 620));
     await ctx.flush();
@@ -1004,32 +977,13 @@ test('Gate 6 Cycle 3 UI: pending Off blocks sends, delayed bootstrap cannot reve
 
     ctx.click('[data-tab="library"]');
     ctx.emitPlugin('atlas.settingsChanged', {
-      settings: { language: 'en', theme: 'auto', defaultStyle: 'claude-xml', pasteMode: 'auto', aiSuggestCli: 'off', aiPolishCli: 'off' },
-      settingsGen: 2,
+      settings: { language: 'en', theme: 'dark', defaultStyle: 'claude-xml', pasteMode: 'auto', aiSuggestCli: 'off', aiPolishCli: 'off' },
+      settingsGen: 3,
       detectedAiCli: 'claude',
     });
     ctx.click('[data-tab="studio"]');
     assert.equal(ctx.document.getElementById('ghost-backdrop').textContent.includes('OLD_AI_TIP'), false);
-
-    // P1 #1: Selecting Off while write is pending MUST block live suggest calls for new drafts.
-    ctx.emitPlugin('atlas.settingsChanged', {
-      settings: { language: 'en', theme: 'auto', defaultStyle: 'claude-xml', pasteMode: 'auto', aiSuggestCli: 'claude', aiPolishCli: 'off' },
-      settingsGen: 3,
-      detectedAiCli: 'claude',
-    });
-    const sel = ctx.document.getElementById('ai-mode-select');
-    sel.value = 'off';
-    sel.dispatchEvent(new Event('change', { bubbles: true }));
-    ctx.input('#studio-draft', 'Draft typed while Off pending');
-    await new Promise((r) => realSetTimeout(r, 620));
-    await ctx.flush();
-    assert.equal(suggestCalls.length, 1, 'pending Off must block new provider sends');
-    releaseOff();
-    await ctx.flush();
-    await new Promise((r) => realSetTimeout(r, 620));
-    await ctx.flush();
-    assert.equal(ctx.document.getElementById('ai-mode-select').value, 'off');
-    assert.equal(suggestCalls.length, 1, 'completed Off must not fire post-write suggest');
+    assert.equal(ctx.document.getElementById('ai-mode-badge').textContent, 'AI: Off');
 
     // P2 #7: null workspace disables + Terminal, prevents IPC createTerminal calls, and Push toast omits + Terminal action.
     ctx.emitPlugin('atlas.targetsChanged', { workspace: null, targets: [], seq: 3 });
@@ -1070,15 +1024,6 @@ test('Gate 6 Cycle 4 UI: failed/equal bootstrap cannot revert settingsGen or pac
         }
         return { ok: true, cli: 'claude', optimizedText: '<goal>KEEP_POLISH_RESULT</goal>' };
       }
-      if (name === 'atlas.setAiMode') {
-        return {
-          ok: true,
-          aiSuggestCli: input.mode,
-          aiPolishCli: 'claude',
-          settings: { language: 'en', theme: 'auto', defaultStyle: 'claude-xml', pasteMode: 'auto', aiSuggestCli: input.mode, aiPolishCli: 'claude' },
-          settingsGen: 2,
-        };
-      }
       return { ok: true };
     },
   });
@@ -1108,7 +1053,7 @@ test('Gate 6 Cycle 4 UI: failed/equal bootstrap cannot revert settingsGen or pac
     badBoot.packTotal = 1;
     releaseBoot(badBoot);
     await ctx.flush();
-    assert.equal(ctx.document.getElementById('ai-mode-select').value, 'codex');
+    assert.equal(ctx.document.getElementById('ai-mode-badge').textContent, 'AI: Codex');
     ctx.click('[data-tab="library"]');
     assert.equal(ctx.document.body.textContent.includes('STALE_PACK_WARNING'), false);
     ctx.input('#library-search', 'Stale Pack Prompt');
@@ -1139,7 +1084,7 @@ test('Gate 6 Cycle 4 UI: failed/equal bootstrap cannot revert settingsGen or pac
       eq.packTotal = 1;
       releaseEqBoot(eq);
       await eqCtx.flush();
-      assert.equal(eqCtx.document.getElementById('ai-mode-select').value, 'codex');
+      assert.equal(eqCtx.document.getElementById('ai-mode-badge').textContent, 'AI: Codex');
       eqCtx.click('[data-tab="library"]');
       assert.equal(eqCtx.document.body.textContent.includes('EQ_STALE_WARN'), false);
       eqCtx.input('#library-search', 'Eq Stale Prompt');
@@ -1153,16 +1098,17 @@ test('Gate 6 Cycle 4 UI: failed/equal bootstrap cannot revert settingsGen or pac
     ctx.click('[data-action="ai-polish"]');
     await ctx.flush();
     assert.match(ctx.document.getElementById('optimizer-panel').textContent, /KEEP_POLISH_RESULT/);
-    const sel = ctx.document.getElementById('ai-mode-select');
-    sel.value = 'off';
-    sel.dispatchEvent(new Event('change', { bubbles: true }));
-    await ctx.flush();
+    ctx.emitPlugin('atlas.settingsChanged', {
+      settings: { language: 'en', theme: 'auto', defaultStyle: 'claude-xml', pasteMode: 'auto', aiSuggestCli: 'off', aiPolishCli: 'claude' },
+      settingsGen: 2,
+      detectedAiCli: 'claude',
+    });
     assert.match(ctx.document.getElementById('optimizer-panel').textContent, /KEEP_POLISH_RESULT/);
 
     // P2 #4 (reverse): polish-only settingsChanged preserves completed AI suggestion on screen.
     ctx.emitPlugin('atlas.settingsChanged', {
       settings: { language: 'en', theme: 'auto', defaultStyle: 'claude-xml', pasteMode: 'auto', aiSuggestCli: 'codex', aiPolishCli: 'claude' },
-      settingsGen: 2,
+      settingsGen: 3,
       detectedAiCli: 'claude',
     });
     ctx.input('#studio-draft', 'mismatch trigger');
@@ -1171,7 +1117,7 @@ test('Gate 6 Cycle 4 UI: failed/equal bootstrap cannot revert settingsGen or pac
     assert.match(ctx.document.getElementById('ghost-backdrop').textContent, /OLD_CODEX_SUFFIX/);
     ctx.emitPlugin('atlas.settingsChanged', {
       settings: { language: 'en', theme: 'auto', defaultStyle: 'claude-xml', pasteMode: 'auto', aiSuggestCli: 'codex', aiPolishCli: 'codex' },
-      settingsGen: 3,
+      settingsGen: 4,
       detectedAiCli: 'claude',
     });
     assert.match(ctx.document.getElementById('ghost-backdrop').textContent, /OLD_CODEX_SUFFIX/);
@@ -1181,7 +1127,7 @@ test('Gate 6 Cycle 4 UI: failed/equal bootstrap cannot revert settingsGen or pac
     ctx.click('[data-tab="library"]');
     await ctx.flush();
     ctx.click('[data-tab="studio"]');
-    assert.equal(ctx.document.getElementById('ai-mode-select').value, 'off');
+    assert.equal(ctx.document.getElementById('ai-mode-badge').textContent, 'AI: Off');
     assert.equal(ctx.document.getElementById('ghost-backdrop').textContent.includes('OLD_CODEX_SUFFIX'), false);
     const beforeTab = ctx.document.getElementById('studio-draft').value;
     ctx.keydown('#studio-draft', 'Tab');
@@ -1283,13 +1229,13 @@ test('Gate 6 Cycle 6 UI: pending clipboard workspace switch suppresses Launch ac
     assert.equal(ctx.document.getElementById('toast-action-btn'), null);
     assert.equal(launches.length, 0);
 
-    // P2 #9: live cli_disabled carrying authoritative Off snapshot updates #ai-mode-select and stops further suggest IPC calls.
-    assert.equal(ctx.document.getElementById('ai-mode-select').value, 'codex');
+    // P2 #9: live cli_disabled carrying authoritative Off snapshot updates #ai-mode-badge and stops further suggest IPC calls.
+    assert.equal(ctx.document.getElementById('ai-mode-badge').textContent, 'AI: Codex');
     ctx.input('#studio-draft', 'First edit after silent off');
     await new Promise((r) => realSetTimeout(r, 620));
     await ctx.flush();
     assert.equal(suggestRequests.length, 1);
-    assert.equal(ctx.document.getElementById('ai-mode-select').value, 'off');
+    assert.equal(ctx.document.getElementById('ai-mode-badge').textContent, 'AI: Off');
 
     ctx.input('#studio-draft', 'Second edit must stay local');
     await new Promise((r) => realSetTimeout(r, 620));
@@ -1326,15 +1272,6 @@ test('Gate 6 Cycle 7 UI: agent-to-shell forces reselect, null workspace blocks l
         if (name === 'atlas.launchAgent') {
           launchCalls.push(input);
           return { ok: true };
-        }
-        if (name === 'atlas.setAiMode') {
-          return {
-            ok: true,
-            aiSuggestCli: 'off',
-            aiPolishCli: 'off',
-            settings: { language: 'en', theme: 'auto', defaultStyle: 'claude-xml', pasteMode: 'auto', aiSuggestCli: 'off', aiPolishCli: 'off' },
-            settingsGen: -1,
-          };
         }
         if (name === 'atlas.aiSuggest') {
           suggestCalls.push(input);
@@ -1384,14 +1321,15 @@ test('Gate 6 Cycle 7 UI: agent-to-shell forces reselect, null workspace blocks l
       ctx.keydown('#studio-draft', 'Tab');
       assert.notEqual(ctx.document.getElementById('studio-draft').value, beforeTab);
 
-      // P2 #6: successful Off write returning settingsGen:-1 still fails closed locally and stops future Suggest calls.
-      const sel = ctx.document.getElementById('ai-mode-select');
-      sel.value = 'off';
-      sel.dispatchEvent(new Event('change', { bubbles: true }));
+      // External Off broadcast updates read-only badge and stops future Suggest calls.
+      ctx.emitPlugin('atlas.settingsChanged', {
+        settings: { language: 'zh-CN', theme: 'auto', defaultStyle: 'claude-xml', pasteMode: 'auto', aiSuggestCli: 'off', aiPolishCli: 'off' },
+        settingsGen: 3,
+      });
       await ctx.flush();
-      assert.equal(sel.value, 'off');
+      assert.equal(ctx.document.getElementById('ai-mode-badge').classList.contains('active'), false);
       const countBefore = suggestCalls.length;
-      ctx.input('#studio-draft', 'New edit after failed reconciliation');
+      ctx.input('#studio-draft', 'New edit after external off');
       await new Promise((r) => realSetTimeout(r, 640));
       await ctx.flush();
       assert.equal(suggestCalls.length, countBefore);
@@ -1462,83 +1400,8 @@ test('Gate 6 Cycle 7 UI: agent-to-shell forces reselect, null workspace blocks l
   }
 });
 
-test('Gate 6 Cycle 8 UI: overlapping Off hold blocks second panel, drawer refresh prevents stale submission, delayed pagination & reload stay fenced, defaultStyle syncs, and lang change clears Deep Polish', async () => {
+test('Gate 6 Cycle 8 UI: drawer refresh prevents stale submission, delayed pagination & reload stay fenced, defaultStyle syncs, and lang change clears Deep Polish', async () => {
   const realSetTimeout = globalThis.setTimeout;
-  const pause = () => new Promise((r) => setImmediate(r));
-
-  // P1 #1: Panel A starts Codex write -> selects Off -> worker holdOptOut immediately blocks Panel B Suggest with 0 provider calls.
-  {
-    const store = { language: 'en', theme: 'auto', defaultStyle: 'claude-xml', pasteMode: 'auto', aiSuggestCli: 'claude', aiPolishCli: 'off', customPackPath: '' };
-    const calls = [];
-    const dispatched = [];
-    let releaseSet;
-    const workerHandlers = new Map();
-    const orca = {
-      api: { major: 1, minor: 10 },
-      log: () => {},
-      panels: { handle: (k, h) => workerHandlers.set(k, h), post: () => {} },
-      events: { on: () => ({ dispose() {} }) },
-      commands: { register: () => ({ dispose() {} }) },
-      storage: { get: async () => null, set: async () => {}, delete: async () => {} },
-      settings: { onDidChange: () => ({ dispose() {} }) },
-      host: {
-        has: () => true,
-        call: async (m, p) => {
-          if (m === 'settings.get') return { settings: { ...store } };
-          if (m === 'settings.set') {
-            return new Promise((r) => {
-              releaseSet = () => { store[p.key] = p.value; r({ ok: true }); };
-            });
-          }
-          if (m === 'workspace.readContext') return { workspaceId: 'ws-1', displayName: 'demo', branch: 'main', terminals: [] };
-          if (m === 'workspace.list') return { workspaces: [{ id: 'ws-1', name: 'demo', branch: 'main', path: '' }] };
-          if (m === 'agents.list') return { agents: [] };
-          if (m === 'terminal.list') return { terminals: [] };
-          return {};
-        },
-      },
-    };
-    const w = await startWorker(orca, {
-      detectCliFn: () => 'claude',
-      aiSuggestFn: async (_d, o) => { dispatched.push(o.cli); return { ok: true, cli: o.cli, suggestions: [{ id: 'ai-0', label: 'X', suffix: ' x.', isAi: true, isStarter: false, lang: 'en' }] }; },
-    });
-    const ctx = await mountController({
-      mode: 'tab',
-      handler: async (name, input) => {
-        calls.push(name);
-        if (name === 'atlas.bootstrap') {
-          const b = await workerHandlers.get('atlas.bootstrap')(input);
-          return b;
-        }
-        return workerHandlers.get(name)(input);
-      },
-    });
-    try {
-      await ctx.flush();
-      const sel = ctx.document.getElementById('ai-mode-select');
-      assert.equal(sel.value, 'claude');
-      sel.value = 'codex';
-      sel.dispatchEvent(new Event('change', { bubbles: true }));
-      await pause();
-      sel.value = 'off';
-      sel.dispatchEvent(new Event('change', { bubbles: true }));
-      await pause();
-      assert.equal(calls.includes('atlas.holdOptOut'), true);
-      const panelB = await workerHandlers.get('atlas.aiSuggest')({ draft: 'panel B draft', expectedCli: 'claude' });
-      assert.equal(panelB.ok, false);
-      assert.equal(panelB.error, 'cli_disabled');
-      assert.equal(dispatched.length, 0);
-      releaseSet();
-      await ctx.flush();
-      await pause();
-      if (releaseSet) releaseSet();
-      await ctx.flush();
-      assert.equal(sel.value, 'off');
-    } finally {
-      ctx.cleanup();
-      await w.stop();
-    }
-  }
 
   // P1 #2: Open drawer refreshes on pack swap (reused ID) & external EN->zh language change so preview matches submitted text.
   {
@@ -1724,95 +1587,7 @@ test('Gate 6 Cycle 8 UI: overlapping Off hold blocks second panel, drawer refres
   }
 });
 
-test('Gate 6 Cycle 9 UI: pagehide preserves pending Off, sidebar card swap stays fresh, ack reconciles pack, shell->agent forces reselect, forms survive lang change, defaultStyle invalidates AI, and revision drift replaces pack cleanly', async () => {
-  const realSetTimeout = globalThis.setTimeout;
-  const pause = () => new Promise((r) => setImmediate(r));
-
-  // P1 #2 + P3 #11: real panels.post wired; Off stays displayed during intermediate codex broadcast and persists after pagehide.
-  {
-    const store = { language: 'en', theme: 'auto', defaultStyle: 'claude-xml', pasteMode: 'auto', aiSuggestCli: 'claude', aiPolishCli: 'off', customPackPath: '' };
-    const handlers = new Map();
-    const sent = [];
-    let releaseFirstSet;
-    let ctx;
-    const orca = {
-      api: { major: 1, minor: 10 },
-      log: () => {},
-      panels: {
-        handle: (k, h) => handlers.set(k, h),
-        post: (ev, payload) => { if (ctx) ctx.emitPlugin(ev, payload); },
-      },
-      events: { on: () => ({ dispose() {} }) },
-      commands: { register: () => ({ dispose() {} }) },
-      storage: { get: async () => null, set: async () => {}, delete: async () => {} },
-      settings: { onDidChange: () => ({ dispose() {} }) },
-      host: {
-        has: () => true,
-        call: async (m, p) => {
-          if (m === 'settings.get') return { settings: { ...store } };
-          if (m === 'settings.set') {
-            if (!releaseFirstSet) {
-              return new Promise((r) => {
-                releaseFirstSet = () => { store[p.key] = p.value; r({ ok: true }); };
-              });
-            }
-            store[p.key] = p.value;
-            return { ok: true };
-          }
-          if (m === 'workspace.readContext') return { workspaceId: 'ws-1', displayName: 'demo', branch: 'main', terminals: [] };
-          if (m === 'workspace.list') return { workspaces: [{ id: 'ws-1', name: 'demo', branch: 'main', path: '' }] };
-          if (m === 'agents.list') return { agents: [] };
-          if (m === 'terminal.list') return { terminals: [] };
-          return {};
-        },
-      },
-    };
-    const w = await startWorker(orca, {
-      detectCliFn: () => 'claude',
-      aiSuggestFn: async (_d, o) => { sent.push(o.cli); return { ok: true, cli: o.cli, suggestions: [{ id: 'ai-0', label: 'X', suffix: ' x.', isAi: true, isStarter: false, lang: 'en' }] }; },
-    });
-    ctx = await mountController({
-      mode: 'tab',
-      handler: (name, input) => handlers.get(name)(input),
-    });
-    try {
-      await ctx.flush();
-      // Live panel: Off stays displayed across intermediate codex broadcast both while pending and while in-flight.
-      const sel = ctx.document.getElementById('ai-mode-select');
-      sel.value = 'codex';
-      sel.dispatchEvent(new Event('change', { bubbles: true }));
-      await pause();
-      sel.value = 'off';
-      sel.dispatchEvent(new Event('change', { bubbles: true }));
-      await pause();
-      assert.equal(sel.value, 'off');
-      ctx.emitPlugin('atlas.settingsChanged', {
-        settings: { ...store, aiSuggestCli: 'codex' },
-        settingsGen: 5,
-      });
-      await pause();
-      assert.equal(sel.value, 'off');
-
-      // Fire pagehide while codex write is still stalled: Off handoff must keep blocking Panel B and persist Off!
-      ctx.window.dispatchEvent(new Event('pagehide'));
-      await pause();
-      const duringRes = await handlers.get('atlas.aiSuggest')({ draft: 'panel b after pagehide', expectedCli: 'claude' });
-      assert.equal(duringRes.ok, false);
-      assert.equal(duringRes.error, 'cli_disabled');
-      assert.equal(sent.length, 0);
-
-      // Release initial codex write -> queued Off write handed to worker persists 'off'.
-      releaseFirstSet();
-      await pause();
-      await new Promise((r) => realSetTimeout(r, 20));
-      assert.equal(store.aiSuggestCli, 'off');
-      assert.equal(sent.length, 0);
-    } finally {
-      ctx.cleanup();
-      await w.stop();
-    }
-  }
-
+test('Gate 6 Cycle 9 UI: sidebar card swap stays fresh, shell->agent forces reselect, forms survive lang change, defaultStyle invalidates AI, and revision drift replaces pack cleanly', async () => {
   // P1 #3: sidebar pack card refreshes on pack swap (reused ID) and pushes matching BODY_B.
   {
     const pushCalls = [];
@@ -1850,69 +1625,6 @@ test('Gate 6 Cycle 9 UI: pagehide preserves pending Off, sidebar card swap stays
       assert.equal(ctx.document.body.textContent.includes('Original Red'), false);
       assert.equal(ctx.document.body.textContent.includes('Replacement Blue'), true);
       ctx.click('[data-push-prompt="pack--x"]');
-      await ctx.flush();
-      assert.equal(pushCalls.length, 1);
-      assert.equal(pushCalls[0].text, 'BODY_B');
-    } finally {
-      ctx.cleanup();
-    }
-  }
-
-  // P1 #4: setAiMode ack carrying pack path B reconciles pack & closes stale BODY_A drawer even before settingsChanged arrives.
-  {
-    const pushCalls = [];
-    const packA = { id: 'pack--x', title: 'Original Red', summary: 'first', whenToUse: 'a', category: 'build-code', sourceId: 'custom', tags: [], prompt: 'BODY_A', origin: 'pack' };
-    const packB = { id: 'pack--x', title: 'Replacement Blue', summary: 'second', whenToUse: 'b', category: 'build-code', sourceId: 'custom', tags: [], prompt: 'BODY_B', origin: 'pack' };
-    const boot = makeBootstrap({
-      workspace: { id: 'ws-1', name: 'demo' },
-      targets: [{ terminalId: 'term-1', label: 'zsh', agent: null, state: 'terminal', isAgent: false, supportsBracketedPaste: false }],
-    });
-    boot.settings.customPackPath = '/a.json';
-    boot.settings.aiSuggestCli = 'claude';
-    boot.settingsGen = 1;
-    boot.packPrompts = [packA];
-    boot.packTotal = 1;
-    const ctx = await mountController({
-      mode: 'panel',
-      handler: async (name, input) => {
-        if (name === 'atlas.bootstrap') return boot;
-        if (name === 'atlas.setAiMode') {
-          return {
-            ok: true,
-            aiSuggestCli: 'codex',
-            aiPolishCli: 'off',
-            settings: { ...boot.settings, aiSuggestCli: 'codex', customPackPath: '/b.json' },
-            settingsGen: 2,
-          };
-        }
-        if (name === 'atlas.listPromptsPage') return { ok: true, source: 'pack', offset: 0, total: 1, revision: 'rb', items: [packB], hasMore: false, warnings: [] };
-        if (name === 'atlas.push') { pushCalls.push(input); return { ok: true, targetLabel: 'zsh', mode: 'single-line' }; }
-        return { ok: true };
-      },
-    });
-    try {
-      await ctx.flush();
-      const sel = ctx.document.getElementById('ai-mode-select');
-      ctx.click('[data-tab="library"]');
-      ctx.input('#library-search', 'Original Red');
-      ctx.click('[data-open-prompt="pack--x"]');
-      assert.equal(ctx.document.getElementById('inspector-prompt-preview').textContent.includes('BODY_A'), true);
-      ctx.click('[data-tab="studio"]');
-      sel.value = 'codex';
-      sel.dispatchEvent(new Event('change', { bubbles: true }));
-      await ctx.flush();
-      // Drawer closed immediately upon ack-delivered packPathChanged; matching event cannot skip reload.
-      assert.equal(ctx.document.getElementById('inspector-prompt-preview'), null);
-      ctx.emitPlugin('atlas.settingsChanged', {
-        settings: { ...boot.settings, aiSuggestCli: 'codex', customPackPath: '/b.json' },
-        settingsGen: 2,
-      });
-      await ctx.flush();
-      ctx.click('[data-tab="library"]');
-      ctx.input('#library-search', 'Replacement Blue');
-      ctx.click('[data-open-prompt="pack--x"]');
-      assert.equal(ctx.document.getElementById('inspector-prompt-preview').textContent.includes('BODY_B'), true);
-      ctx.click('[data-drawer-action="submit"]');
       await ctx.flush();
       assert.equal(pushCalls.length, 1);
       assert.equal(pushCalls[0].text, 'BODY_B');
@@ -2019,94 +1731,8 @@ test('Gate 6 Cycle 9 UI: pagehide preserves pending Off, sidebar card swap stays
   }
 });
 
-test('Gate 6 Cycle 10 UI: cross-panel Off beats queued opt-in, repeated pack drift preserves old snapshot, and editor rebuild keeps Save disabled', async () => {
-  const realSetTimeout = globalThis.setTimeout;
+test('Gate 6 Cycle 10 UI: repeated pack drift preserves old snapshot and editor rebuild keeps Save disabled', async () => {
   const pause = () => new Promise((r) => setImmediate(r));
-
-  // P1-1: Panel A queues Claude behind stalled Codex write; Panel B selects Off -> final stored & UI mode is Off with 0 provider calls.
-  {
-    const ctxA = { panel: { id: 'panel-A', surface: 'editor', contributionId: 'prompt-atlas' } };
-    const ctxB = { panel: { id: 'panel-B', surface: 'editor', contributionId: 'prompt-atlas' } };
-    const store = { language: 'en', theme: 'auto', defaultStyle: 'claude-xml', pasteMode: 'auto', aiSuggestCli: 'off', aiPolishCli: 'off', customPackPath: '' };
-    const writes = [];
-    const dispatched = [];
-    let releaseFirstSet = null;
-    let ctx;
-    const handlers = new Map();
-    const orca = {
-      api: { major: 1, minor: 10 },
-      log: () => {},
-      panels: {
-        handle: (k, h) => handlers.set(k, h),
-        post: (ev, payload) => { if (ctx) ctx.emitPlugin(ev, payload); },
-      },
-      events: { on: () => ({ dispose() {} }) },
-      commands: { register: () => ({ dispose() {} }) },
-      storage: { get: async () => null, set: async () => {}, delete: async () => {} },
-      settings: { onDidChange: () => ({ dispose() {} }) },
-      host: {
-        has: () => true,
-        call: async (m, p) => {
-          if (m === 'settings.get') return { settings: { ...store } };
-          if (m === 'settings.set') {
-            writes.push(p.value);
-            if (!releaseFirstSet) {
-              return new Promise((r) => {
-                releaseFirstSet = () => { store[p.key] = p.value; r({ ok: true }); };
-              });
-            }
-            store[p.key] = p.value;
-            return { ok: true };
-          }
-          if (m === 'workspace.readContext') return { workspaceId: 'ws-1', displayName: 'demo', branch: 'main', terminals: [] };
-          if (m === 'workspace.list') return { workspaces: [{ id: 'ws-1', name: 'demo', branch: 'main', path: '' }] };
-          if (m === 'agents.list') return { agents: [] };
-          if (m === 'terminal.list') return { terminals: [] };
-          return {};
-        },
-      },
-    };
-    const w = await startWorker(orca, {
-      detectCliFn: () => 'claude',
-      aiSuggestFn: async (_d, o) => {
-        dispatched.push(o.cli);
-        return { ok: true, cli: o.cli, suggestions: [{ id: 'ai-0', label: 'X', suffix: ' x.', isAi: true, isStarter: false, lang: 'en' }] };
-      },
-    });
-    ctx = await mountController({
-      mode: 'tab',
-      handler: (name, input) => handlers.get(name)(input, ctxA),
-    });
-    try {
-      await ctx.flush();
-      ctx.input('#studio-draft', 'sample draft for cross panel off');
-      const sel = ctx.document.getElementById('ai-mode-select');
-      sel.value = 'codex';
-      sel.dispatchEvent(new Event('change', { bubbles: true }));
-      await pause();
-      sel.value = 'claude';
-      sel.dispatchEvent(new Event('change', { bubbles: true }));
-      await pause();
-      const offP = handlers.get('atlas.setAiMode')({ mode: 'off', target: 'suggest' }, ctxB);
-      releaseFirstSet();
-      const offRes = await offP;
-      assert.equal(offRes.ok, true);
-      assert.equal(offRes.aiSuggestCli, 'off');
-      await ctx.flush();
-      await new Promise((r) => realSetTimeout(r, 20));
-      // First write is codex; compensating rollback and Panel B opt-out may both write 'off', and 'claude' is never written.
-      assert.equal(writes[0], 'codex');
-      assert.ok(writes.length >= 2);
-      assert.equal(writes.slice(1).every((m) => m === 'off'), true);
-      assert.equal(writes.includes('claude'), false);
-      assert.equal(store.aiSuggestCli, 'off');
-      assert.equal(sel.value, 'off');
-      assert.equal(dispatched.length, 0);
-    } finally {
-      ctx.cleanup();
-      await w.stop();
-    }
-  }
 
   // P2-1: repeated mid-scan revision drift preserves initial snapshot A and reports error toast.
   {
@@ -2209,431 +1835,4 @@ test('Gate 6 Cycle 10 UI: cross-panel Off beats queued opt-in, repeated pack dri
     }
   }
 
-  // P1-2: unrelated defaultStyle broadcast or stale lower-gen Off snapshot never cancels a queued Claude selection.
-  {
-    const boot = makeBootstrap({
-      workspace: { id: 'ws-1', name: 'demo' },
-      targets: [{ terminalId: 'term-1', label: 'zsh', agent: null, state: 'terminal', isAgent: false, supportsBracketedPaste: false }],
-    });
-    boot.settings.aiSuggestCli = 'off';
-    boot.settingsGen = 10;
-    boot.offEpoch = { aiSuggestCli: 1, aiPolishCli: 0 };
-    const writes = [];
-    let releaseFirst;
-    const ctx = await mountController({
-      mode: 'tab',
-      handler: async (name, input) => {
-        if (name === 'atlas.bootstrap') return boot;
-        if (name === 'atlas.setAiMode') {
-          writes.push(input.mode);
-          if (writes.length === 1) {
-            return new Promise((r) => {
-              releaseFirst = () => r({
-                ok: true,
-                aiSuggestCli: 'codex',
-                aiPolishCli: 'off',
-                settings: { ...boot.settings, aiSuggestCli: 'codex' },
-                settingsGen: 11,
-                offEpoch: { aiSuggestCli: 1, aiPolishCli: 0 },
-              });
-            });
-          }
-          return {
-            ok: true,
-            aiSuggestCli: input.mode,
-            aiPolishCli: 'off',
-            settings: { ...boot.settings, aiSuggestCli: input.mode },
-            settingsGen: 13,
-            offEpoch: { aiSuggestCli: 1, aiPolishCli: 0 },
-          };
-        }
-        return { ok: true };
-      },
-    });
-    try {
-      await ctx.flush();
-      const sel = ctx.document.getElementById('ai-mode-select');
-      sel.value = 'codex';
-      sel.dispatchEvent(new Event('change', { bubbles: true }));
-      await pause();
-      sel.value = 'claude';
-      sel.dispatchEvent(new Event('change', { bubbles: true }));
-      await pause();
-
-      // Unrelated defaultStyle broadcast with unchanged aiSuggestCli: 'off' and stale lower-gen Off broadcast.
-      ctx.emitPlugin('atlas.settingsChanged', {
-        settings: { ...boot.settings, defaultStyle: 'matt-grill', aiSuggestCli: 'off' },
-        settingsGen: 12,
-        offEpoch: { aiSuggestCli: 1, aiPolishCli: 0 },
-      });
-      ctx.emitPlugin('atlas.settingsChanged', {
-        settings: { ...boot.settings, aiSuggestCli: 'off' },
-        settingsGen: 5,
-      });
-      await pause();
-      assert.equal(sel.value, 'claude');
-
-      releaseFirst();
-      await ctx.flush();
-      await new Promise((r) => realSetTimeout(r, 20));
-      assert.deepEqual(writes, ['codex', 'claude']);
-      assert.equal(sel.value, 'claude');
-    } finally {
-      ctx.cleanup();
-    }
-  }
-
-  // P2-01 + P2-02 + C13-P2-01 + C13-P2-02: failed Off broadcasts epoch to Panel B so Panel B can opt in;
-  // panel's own stalled Off WITH settings.onDidChange echo still bumps epoch by +1 and preserves newer Codex selection.
-  {
-    const store = { language: 'en', theme: 'auto', defaultStyle: 'claude-xml', pasteMode: 'auto', aiSuggestCli: 'claude', aiPolishCli: 'off', customPackPath: '' };
-    const writes = [];
-    let failFirstOff = true;
-    let releaseSecondOff = null;
-    let onSettingsChange = null;
-    let ctxA;
-    const posts = [];
-    const handlers = new Map();
-    const ctxBReq = { panel: { id: 'panel-B', surface: 'editor', contributionId: 'prompt-atlas' } };
-    const orca = {
-      api: { major: 1, minor: 10 },
-      log: () => {},
-      panels: {
-        handle: (k, h) => handlers.set(k, h),
-        post: (ev, payload) => {
-          posts.push({ ev, payload });
-          if (ctxA) ctxA.emitPlugin(ev, payload);
-        },
-      },
-      events: { on: () => ({ dispose() {} }) },
-      commands: { register: () => ({ dispose() {} }) },
-      storage: { get: async () => null, set: async () => {}, delete: async () => {} },
-      settings: { onDidChange: (fn) => { onSettingsChange = fn; return { dispose() {} }; } },
-      host: {
-        has: () => true,
-        call: async (m, p) => {
-          if (m === 'settings.get') return { settings: { ...store } };
-          if (m === 'settings.set') {
-            writes.push(p.value);
-            if (p.value === 'off' && failFirstOff) {
-              failFirstOff = false;
-              return { ok: false };
-            }
-            if (p.value === 'off' && !releaseSecondOff) {
-              return new Promise((r) => {
-                releaseSecondOff = () => {
-                  store[p.key] = p.value;
-                  onSettingsChange?.({ key: p.key });
-                  r({ ok: true });
-                };
-              });
-            }
-            store[p.key] = p.value;
-            onSettingsChange?.({ key: p.key });
-            return { ok: true };
-          }
-          if (m === 'workspace.readContext') return { workspaceId: 'ws-1', displayName: 'demo', branch: 'main', terminals: [] };
-          if (m === 'workspace.list') return { workspaces: [{ id: 'ws-1', name: 'demo', branch: 'main', path: '' }] };
-          if (m === 'agents.list') return { agents: [] };
-          if (m === 'terminal.list') return { terminals: [] };
-          return {};
-        },
-      },
-    };
-    const w = await startWorker(orca, { detectCliFn: () => null });
-    ctxA = await mountController({
-      mode: 'tab',
-      handler: (name, input) => handlers.get(name)(input, { panel: { id: 'panel-A', surface: 'editor', contributionId: 'prompt-atlas' } }),
-    });
-    try {
-      await ctxA.flush();
-      const selA = ctxA.document.getElementById('ai-mode-select');
-      // C13-P2-02: Panel A's failed Off broadcasts updated epoch so Panel B's explicit Codex opt-in succeeds.
-      selA.value = 'off';
-      selA.dispatchEvent(new Event('change', { bubbles: true }));
-      await ctxA.flush();
-      assert.equal(selA.value, 'claude');
-      assert.equal(store.aiSuggestCli, 'claude');
-      const epochPost = posts.filter((p) => p.ev === 'atlas.settingsChanged').at(-1);
-      assert.ok(epochPost?.payload?.offEpoch?.aiSuggestCli >= 1);
-      const panelBRes = await handlers.get('atlas.setAiMode')(
-        { mode: 'codex', target: 'suggest', expectedOffEpoch: epochPost.payload.offEpoch.aiSuggestCli },
-        ctxBReq
-      );
-      assert.equal(panelBRes.ok, true);
-      await ctxA.flush();
-      assert.equal(store.aiSuggestCli, 'codex');
-      assert.equal(selA.value, 'codex');
-
-      // C13-P2-01 + P2-02: stalled own Off with settings.onDidChange echo followed by Codex on Panel A promotes +1 and writes Codex.
-      selA.value = 'off';
-      selA.dispatchEvent(new Event('change', { bubbles: true }));
-      await pause();
-      selA.value = 'codex';
-      selA.dispatchEvent(new Event('change', { bubbles: true }));
-      await pause();
-      releaseSecondOff();
-      await ctxA.flush();
-      await new Promise((r) => realSetTimeout(r, 20));
-      assert.equal(store.aiSuggestCli, 'codex');
-      assert.equal(selA.value, 'codex');
-    } finally {
-      ctxA.cleanup();
-      await w.stop();
-    }
-  }
-
-  // C14-P2-02: real Panel B controller mounted with unrelated durable Polish lock receives failed Suggest Off epoch and opts in to Codex cleanly.
-  {
-    const store = { language: 'en', theme: 'auto', defaultStyle: 'claude-xml', pasteMode: 'auto', aiSuggestCli: 'claude', aiPolishCli: 'claude', customPackPath: '' };
-    const storageMap = new Map([['atlas.rollbackLocks', { aiSuggestCli: false, aiPolishCli: true }]]);
-    let ctxB = null;
-    const posts = [];
-    const handlers = new Map();
-    const ctxAReq = { panel: { id: 'panel-A', surface: 'editor', contributionId: 'prompt-atlas' } };
-    const orca = {
-      api: { major: 1, minor: 10 },
-      log: () => {},
-      panels: {
-        handle: (k, h) => handlers.set(k, h),
-        post: (ev, payload) => {
-          posts.push({ ev, payload });
-          if (ctxB) ctxB.emitPlugin(ev, payload);
-        },
-      },
-      events: { on: () => ({ dispose() {} }) },
-      commands: { register: () => ({ dispose() {} }) },
-      storage: {
-        get: async (k) => (storageMap.has(k) ? storageMap.get(k) : null),
-        set: async (k, v) => { storageMap.set(k, v); },
-        delete: async (k) => { storageMap.delete(k); },
-      },
-      settings: { onDidChange: () => ({ dispose() {} }) },
-      host: {
-        has: () => true,
-        call: async (m, p) => {
-          if (m === 'settings.get') return { settings: { ...store } };
-          if (m === 'settings.set') {
-            if (p.key === 'aiSuggestCli' && p.value === 'off') return { ok: false };
-            store[p.key] = p.value;
-            return { ok: true };
-          }
-          if (m === 'workspace.readContext') return { workspaceId: 'ws-1', displayName: 'demo', branch: 'main', terminals: [] };
-          if (m === 'workspace.list') return { workspaces: [{ id: 'ws-1', name: 'demo', branch: 'main', path: '' }] };
-          if (m === 'agents.list') return { agents: [] };
-          if (m === 'terminal.list') return { terminals: [] };
-          return {};
-        },
-      },
-    };
-    const w = await startWorker(orca, { detectCliFn: () => 'codex' });
-    ctxB = await mountController({
-      mode: 'tab',
-      handler: (name, input) => handlers.get(name)(input, { panel: { id: 'panel-B', surface: 'editor', contributionId: 'prompt-atlas' } }),
-    });
-    try {
-      await ctxB.flush();
-      const selB = ctxB.document.getElementById('ai-mode-select');
-      assert.equal(selB.value, 'claude');
-
-      // Drive Panel A's failed Suggest Off while Polish has an unrelated durable rollback lock.
-      const failedOff = await handlers.get('atlas.setAiMode')({ mode: 'off', target: 'suggest' }, ctxAReq);
-      assert.equal(failedOff.ok, false);
-      assert.equal(failedOff.error, 'settings_write_failed');
-      assert.equal(failedOff.offEpoch.aiSuggestCli, 1);
-      await ctxB.flush();
-
-      const epochPost = posts.filter((p) => p.ev === 'atlas.settingsChanged').at(-1);
-      assert.equal(epochPost?.payload?.offEpoch?.aiSuggestCli, 1);
-      assert.equal(epochPost?.payload?.settings?.aiPolishCli, 'off');
-
-      // Drive Panel B's real dropdown to Codex without manually copying offEpoch.
-      selB.value = 'codex';
-      selB.dispatchEvent(new Event('change', { bubbles: true }));
-      await ctxB.flush();
-      await new Promise((r) => realSetTimeout(r, 20));
-      assert.equal(store.aiSuggestCli, 'codex');
-      assert.equal(selB.value, 'codex');
-
-      // Unrelated Polish durable lock remains enforced.
-      const polRes = await handlers.get('atlas.aiPolish')({ draft: 'polish still locked', expectedCli: 'claude' });
-      assert.equal(polRes.ok, false);
-      assert.equal(polRes.error, 'cli_disabled');
-    } finally {
-      ctxB.cleanup();
-      await w.stop();
-    }
-  }
-
-  // C15-P2-01: cold-start language onDidChange while rollback locks are still loading never broadcasts codex or desyncs UI.
-  {
-    const store = { language: 'en', theme: 'auto', defaultStyle: 'claude-xml', pasteMode: 'auto', aiSuggestCli: 'codex', aiPolishCli: 'codex', customPackPath: '' };
-    let onChange = null;
-    let releaseLockGet = null;
-    let ctx = null;
-    const posts = [];
-    const handlers = new Map();
-    const orca = {
-      api: { major: 1, minor: 10 },
-      log: () => {},
-      panels: {
-        handle: (k, h) => handlers.set(k, h),
-        post: (ev, payload) => {
-          posts.push({ ev, payload });
-          if (ctx) ctx.emitPlugin(ev, payload);
-        },
-      },
-      events: { on: () => ({ dispose() {} }) },
-      commands: { register: () => ({ dispose() {} }) },
-      storage: {
-        get: async (k) => {
-          if (k === 'atlas.rollbackLocks') {
-            return new Promise((r) => {
-              releaseLockGet = () => r({ aiSuggestCli: true, aiPolishCli: true });
-            });
-          }
-          return null;
-        },
-        set: async () => {},
-        delete: async () => {},
-      },
-      settings: { onDidChange: (fn) => { onChange = fn; return { dispose() {} }; } },
-      host: {
-        has: () => true,
-        call: async (m) => {
-          if (m === 'settings.get') return { settings: { ...store } };
-          if (m === 'workspace.readContext') return { workspaceId: 'ws-1', displayName: 'demo', branch: 'main', terminals: [] };
-          if (m === 'workspace.list') return { workspaces: [{ id: 'ws-1', name: 'demo', branch: 'main', path: '' }] };
-          if (m === 'agents.list') return { agents: [] };
-          if (m === 'terminal.list') return { terminals: [] };
-          return {};
-        },
-      },
-    };
-    const w = await startWorker(orca, { detectCliFn: () => 'codex' });
-    ctx = await mountController({
-      mode: 'tab',
-      handler: (name, input) => handlers.get(name)(input, { panel: { id: 'panel-cold', surface: 'editor', contributionId: 'prompt-atlas' } }),
-    });
-    try {
-      await pause();
-      store.language = 'zh-CN';
-      onChange?.({ key: 'language' });
-      await pause();
-      assert.equal(
-        posts.some((p) => p.ev === 'atlas.settingsChanged' && (p.payload?.settings?.aiSuggestCli === 'codex' || p.payload?.settings?.aiPolishCli === 'codex')),
-        false,
-        'cold-start onDidChange must never broadcast locked codex before rollback locks finish loading'
-      );
-      releaseLockGet?.();
-      await ctx.flush();
-      await new Promise((r) => realSetTimeout(r, 20));
-      assert.equal(
-        posts.some((p) => p.ev === 'atlas.settingsChanged' && (p.payload?.settings?.aiSuggestCli === 'codex' || p.payload?.settings?.aiPolishCli === 'codex')),
-        false,
-        'zero codex broadcasts allowed even after locks resolve'
-      );
-      assert.equal(ctx.document.getElementById('ai-mode-select').value, 'off');
-      ctx.input('#studio-draft', 'cold start draft');
-      const polishBtn = ctx.document.querySelector('[data-action="ai-polish"]');
-      assert.ok(polishBtn, 'polish button must render with non-empty draft');
-      assert.equal(polishBtn.disabled, true);
-      const sug = await handlers.get('atlas.aiSuggest')({ draft: 'cold start blocked', expectedCli: 'codex' });
-      const pol = await handlers.get('atlas.aiPolish')({ draft: 'cold start blocked', expectedCli: 'codex' });
-      assert.equal(sug.ok, false);
-      assert.equal(sug.error, 'cli_disabled');
-      assert.equal(pol.ok, false);
-      assert.equal(pol.error, 'cli_disabled');
-    } finally {
-      ctx.cleanup();
-      await w.stop();
-    }
-  }
-
-  // C16-P2-01: WAL clear failure during paused clear never leaks codex and leaves mounted UI on 'off' / disabled Polish.
-  for (const startMode of ['off', 'claude']) {
-    const store = { language: 'en', theme: 'auto', defaultStyle: 'claude-xml', pasteMode: 'auto', aiSuggestCli: startMode, aiPolishCli: startMode, customPackPath: '' };
-    let onChange = null;
-    let rejectClearSug = null;
-    let rejectClearPol = null;
-    let ctx = null;
-    const posts = [];
-    const handlers = new Map();
-    const orca = {
-      api: { major: 1, minor: 10 },
-      log: () => {},
-      panels: {
-        handle: (k, h) => handlers.set(k, h),
-        post: (ev, payload) => {
-          posts.push({ ev, payload });
-          if (ctx) ctx.emitPlugin(ev, payload);
-        },
-      },
-      events: { on: () => ({ dispose() {} }) },
-      commands: { register: () => ({ dispose() {} }) },
-      storage: {
-        get: async () => null,
-        set: async (k, v) => {
-          if (k === 'atlas.rollbackLock.aiSuggestCli' && v?.locked === false && !rejectClearSug) {
-            return new Promise((_r, rej) => { rejectClearSug = () => rej(new Error('disk_full')); });
-          }
-          if (k === 'atlas.rollbackLock.aiPolishCli' && v?.locked === false && !rejectClearPol) {
-            return new Promise((_r, rej) => { rejectClearPol = () => rej(new Error('disk_full')); });
-          }
-        },
-        delete: async () => {},
-      },
-      settings: { onDidChange: (fn) => { onChange = fn; return { dispose() {} }; } },
-      host: {
-        has: () => true,
-        call: async (m, p) => {
-          if (m === 'settings.get') return { settings: { ...store } };
-          if (m === 'settings.set') { store[p.key] = p.value; return { ok: true }; }
-          if (m === 'workspace.readContext') return { workspaceId: 'ws-1', displayName: 'demo', branch: 'main', terminals: [] };
-          if (m === 'workspace.list') return { workspaces: [{ id: 'ws-1', name: 'demo', branch: 'main', path: '' }] };
-          if (m === 'agents.list') return { agents: [] };
-          if (m === 'terminal.list') return { terminals: [] };
-          return {};
-        },
-      },
-    };
-    const w = await startWorker(orca, { detectCliFn: () => 'codex' });
-    ctx = await mountController({
-      mode: 'tab',
-      handler: (name, input) => handlers.get(name)(input, { panel: { id: `panel-wal-${startMode}`, surface: 'editor', contributionId: 'prompt-atlas' } }),
-    });
-    try {
-      await ctx.flush();
-      ctx.input('#studio-draft', 'wal clear failure draft');
-      const postsBefore = posts.length;
-      const sugP = handlers.get('atlas.setAiMode')({ target: 'suggest', mode: 'codex' });
-      await pause();
-      store.language = 'zh-CN';
-      onChange?.({ key: 'language' });
-      await pause();
-      assert.equal(
-        posts.slice(postsBefore).some((p) => p.ev === 'atlas.settingsChanged' && p.payload?.settings?.aiSuggestCli === 'codex'),
-        false,
-        `${startMode} paused suggest WAL clear must never broadcast codex`
-      );
-      rejectClearSug?.();
-      assert.equal((await sugP).error, 'storage_write_failed');
-      await ctx.flush();
-      await new Promise((r) => realSetTimeout(r, 20));
-      assert.equal(ctx.document.getElementById('ai-mode-select').value, 'off', `${startMode} suggest dropdown must show off`);
-
-      const polP = handlers.get('atlas.setAiMode')({ target: 'polish', mode: 'codex' });
-      await pause();
-      rejectClearPol?.();
-      assert.equal((await polP).error, 'storage_write_failed');
-      await ctx.flush();
-      await new Promise((r) => realSetTimeout(r, 20));
-      assert.equal(ctx.document.querySelector('[data-action="ai-polish"]').disabled, true, `${startMode} polish button must be disabled`);
-      assert.equal((await handlers.get('atlas.aiSuggest')({ draft: 'blocked', expectedCli: 'codex' })).error, 'cli_disabled');
-      assert.equal((await handlers.get('atlas.aiPolish')({ draft: 'blocked', expectedCli: 'codex' })).error, 'cli_disabled');
-    } finally {
-      ctx.cleanup();
-      await w.stop();
-    }
-  }
 });

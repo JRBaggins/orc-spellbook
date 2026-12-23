@@ -1352,9 +1352,10 @@ test('cleanup-only retry preserves replacement mapping and skips double-remappin
   }
 });
 
-test('worker accepts null IPC inputs safely, filters agent status ticks accurately, creates terminals, persists AI mode, and manages aiSuggest single-flight + LRU cache', async () => {
+test('worker accepts null IPC inputs safely, filters agent status ticks accurately, creates terminals, keeps AI read-only from settings, and manages aiSuggest single-flight + LRU cache', async () => {
   const realSetTimeout = globalThis.setTimeout;
-  const mock = createMockOrca();
+  const settingsObj = { aiSuggestCli: 'off', aiPolishCli: 'off' };
+  const mock = createMockOrca({ settings: settingsObj });
   let suggestCalls = 0;
   let firstAbort = null;
   let releaseFirst = null;
@@ -1391,7 +1392,6 @@ test('worker accepts null IPC inputs safely, filters agent status ticks accurate
     assert.equal(boot.settings.aiSuggestCli, 'off');
     assert.equal(boot.detectedAiCli, 'claude');
     assert.equal(boot.capabilities.canCreateTerminal, true);
-    assert.equal(boot.capabilities.canWriteSettings, true);
     assert.equal((await mock.handlers.get('atlas.push')(null)).error, 'empty_prompt');
     assert.equal((await mock.handlers.get('atlas.aiSuggest')(null)).error, 'empty_draft');
 
@@ -1420,13 +1420,9 @@ test('worker accepts null IPC inputs safely, filters agent status ticks accurate
     assert.equal(staleCreate.ok, false);
     assert.equal(staleCreate.error, 'workspace_changed');
 
-    // While off, aiSuggest stays disabled until explicit opt-in via setAiMode('claude').
+    // While off, aiSuggest stays disabled until Orca Settings explicitly enables 'claude'.
     assert.equal((await mock.handlers.get('atlas.aiSuggest')({ draft: 'valid draft text', lang: 'en' })).error, 'cli_disabled');
-    const setClaude = await mock.handlers.get('atlas.setAiMode')({ mode: 'claude', target: 'suggest' });
-    assert.equal(setClaude.ok, true);
-    assert.equal(setClaude.aiSuggestCli, 'claude');
-    assert.equal((await mock.handlers.get('atlas.setAiMode')({ mode: 'auto', target: 'suggest' })).error, 'invalid_mode');
-    assert.equal((await mock.handlers.get('atlas.setAiMode')({ mode: 'invalid', target: 'suggest' })).error, 'invalid_mode');
+    settingsObj.aiSuggestCli = 'claude';
 
     const titleA = BUILTIN_PROMPTS[0].title;
     const titleB = BUILTIN_PROMPTS[1].title;
@@ -1468,10 +1464,8 @@ test('worker accepts null IPC inputs safely, filters agent status ticks accurate
     assert.ok(padded.length > MAX_SUGGEST_DRAFT_CHARS);
     assert.equal((await mock.handlers.get('atlas.aiSuggest')({ draft: padded, lang: 'en' })).error, 'draft_too_long');
 
-    // atlas.setAiMode('off') disables aiSuggest again.
-    const setOff = await mock.handlers.get('atlas.setAiMode')({ mode: 'off', target: 'suggest' });
-    assert.equal(setOff.ok, true);
-    assert.equal(setOff.aiSuggestCli, 'off');
+    // Setting aiSuggestCli back to 'off' disables aiSuggest again.
+    settingsObj.aiSuggestCli = 'off';
     const disabled = await mock.handlers.get('atlas.aiSuggest')({ draft: 'another draft here', lang: 'en' });
     assert.equal(disabled.ok, false);
     assert.equal(disabled.error, 'cli_disabled');
@@ -1500,20 +1494,25 @@ test('Gate 6 hardening: CLI args, static system prompt, settings fail-closed, cr
   assert.equal((await runAiDeepPolish('optimize this api')).error, 'cli_disabled');
   assert.equal((await runAiDeepPolish('optimize this api', { cli: 'auto' })).error, 'invalid_cli');
 
-  // P1 #3: settings.set failure does not mutate mode; settings.get failure does not reset to auto or cache failure
+  // P1 #3: settings.get failure fails closed (never authorizes stale consent) and onDidChange aborts active suggest.
   let fakeNow = 1_000;
   let settingsGetThrows = false;
-  let settingsSetResult = { ok: false };
-  const settingsObj = { aiPolishCli: 'off' };
+  let listeners = [];
+  const settingsObj = { aiPolishCli: 'off', aiSuggestCli: 'off' };
   const mock = createMockOrca({ settings: settingsObj });
+  mock.orca.settings = {
+    onDidChange(fn) {
+      listeners.push(fn);
+      return { dispose() { listeners = listeners.filter((f) => f !== fn); } };
+    },
+  };
   const origCall = mock.orca.host.call.bind(mock.orca.host);
   let holdSettingsGet = null;
   mock.orca.host.call = async (method, params) => {
-    if (method === 'settings.set') return settingsSetResult;
     if (method === 'settings.get') {
       if (holdSettingsGet) return holdSettingsGet;
       if (settingsGetThrows) throw new Error('settings_boom');
-      return { settings: settingsObj };
+      return { settings: { ...settingsObj } };
     }
     return origCall(method, params);
   };
@@ -1534,47 +1533,41 @@ test('Gate 6 hardening: CLI args, static system prompt, settings fail-closed, cr
   try {
     const boot = await mock.handlers.get('atlas.bootstrap')({});
     assert.equal(boot.settings.aiPolishCli, 'off');
-
-    const failSet = await mock.handlers.get('atlas.setAiMode')({ mode: 'claude', target: 'suggest' });
-    assert.equal(failSet.ok, false);
-    assert.equal(failSet.error, 'settings_write_failed');
     assert.equal((await mock.handlers.get('atlas.aiSuggest')({ draft: 'valid draft text', lang: 'en' })).error, 'cli_disabled');
 
-    // Persisting succeeds now; cache expires; live settings.get throws -> fails closed (never authorizes stale consent).
-    settingsSetResult = { ok: true };
-    assert.equal((await mock.handlers.get('atlas.setAiMode')({ mode: 'claude', target: 'suggest' })).ok, true);
+    // Enabled externally, then settings.get throws -> fails closed.
+    settingsObj.aiSuggestCli = 'claude';
     fakeNow += 10_000;
     settingsGetThrows = true;
-    const failedLive = await mock.handlers.get('atlas.aiSuggest')({ draft: 'must fail closed', lang: 'en' });
+    const failedLive = await mock.handlers.get('atlas.aiSuggest')({ draft: 'must fail closed', lang: 'en', expectedCli: 'claude' });
     assert.equal(failedLive.ok, false);
     assert.equal(failedLive.error, 'settings_read_failed');
     assert.equal(slowSuggestAbort, null);
 
-    // Recover when settings.get works again, then verify switching off aborts active in-flight suggest immediately.
+    // Recover and verify external onDidChange switching to 'off' aborts active in-flight suggest immediately.
     settingsGetThrows = false;
-    settingsObj.aiSuggestCli = 'claude';
     const pSlow = mock.handlers.get('atlas.aiSuggest')({ draft: 'stay running long', lang: 'en', expectedCli: 'claude' });
     await slowStarted;
     assert.ok(slowSuggestAbort);
-    const offRes = await mock.handlers.get('atlas.setAiMode')({ mode: 'off', target: 'suggest' });
-    assert.equal(offRes.ok, true);
+    settingsObj.aiSuggestCli = 'off';
+    for (const fn of listeners) fn({ key: 'aiSuggestCli' });
+    await Promise.resolve();
     assert.equal(slowSuggestAbort.aborted, true);
     const slowRes = await pSlow;
     assert.equal(slowRes.ok, false);
 
-    // P2 #7: panelCtx.signal aborts aiSuggest
-    assert.equal((await mock.handlers.get('atlas.setAiMode')({ mode: 'claude', target: 'suggest' })).ok, true);
+    // P2 #7: panelCtx.signal aborts aiSuggest.
+    settingsObj.aiSuggestCli = 'claude';
     const extAc = new AbortController();
     const pCtx = mock.handlers.get('atlas.aiSuggest')({ draft: 'ctx abort test', lang: 'en', expectedCli: 'claude' }, { signal: extAc.signal });
     await Promise.resolve();
     extAc.abort();
     assert.equal((await pCtx).ok, false);
 
-    // P2 #6: stop() settles promptly even if settings.get hangs forever
+    // P2 #6: stop() settles promptly even if settings.get hangs forever.
     fakeNow += 10_000;
-    settingsGetThrows = false;
     holdSettingsGet = new Promise(() => {});
-    const pHanging = mock.handlers.get('atlas.aiSuggest')({ draft: 'hang on settings', lang: 'en' });
+    const pHanging = mock.handlers.get('atlas.aiSuggest')({ draft: 'hang on settings', lang: 'en', expectedCli: 'claude' });
     await worker.stop();
     const hangRes = await pHanging;
     assert.equal(hangRes.ok, false);
@@ -1642,13 +1635,10 @@ test('Gate 6 hardening: CLI args, static system prompt, settings fail-closed, cr
 });
 
 test('Gate 6 Cycle 2: separate aiSuggestCli, settingsGen, onDidChange sync, expectedCli, malformed settings, padded polish cap, and stop during bootstrap', async () => {
-  // P3 #15: raw 12,000-char cap applies before trimming
   const paddedPolish = await runAiDeepPolish(`${' '.repeat(12_000)}draft`, { cli: 'off' });
   assert.equal(paddedPolish.ok, false);
   assert.equal(paddedPolish.error, 'draft_too_long');
 
-  // P1 #1/#2/#3 + P3 #14: upgraded aiPolishCli='codex' does not enable live aiSuggestCli;
-  // delayed readSettings cannot resurrect AI after setAiMode('off'); settings.onDidChange invalidates and broadcasts.
   let settingsListeners = [];
   const settingsObj = { aiPolishCli: 'codex', aiSuggestCli: 'off' };
   let delayedRead = null;
@@ -1680,29 +1670,31 @@ test('Gate 6 Cycle 2: separate aiSuggestCli, settingsGen, onDidChange sync, expe
     },
   });
   try {
-    // Upgraded Deep Polish user remains opted out of automatic live suggestions.
     assert.equal((await mock.handlers.get('atlas.aiSuggest')({ draft: 'upgrade draft', lang: 'en' })).error, 'cli_disabled');
     assert.equal(suggestCalls, 0);
 
-    // Enable live suggestions via claude; expectedCli mismatch blocks transmission.
-    assert.equal((await mock.handlers.get('atlas.setAiMode')({ mode: 'claude', target: 'suggest' })).ok, true);
+    settingsObj.aiSuggestCli = 'claude';
     const mismatch = await mock.handlers.get('atlas.aiSuggest')({ draft: 'mismatch check', lang: 'en', expectedCli: 'codex' });
     assert.equal(mismatch.ok, false);
     assert.equal(mismatch.error, 'provider_mismatch');
     assert.equal(suggestCalls, 0);
 
-    // Delayed settings.get returning claude MUST NOT resurrect AI after setAiMode('off') succeeds.
+    // Delayed settings.get returning claude MUST NOT resurrect AI after newer external Off read commits.
     let releaseDelayed;
     delayedRead = new Promise((r) => { releaseDelayed = r; });
-    const staleSuggest = mock.handlers.get('atlas.aiSuggest')({ draft: 'stale read draft', lang: 'en' });
+    const staleSuggest = mock.handlers.get('atlas.aiSuggest')({ draft: 'stale read draft', lang: 'en', expectedCli: 'claude' });
     await Promise.resolve();
-    assert.equal((await mock.handlers.get('atlas.setAiMode')({ mode: 'off', target: 'suggest' })).ok, true);
+    delayedRead = null;
+    settingsObj.aiSuggestCli = 'off';
+    for (const fn of settingsListeners) fn({ key: 'aiSuggestCli' });
+    await Promise.resolve();
+    await Promise.resolve();
     releaseDelayed({ settings: { aiPolishCli: 'codex', aiSuggestCli: 'claude' } });
     await staleSuggest;
-    delayedRead = null;
-    assert.equal((await mock.handlers.get('atlas.aiSuggest')({ draft: 'must stay off', lang: 'en' })).error, 'cli_disabled');
+    assert.equal((await mock.handlers.get('atlas.aiSuggest')({ draft: 'must stay off', lang: 'en', expectedCli: 'claude' })).error, 'cli_disabled');
+    assert.equal(suggestCalls, 0);
 
-    // External settings.onDidChange broadcasts atlas.settingsChanged and clears cache.
+    // External settings.onDidChange broadcasts atlas.settingsChanged.
     const postsBefore = mock.posts.length;
     settingsObj.aiSuggestCli = 'codex';
     for (const fn of settingsListeners) fn({ key: 'aiSuggestCli' });
@@ -1711,7 +1703,7 @@ test('Gate 6 Cycle 2: separate aiSuggestCli, settingsGen, onDidChange sync, expe
     await Promise.resolve();
     assert.ok(mock.posts.slice(postsBefore).some((p) => p.event === 'atlas.settingsChanged' && p.payload.settings.aiSuggestCli === 'codex'));
 
-    // Malformed settings response { ok: false } fails closed (never authorizes stale consent or caches failure).
+    // Malformed settings response { ok: false } fails closed.
     returnMalformed = true;
     const badRes = await mock.handlers.get('atlas.aiSuggest')({ draft: 'malformed check', lang: 'en', expectedCli: 'codex' });
     assert.equal(badRes.ok, false);
@@ -1721,21 +1713,21 @@ test('Gate 6 Cycle 2: separate aiSuggestCli, settingsGen, onDidChange sync, expe
     const recovered = await mock.handlers.get('atlas.aiSuggest')({ draft: 'recovered check', lang: 'en', expectedCli: 'claude' });
     assert.equal(recovered.ok, true);
 
-    // P2 #4: aiPolishCli='off' with aiSuggestCli='codex' stays strictly disabled for Deep Polish.
+    // aiPolishCli='off' with aiSuggestCli='codex' stays strictly disabled for Deep Polish.
     settingsObj.aiSuggestCli = 'codex';
     settingsObj.aiPolishCli = 'off';
     const noInheritPolish = await mock.handlers.get('atlas.aiPolish')({ draft: 'manual polish attempt', lang: 'en' });
     assert.equal(noInheritPolish.ok, false);
     assert.equal(noInheritPolish.error, 'cli_disabled');
 
-    // P2 #7: handleCreateTerminal rejects missing workspaceId without touching host create/focus.
+    // handleCreateTerminal rejects missing workspaceId.
     const hostCallsBefore = mock.calls.length;
     const noWsCreate = await mock.handlers.get('atlas.createTerminal')({});
     assert.equal(noWsCreate.ok, false);
     assert.equal(noWsCreate.error, 'workspace_changed');
     assert.equal(mock.calls.slice(hostCallsBefore).some((c) => c.method === 'terminal.create' || c.method === 'terminal.focus'), false);
 
-    // P3 #8: non-plain object with inherited aiSuggestCli fails closed instead of authorizing AI.
+    // Non-plain object with inherited aiSuggestCli fails closed.
     const protoMock = createMockOrca();
     const protoOrigCall = protoMock.orca.host.call.bind(protoMock.orca.host);
     protoMock.orca.host.call = async (method, params) => (
@@ -1768,7 +1760,7 @@ test('Gate 6 Cycle 2: separate aiSuggestCli, settingsGen, onDidChange sync, expe
       await freshBadWorker.stop();
     }
 
-    // P2 #9: stop() settles immediately even when bootstrap is queued behind hanging settings.get.
+    // stop() settles immediately even when bootstrap is queued behind hanging settings.get.
     hangSettings = true;
     const bootHang = mock.handlers.get('atlas.bootstrap')({});
     await worker.stop();
@@ -1778,30 +1770,46 @@ test('Gate 6 Cycle 2: separate aiSuggestCli, settingsGen, onDidChange sync, expe
   }
 });
 
-test('Gate 6 Cycle 4: explicit failure envelope fails closed, delayed setAiMode ack never overwrites external change, failed bootstrap uses settingsGen -1, and polish changes do not abort suggest', async () => {
-  // P1 #1: { ok: false, error: 'unavailable', settings: { ... } } fails closed with 0 provider calls.
-  let providerCalls = 0;
-  let hostGetImpl = null;
-  let hostSetImpl = null;
+test('Gate 6 read-only Orca settings: no settings.set/setAiMode/holdOptOut, onDidChange sync & stale-read fencing, polish/suggest isolation, panels.post retry, and storage.get error envelope', async () => {
+  const realSetTimeout = globalThis.setTimeout;
+  const pause = () => new Promise((r) => setImmediate(r));
+
   let onChangeListeners = [];
-  const mock = createMockOrca();
+  const store = { aiSuggestCli: 'codex', aiPolishCli: 'claude', defaultStyle: 'claude-xml', language: 'en', theme: 'auto', pasteMode: 'auto', customPackPath: '' };
+  let hostGet = async () => ({ settings: { ...store } });
+  let wsRead = null;
+  let postShouldThrow = false;
+  const settingsSetCalls = [];
+  let providerCalls = 0;
+
+  const mock = createMockOrca({ settings: store });
   mock.orca.settings = {
     onDidChange(fn) {
       onChangeListeners.push(fn);
       return { dispose() { onChangeListeners = onChangeListeners.filter((f) => f !== fn); } };
     },
   };
-  const origCall = mock.orca.host.call.bind(mock.orca.host);
-  mock.orca.host.call = async (method, params) => {
-    if (method === 'settings.get') return hostGetImpl();
-    if (method === 'settings.set') return hostSetImpl(params);
-    return origCall(method, params);
+  const origPost = mock.orca.panels.post.bind(mock.orca.panels);
+  mock.orca.panels.post = (ev, payload) => {
+    if (postShouldThrow) {
+      throw new Error('transient_post_err');
+    }
+    return origPost(ev, payload);
   };
+  const origCall = mock.orca.host.call.bind(mock.orca.host);
+  mock.orca.host.call = async (m, p) => {
+    if (m === 'settings.set') { settingsSetCalls.push(p); return { ok: true }; }
+    if (m === 'settings.get') return hostGet();
+    if (m === 'workspace.readContext' && wsRead) return wsRead();
+    return origCall(m, p);
+  };
+
   let releaseSuggest = null;
   let suggestStarted = null;
-  const startedPromise = new Promise((r) => { suggestStarted = r; });
+  let startedPromise = new Promise((r) => { suggestStarted = r; });
+
   const worker = await startWorker(mock.orca, {
-    detectCliFn: () => 'claude',
+    detectCliFn: () => 'codex',
     aiSuggestFn: async (_draft, { signal }) => {
       providerCalls++;
       suggestStarted();
@@ -1817,98 +1825,49 @@ test('Gate 6 Cycle 4: explicit failure envelope fails closed, delayed setAiMode 
       return { ok: true, cli: 'claude', text: 'polished' };
     },
   });
+
   try {
-    hostGetImpl = async () => ({
-      ok: false,
-      error: 'unavailable',
-      settings: { aiSuggestCli: 'codex', aiPolishCli: 'claude' },
-    });
-    const sugFail = await mock.handlers.get('atlas.aiSuggest')({ draft: 'should block', expectedCli: 'codex' });
-    const polFail = await mock.handlers.get('atlas.aiPolish')({ draft: 'should block', expectedCli: 'claude' });
-    assert.equal(sugFail.ok, false);
-    assert.equal(sugFail.error, 'settings_read_failed');
-    assert.equal(polFail.ok, false);
-    assert.equal(polFail.error, 'settings_read_failed');
+    // Dual-writer IPC handlers and worker exports must be completely absent.
+    assert.equal(mock.handlers.has('atlas.setAiMode'), false);
+    assert.equal(mock.handlers.has('atlas.holdOptOut'), false);
+    assert.equal(mock.handlers.has('atlas.releaseOptOut'), false);
+    assert.equal(worker.setAiMode, undefined);
+
+    // Explicit failure envelope fails closed with 0 provider calls and bootstrap returns settingsGen: -1.
+    hostGet = async () => ({ ok: false, error: 'unavailable', settings: { aiSuggestCli: 'codex', aiPolishCli: 'claude' } });
+    assert.equal((await mock.handlers.get('atlas.aiSuggest')({ draft: 'should block', expectedCli: 'codex' })).error, 'settings_read_failed');
+    assert.equal((await mock.handlers.get('atlas.aiPolish')({ draft: 'should block', expectedCli: 'claude' })).error, 'settings_read_failed');
+    assert.equal(providerCalls, 0);
+    assert.equal((await mock.handlers.get('atlas.bootstrap')({ forceSettings: true })).settingsGen, -1);
+
+    // Malformed { ok: 'false' } fails closed with 0 provider calls.
+    hostGet = async () => ({ ok: 'false', settings: { aiSuggestCli: 'codex', aiPolishCli: 'claude' } });
+    assert.equal((await mock.handlers.get('atlas.aiSuggest')({ draft: 'bad ok flag', expectedCli: 'codex' })).error, 'settings_read_failed');
     assert.equal(providerCalls, 0);
 
-    // Failed bootstrap reports settingsGen: -1 so UI never treats fallback Off as a live sequence.
-    const badBoot = await mock.handlers.get('atlas.bootstrap')({ forceSettings: true });
-    assert.equal(badBoot.settingsGen, -1);
+    // Missing/null/empty/numeric/bogus expectedCli reject with provider_mismatch.
+    hostGet = async () => ({ settings: { ...store } });
+    for (const handler of ['atlas.aiSuggest', 'atlas.aiPolish']) {
+      for (const bad of [undefined, null, '', 42, 'bogus']) {
+        const res = await mock.handlers.get(handler)({ draft: 'expectedCli check', expectedCli: bad });
+        assert.equal(res.ok, false);
+        assert.equal(res.error, 'provider_mismatch');
+      }
+    }
 
-    // P2 #4: changing ONLY aiPolishCli during an active aiSuggest MUST NOT abort the active suggestion.
-    const store = { aiSuggestCli: 'codex', aiPolishCli: 'off' };
-    hostGetImpl = async () => ({ settings: { ...store } });
-    hostSetImpl = async ({ key, value }) => { store[key] = value; return { ok: true }; };
+    // Changing ONLY aiPolishCli during active aiSuggest does NOT abort active suggest.
     const activeSug = mock.handlers.get('atlas.aiSuggest')({ draft: 'active codex suggest', expectedCli: 'codex' });
     await startedPromise;
-    await mock.handlers.get('atlas.setAiMode')({ mode: 'claude', target: 'polish' });
-    store.aiPolishCli = 'claude';
+    store.aiPolishCli = 'off';
     for (const fn of onChangeListeners) fn({ key: 'aiPolishCli' });
-    await Promise.resolve();
+    await pause();
     releaseSuggest();
     const sugRes = await activeSug;
     assert.equal(sugRes.ok, true);
     assert.equal(sugRes.cli, 'codex');
 
-    // P2 #2: delayed settings.set({ mode: 'claude' }) ack resolving AFTER external Off change rolls back & broadcasts Off (never Claude).
-    let releaseSetAck = null;
-    hostSetImpl = async ({ key, value }) => {
-      if (value === 'claude') {
-        return new Promise((r) => { releaseSetAck = () => { store[key] = value; r({ ok: true }); }; });
-      }
-      store[key] = value;
-      return { ok: true };
-    };
-    const postsBefore = mock.posts.length;
-    const delayedSet = mock.handlers.get('atlas.setAiMode')({ mode: 'claude', target: 'suggest' });
-    await new Promise((r) => setImmediate(r));
-    store.aiSuggestCli = 'off';
-    for (const fn of onChangeListeners) fn({ key: 'aiSuggestCli' });
-    await new Promise((r) => setTimeout(r, 20));
-    releaseSetAck();
-    const ackRes = await delayedSet;
-    assert.equal(ackRes.ok, false);
-    assert.equal(ackRes.error, 'superseded_by_opt_out');
-    assert.equal(ackRes.aiSuggestCli, 'off');
-    assert.equal(store.aiSuggestCli, 'off');
-    const settingsPosts = mock.posts.slice(postsBefore).filter((p) => p.event === 'atlas.settingsChanged');
-    assert.ok(settingsPosts.length >= 1);
-    assert.equal(settingsPosts.every((p) => p.payload.settings.aiSuggestCli === 'off'), true);
-  } finally {
-    await worker.stop();
-  }
-});
-
-test('Gate 6 Cycle 5: stale read cannot override newer Off commit, warm failed bootstrap returns -1, polish-only changes survive retry, and bootstrap reloads pack on path change', async () => {
-  let changeListeners = [];
-  let hostGet = null;
-  let hostSet = null;
-  let providerCalls = 0;
-  let wsRead = null;
-  const mock = createMockOrca();
-  mock.orca.settings = {
-    onDidChange(fn) {
-      changeListeners.push(fn);
-      return { dispose() { changeListeners = changeListeners.filter((f) => f !== fn); } };
-    },
-  };
-  const origCall = mock.orca.host.call.bind(mock.orca.host);
-  mock.orca.host.call = async (method, params) => {
-    if (method === 'settings.get') return hostGet();
-    if (method === 'settings.set') return hostSet(params);
-    if (method === 'workspace.readContext' && wsRead) return wsRead();
-    return origCall(method, params);
-  };
-  const worker = await startWorker(mock.orca, {
-    detectCliFn: () => 'codex',
-    aiSuggestFn: async () => {
-      providerCalls++;
-      return { ok: true, cli: 'codex', suggestions: [{ id: 'ai-0', label: 'Sent', suffix: ' sent.', isAi: true, isStarter: false, lang: 'en' }] };
-    },
-    aiPolishFn: async () => ({ ok: true, cli: 'claude', text: 'polished' }),
-  });
-  try {
-    // P1 #1: delayed aiSuggest read returning Codex MUST NOT commit or send after newer aiPolish read committed Off.
+    // Stale read returning codex MUST NOT commit or send after newer Off read commits.
+    providerCalls = 0;
     let releaseRead1;
     let readRound = 0;
     hostGet = async () => {
@@ -1917,85 +1876,87 @@ test('Gate 6 Cycle 5: stale read cannot override newer Off commit, warm failed b
       return { settings: { aiSuggestCli: 'off', aiPolishCli: 'claude' } };
     };
     const staleSug = mock.handlers.get('atlas.aiSuggest')({ draft: 'should not send', expectedCli: 'codex' });
-    await Promise.resolve();
+    await pause();
     const newerPolish = await mock.handlers.get('atlas.aiPolish')({ draft: 'polish read off', expectedCli: 'claude' });
     assert.equal(newerPolish.ok, true);
     releaseRead1();
     const staleSugRes = await staleSug;
     assert.equal(staleSugRes.ok, false);
     assert.equal(staleSugRes.error, 'cli_disabled');
-    assert.equal(providerCalls, 0);
+    assert.equal(providerCalls, 1); // only polish ran
 
-    // P2 #2: after warm successful bootstrap, failed forced bootstrap MUST report settingsGen: -1.
-    const store = { aiSuggestCli: 'codex', aiPolishCli: 'claude', customPackPath: '' };
-    hostGet = async () => ({ settings: { ...store } });
-    hostSet = async ({ key, value }) => { store[key] = value; return { ok: true }; };
-    const warmBoot = await mock.handlers.get('atlas.bootstrap')({ forceSettings: true });
-    assert.ok(warmBoot.settingsGen >= 1);
-    hostGet = async () => ({ ok: false });
-    const failedWarmBoot = await mock.handlers.get('atlas.bootstrap')({ forceSettings: true });
-    assert.equal(failedWarmBoot.settingsGen, -1);
-
-    // P2 #3: after external Off + failed refresh, polish-only write MUST NOT broadcast stale aiSuggestCli='codex'.
+    // C16-P2-04: synchronous panels.post throw marks deferred broadcast and retries cleanly on next read/change.
     store.aiSuggestCli = 'off';
-    for (const fn of changeListeners) fn({ key: 'aiSuggestCli' });
-    await new Promise((r) => setTimeout(r, 15));
-    const postsBefore = mock.posts.length;
-    const polWrite = await mock.handlers.get('atlas.setAiMode')({ target: 'polish', mode: 'codex' });
-    assert.equal(polWrite.settingsGen, -1);
-    assert.equal(mock.posts.slice(postsBefore).some((p) => p.event === 'atlas.settingsChanged' && p.payload.settings.aiSuggestCli === 'codex'), false);
-
-    // P2 #4: two polish-only onDidChange ticks during initial suggest settings read do NOT fail suggest.
-    store.aiSuggestCli = 'codex';
-    store.aiPolishCli = 'claude';
-    let r1;
-    let r2;
-    let prRound = 0;
-    hostGet = async () => {
-      prRound++;
-      if (prRound === 1) return new Promise((r) => { r1 = () => r({ settings: { ...store } }); });
-      if (prRound === 2) return new Promise((r) => { r2 = () => r({ settings: { ...store } }); });
-      return { settings: { ...store } };
-    };
-    const sugP = mock.handlers.get('atlas.aiSuggest')({ draft: 'survive polish churn', expectedCli: 'codex' });
-    await Promise.resolve();
     store.aiPolishCli = 'off';
-    for (const fn of changeListeners) fn({ key: 'aiPolishCli' });
-    await Promise.resolve();
-    r1();
-    await Promise.resolve();
-    store.aiPolishCli = 'claude';
-    for (const fn of changeListeners) fn({ key: 'aiPolishCli' });
-    await Promise.resolve();
-    r2();
-    const sugAfterPolish = await sugP;
-    assert.equal(sugAfterPolish.ok, true);
-    assert.equal(sugAfterPolish.cli, 'codex');
-
-    // P2 #6: clearing customPackPath mid-bootstrap reloads empty pack warnings instead of retaining superseded pack warning.
-    store.customPackPath = new URL('../package.json', import.meta.url).pathname;
+    store.theme = 'dark';
     hostGet = async () => ({ settings: { ...store } });
+    const postsBeforeThrow = mock.posts.length;
+    postShouldThrow = true;
+    for (const fn of onChangeListeners) fn({ key: 'theme' });
+    await pause();
+    assert.equal(mock.posts.slice(postsBeforeThrow).some((p) => p.event === 'atlas.settingsChanged' && p.payload.settings.theme === 'dark'), false);
+    postShouldThrow = false;
+    await mock.handlers.get('atlas.bootstrap')({ forceSettings: true });
+    await pause();
+    assert.equal(mock.posts.slice(postsBeforeThrow).some((p) => p.event === 'atlas.settingsChanged' && p.payload.settings.theme === 'dark'), true);
+
+    // Bootstrap reconciles secondary customPackPath changes mid-flight.
+    store.customPackPath = new URL('../package.json', import.meta.url).pathname;
     let releaseWs;
-    wsRead = () => new Promise((r) => { releaseWs = () => r({ workspaceId: 'ws-1', displayName: 'demo-repo', branch: 'main', terminals: [] }); });
+    let bootCount = 0;
+    wsRead = () => {
+      bootCount++;
+      if (bootCount === 1) return new Promise((r) => { releaseWs = () => r({ workspaceId: 'ws-1', displayName: 'demo-repo', branch: 'main', terminals: [] }); });
+      return Promise.resolve({ workspaceId: 'ws-1', displayName: 'demo-repo', branch: 'main', terminals: [] });
+    };
     const bootP = mock.handlers.get('atlas.bootstrap')({ forceSettings: true });
-    await new Promise((r) => setTimeout(r, 20));
+    await new Promise((r) => realSetTimeout(r, 15));
     store.customPackPath = '';
-    for (const fn of changeListeners) fn({ key: 'customPackPath' });
+    for (const fn of onChangeListeners) fn({ key: 'customPackPath' });
     releaseWs();
     const finalBoot = await bootP;
     wsRead = null;
     assert.equal(finalBoot.settings.customPackPath, '');
     assert.equal(finalBoot.packWarnings.length, 0);
+    assert.ok(finalBoot.settingsGen >= 1);
+
+    // settings.set must NEVER be called anywhere by the worker.
+    assert.equal(settingsSetCalls.length, 0);
   } finally {
     await worker.stop();
   }
+
+  // C17-P1-07c: direct orca.storage.get returning an error envelope fails closed instead of returning fallback/value.
+  {
+    const errStorageMock = createMockOrca();
+    errStorageMock.orca.storage = {
+      async get(k) {
+        if (k === 'atlas.customIndex') return { ok: false, error: 'disk_io_error' };
+        return null;
+      },
+      async set() {},
+      async delete() {},
+    };
+    const wErr = await startWorker(errStorageMock.orca);
+    try {
+      const saveRes = await errStorageMock.handlers.get('atlas.saveCustomPrompt')({
+        title: 'Blocked',
+        category: 'build-code',
+        prompt: 'hello',
+      });
+      assert.equal(saveRes.ok, false);
+      assert.equal(saveRes.error, 'storage_read_failed');
+    } finally {
+      await wErr.stop();
+    }
+  }
 });
 
-test('Gate 6 Cycle 6: post-commit Off aborts dispatch, agent exit invalidates push focus, scoped reads never leak stale fields, write barrier & TTL checks hold, bootstrap reconciles secondary pack changes, strict ok flag, cli_disabled repair, and churn tolerance', async () => {
-  const realSetTimeout = globalThis.setTimeout;
+test('Gate 6 target/workspace safety: post-commit Off, agent exit, ambiguity/truncation, mandatory bindings, unverified agents.list, malformed envelopes, cache gen guard, pack warnings & revision', async () => {
   const pause = () => new Promise((r) => setImmediate(r));
+  const ctxA = { panel: { id: 'panel-A', surface: 'editor', contributionId: 'prompt-atlas' } };
 
-  // P1 #1 (forward & reverse): newer Off read committing before provider dispatch blocks invocation.
+  // Post-commit Off aborts provider dispatch in both orders.
   for (const order of ['suggest-first', 'polish-first']) {
     const store = { aiSuggestCli: 'codex', aiPolishCli: 'claude' };
     const calls = [];
@@ -2005,8 +1966,8 @@ test('Gate 6 Cycle 6: post-commit Off aborts dispatch, agent exit invalidates pu
     mock.orca.host.call = (k, p) => (k === 'settings.get' ? getImpl() : orig(k, p));
     const w = await startWorker(mock.orca, {
       detectCliFn: () => 'codex',
-      aiSuggestFn: async (_d, o) => { calls.push(['suggest', o.signal.aborted]); return { ok: true, cli: 'codex', suggestions: [{ id: 'ai-0', label: 'X', suffix: ' y', isAi: true, isStarter: false, lang: 'en' }] }; },
-      aiPolishFn: async (_d, o) => { calls.push(['polish', o.signal.aborted]); return { ok: true, cli: 'claude', text: 'ok' }; },
+      aiSuggestFn: async () => { calls.push('suggest'); return { ok: true, cli: 'codex', suggestions: [{ id: 'ai-0', label: 'X', suffix: ' y', isAi: true, isStarter: false, lang: 'en' }] }; },
+      aiPolishFn: async () => { calls.push('polish'); return { ok: true, cli: 'claude', text: 'ok' }; },
     });
     try {
       let releaseA;
@@ -2029,472 +1990,13 @@ test('Gate 6 Cycle 6: post-commit Off aborts dispatch, agent exit invalidates pu
       assert.equal(r1.error, 'cli_disabled');
       assert.equal(r2.ok, false);
       assert.equal(r2.error, 'cli_disabled');
-      assert.equal(calls.length, 0, `${order} must never invoke provider after newer Off read`);
+      assert.equal(calls.length, 0);
     } finally {
       await w.stop();
     }
   }
 
-  // P1 #2: agent.status.changed during terminal.focus aborts multiline bracketed push; next push flattens.
-  {
-    let isAgent = true;
-    const mock = createMockOrca();
-    const orig = mock.orca.host.call.bind(mock.orca.host);
-    mock.orca.host.call = async (k, p) => {
-      if (k === 'agents.list') {
-        return {
-          agents: isAgent
-            ? [{ terminalId: 'term-sh', agent: 'claude', status: 'waiting', workspaceId: 'ws-1' }]
-            : [],
-        };
-      }
-      if (k === 'workspace.readContext') {
-        return {
-          workspaceId: 'ws-1',
-          displayName: 'demo-repo',
-          branch: 'main',
-          terminals: [{ id: 'term-sh', title: 'zsh' }],
-        };
-      }
-      return orig(k, p);
-    };
-    mock.setFocusOverride(() => {
-      isAgent = false;
-      mock.events.get('agent.status.changed')({ workspaceListId: 'ws-1', state: 'done' });
-      return { focused: true };
-    });
-    const w = await startWorker(mock.orca, { notifyMs: 200 });
-    try {
-      const blocked = await mock.handlers.get('atlas.push')({ text: 'line one\nline two', terminalId: 'term-sh', workspaceId: 'ws-1', expectedIsAgent: true });
-      assert.equal(blocked.ok, false);
-      assert.equal(blocked.error, 'targets_stale');
-      assert.equal(mock.calls.filter((c) => c.method === 'terminal.sendText').length, 0);
-
-      mock.setFocusOverride(null);
-      const safe = await mock.handlers.get('atlas.push')({ text: 'line one\nline two', terminalId: 'term-sh', workspaceId: 'ws-1', expectedIsAgent: false });
-      assert.equal(safe.ok, true);
-      assert.equal(safe.mode, 'single-line');
-      const sent = mock.calls.filter((c) => c.method === 'terminal.sendText');
-      assert.equal(sent.length, 1);
-      assert.equal(sent[0].params.text.includes('\x1b[200~'), false);
-      assert.equal(sent[0].params.text.includes('\n'), false);
-    } finally {
-      await w.stop();
-    }
-  }
-
-  // P2 #3, #4, #5, #7, #8, #9, and P3 #10
-  {
-    const store = { aiSuggestCli: 'codex', aiPolishCli: 'claude', customPackPath: '' };
-    let listeners = [];
-    let time = 1_000;
-    let getImpl = async () => ({ settings: { ...store } });
-    let setImpl = async ({ key, value }) => { store[key] = value; return { ok: true }; };
-    let wsImpl = null;
-    let providerCalls = 0;
-    const mock = createMockOrca({ settings: store });
-    mock.orca.settings = {
-      onDidChange(fn) {
-        listeners.push(fn);
-        return { dispose() { listeners = listeners.filter((f) => f !== fn); } };
-      },
-    };
-    const orig = mock.orca.host.call.bind(mock.orca.host);
-    mock.orca.host.call = (k, p) => {
-      if (k === 'settings.get') return getImpl();
-      if (k === 'settings.set') return setImpl(p);
-      if (k === 'workspace.readContext' && wsImpl) return wsImpl();
-      return orig(k, p);
-    };
-    const w = await startWorker(mock.orca, {
-      now: () => time,
-      detectCliFn: () => 'codex',
-      aiSuggestFn: async () => { providerCalls++; return { ok: true, cli: 'codex', suggestions: [{ id: 'ai-0', label: 'Ok', suffix: ' ok.', isAi: true, isStarter: false, lang: 'en' }] }; },
-      aiPolishFn: async () => { providerCalls++; return { ok: true, cli: 'claude', text: 'ok' }; },
-    });
-    try {
-      // P2 #3: delayed Polish mismatch cannot publish stale aiSuggestCli='codex' after Suggest Off write.
-      await mock.handlers.get('atlas.bootstrap')({ forceSettings: true });
-      store.aiPolishCli = 'codex';
-      let releaseMismatch;
-      getImpl = () => new Promise((r) => {
-        const snap = { ...store };
-        releaseMismatch = () => r({ settings: snap });
-      });
-      const mismatchP = mock.handlers.get('atlas.aiPolish')({ draft: 'mismatch race', expectedCli: 'claude' });
-      await pause();
-      const offAck = await mock.handlers.get('atlas.setAiMode')({ mode: 'off', target: 'suggest' });
-      assert.equal(offAck.settings.aiSuggestCli, 'off');
-      getImpl = async () => ({ settings: { ...store } });
-      releaseMismatch();
-      const mismatchRes = await mismatchP;
-      assert.equal(mismatchRes.ok, false);
-      assert.notEqual(mismatchRes.settings?.aiSuggestCli, 'codex');
-
-      // P2 #4: dirty-cache write barrier stops delayed pre-write Polish read when post-write refresh fails.
-      store.aiSuggestCli = 'codex';
-      store.aiPolishCli = 'claude';
-      getImpl = async () => ({ settings: { ...store } });
-      await mock.handlers.get('atlas.bootstrap')({ forceSettings: true });
-      let releaseDirtyRead;
-      getImpl = () => new Promise((r) => { releaseDirtyRead = r; });
-      for (const fn of listeners) fn({ key: 'aiPolishCli' });
-      const dirtyPolishRead = mock.handlers.get('atlas.aiPolish')({ draft: 'dirty pending', expectedCli: 'claude' });
-      await pause();
-      store.aiSuggestCli = 'off';
-      getImpl = async () => ({ ok: false });
-      const offDirty = await mock.handlers.get('atlas.setAiMode')({ mode: 'off', target: 'suggest' });
-      assert.equal(offDirty.settingsGen, -1);
-      releaseDirtyRead({ settings: { aiSuggestCli: 'codex', aiPolishCli: 'claude', customPackPath: '' } });
-      await dirtyPolishRead;
-      const bootAfterDirty = await mock.handlers.get('atlas.bootstrap')({});
-      assert.equal(bootAfterDirty.settingsGen, -1);
-      assert.equal(bootAfterDirty.settings.aiSuggestCli, 'off');
-
-      // P2 #5: TTL-expired Polish-only write reconciles live store instead of republishing stale Suggest/pack.
-      store.aiSuggestCli = 'codex';
-      store.aiPolishCli = 'claude';
-      store.customPackPath = '';
-      getImpl = async () => ({ settings: { ...store } });
-      await mock.handlers.get('atlas.bootstrap')({ forceSettings: true });
-      time += 10_000;
-      store.aiSuggestCli = 'off';
-      store.customPackPath = '/new-pack.json';
-      const expiredWrite = await mock.handlers.get('atlas.setAiMode')({ mode: 'codex', target: 'polish' });
-      assert.equal(expiredWrite.settings.aiSuggestCli, 'off');
-      assert.equal(expiredWrite.settings.customPackPath, '/new-pack.json');
-
-      // P2 #5: delayed enable ack after live Off read never overwrites Off.
-      store.aiSuggestCli = 'off';
-      store.customPackPath = '';
-      getImpl = async () => ({ settings: { ...store } });
-      await mock.handlers.get('atlas.bootstrap')({ forceSettings: true });
-      let releaseEnableAck;
-      setImpl = () => new Promise((r) => { releaseEnableAck = () => r({ ok: true }); });
-      const enableP = mock.handlers.get('atlas.setAiMode')({ mode: 'codex', target: 'suggest' });
-      await pause();
-      store.aiSuggestCli = 'off';
-      const blockedSug = await mock.handlers.get('atlas.aiSuggest')({ draft: 'live off read', expectedCli: 'codex' });
-      assert.equal(blockedSug.error, 'cli_disabled');
-      await mock.handlers.get('atlas.aiPolish')({ draft: 'peer live off read', expectedCli: 'claude' });
-      releaseEnableAck();
-      const enableRes = await enableP;
-      assert.equal(enableRes.settings.aiSuggestCli, 'off');
-      setImpl = async ({ key, value }) => { store[key] = value; return { ok: true }; };
-
-      // P2 #8: malformed { ok: 'false' } fails closed with 0 provider calls.
-      const callsBeforeBadOk = providerCalls;
-      getImpl = async () => ({ ok: 'false', settings: { aiSuggestCli: 'codex', aiPolishCli: 'claude' } });
-      const badOkRes = await mock.handlers.get('atlas.aiSuggest')({ draft: 'bad ok flag', expectedCli: 'codex' });
-      assert.equal(badOkRes.ok, false);
-      assert.equal(badOkRes.error, 'settings_read_failed');
-      assert.equal(providerCalls, callsBeforeBadOk);
-
-      // P2 #9: live Off observation returns authoritative Off snapshot and positive settingsGen.
-      store.aiSuggestCli = 'off';
-      store.aiPolishCli = 'off';
-      getImpl = async () => ({ settings: { ...store } });
-      const sugOff = await mock.handlers.get('atlas.aiSuggest')({ draft: 'off repair check', expectedCli: 'codex' });
-      assert.equal(sugOff.ok, false);
-      assert.equal(sugOff.error, 'cli_disabled');
-      assert.equal(sugOff.settings?.aiSuggestCli, 'off');
-      assert.ok(sugOff.settingsGen >= 1);
-
-      // P3 #10: 3 consecutive Polish-only onDidChange refreshes ahead of Suggest read still succeed with codex.
-      store.aiSuggestCli = 'codex';
-      store.aiPolishCli = 'claude';
-      getImpl = async () => ({ settings: { ...store } });
-      await mock.handlers.get('atlas.bootstrap')({ forceSettings: true });
-      const releases = [];
-      let refreshNow = false;
-      getImpl = () => {
-        const snap = { settings: { ...store } };
-        return refreshNow ? snap : new Promise((r) => releases.push(() => r(snap)));
-      };
-      const churnP = mock.handlers.get('atlas.aiSuggest')({ draft: 'churn tolerant', expectedCli: 'codex' });
-      await pause();
-      for (let i = 0; i < 3; i++) {
-        store.aiPolishCli = i % 2 ? 'claude' : 'off';
-        refreshNow = true;
-        for (const fn of listeners) fn({ key: 'aiPolishCli' });
-        await new Promise((r) => realSetTimeout(r, 5));
-      }
-      refreshNow = false;
-      while (releases.length > 0) releases.shift()();
-      const churnRes = await churnP;
-      assert.equal(churnRes.ok, true);
-      assert.equal(churnRes.cli, 'codex');
-
-      // P2 #7: concurrent settings read advancing settingsSeq AND secondary customPackPath change during bootstrap reload reconcile cleanly.
-      const pkgPath = new URL('../package.json', import.meta.url).pathname;
-      store.customPackPath = pkgPath;
-      getImpl = async () => ({ settings: { ...store } });
-      let releaseWs;
-      let bootCount = 0;
-      wsImpl = () => {
-        bootCount++;
-        if (bootCount === 1) {
-          return new Promise((r) => {
-            releaseWs = () => r({ workspaceId: 'ws-1', displayName: 'demo-repo', branch: 'main', terminals: [] });
-          });
-        }
-        return Promise.resolve({ workspaceId: 'ws-1', displayName: 'demo-repo', branch: 'main', terminals: [] });
-      };
-      const bootP = mock.handlers.get('atlas.bootstrap')({ forceSettings: true });
-      await new Promise((r) => realSetTimeout(r, 15));
-      // Change customPackPath without firing onDidChange first, then force a concurrent read so settingsSeq advances while bootstrap awaits workspace.
-      store.customPackPath = '';
-      await mock.handlers.get('atlas.aiSuggest')({ draft: 'advance seq', expectedCli: 'codex' });
-      releaseWs();
-      const finalBoot = await bootP;
-      wsImpl = null;
-      assert.equal(finalBoot.settings.customPackPath, '');
-      assert.equal(finalBoot.packWarnings.length, 0);
-      assert.ok(finalBoot.settingsGen >= 1);
-    } finally {
-      await w.stop();
-    }
-  }
-});
-
-test('Gate 6 Cycle 7: pending Off barrier, target kind & workspace ambiguity guards, request abort propagation, post-dispatch cli_disabled metadata, mandatory expectedCli, and fresh scoped defaultStyle', async () => {
-  const pause = () => new Promise((r) => setImmediate(r));
-
-  // P1 #1: pending Off write immediately blocks both delayed earlier settings read and a second concurrent suggest call.
-  {
-    const store = { aiSuggestCli: 'codex', aiPolishCli: 'claude', defaultStyle: 'claude-xml' };
-    const dispatched = [];
-    let releaseRead;
-    let releaseOffSet;
-    const mock = createMockOrca({ settings: store });
-    const orig = mock.orca.host.call.bind(mock.orca.host);
-    mock.orca.host.call = (k, p) => {
-      if (k === 'settings.get') {
-        if (!releaseRead) return new Promise((r) => { releaseRead = () => r({ settings: { ...store } }); });
-        return { settings: { ...store } };
-      }
-      if (k === 'settings.set') {
-        return new Promise((r) => {
-          releaseOffSet = () => {
-            store[p.key] = p.value;
-            r({ ok: true });
-          };
-        });
-      }
-      return orig(k, p);
-    };
-    const w = await startWorker(mock.orca, {
-      detectCliFn: () => 'codex',
-      aiSuggestFn: async (d, o) => { dispatched.push([d, o.cli]); return { ok: true, cli: o.cli, suggestions: [{ id: 'ai-0', label: 'X', suffix: ' x.', isAi: true, isStarter: false, lang: 'en' }] }; },
-    });
-    try {
-      const delayedSug = mock.handlers.get('atlas.aiSuggest')({ draft: 'pending before opt out', expectedCli: 'codex' });
-      await pause();
-      const offP = mock.handlers.get('atlas.setAiMode')({ mode: 'off', target: 'suggest' });
-      await pause();
-      const secondSug = await mock.handlers.get('atlas.aiSuggest')({ draft: 'panel B edit', expectedCli: 'codex' });
-      assert.equal(secondSug.ok, false);
-      assert.equal(secondSug.error, 'cli_disabled');
-      releaseRead();
-      const delayedRes = await delayedSug;
-      assert.equal(delayedRes.ok, false);
-      assert.equal(delayedRes.error, 'cli_disabled');
-      assert.equal(dispatched.length, 0);
-      releaseOffSet();
-      const offRes = await offP;
-      assert.equal(offRes.settings.aiSuggestCli, 'off');
-    } finally {
-      await w.stop();
-    }
-  }
-
-  // P1 #2: agent-to-shell transition rejects submit bound to expectedIsAgent:true; mismatched workspaceId rejected.
-  {
-    let isAgent = true;
-    const mock = createMockOrca();
-    const orig = mock.orca.host.call.bind(mock.orca.host);
-    mock.orca.host.call = async (k, p) => {
-      if (k === 'agents.list') {
-        return {
-          agents: isAgent
-            ? [{ terminalId: 'term-waiting', agent: 'claude', status: 'waiting', workspaceId: 'ws-1' }]
-            : [],
-        };
-      }
-      if (k === 'workspace.readContext') {
-        return {
-          workspaceId: 'ws-1',
-          displayName: 'demo-repo',
-          branch: 'main',
-          terminals: [{ id: 'term-waiting', title: 'zsh' }],
-        };
-      }
-      return orig(k, p);
-    };
-    const w = await startWorker(mock.orca);
-    try {
-      const boot = await mock.handlers.get('atlas.bootstrap')({});
-      assert.equal(boot.targets[0].isAgent, true);
-      // Agent exits before submit arrives (even before debounced notification runs).
-      isAgent = false;
-      const rejected = await mock.handlers.get('atlas.push')({
-        terminalId: 'term-waiting',
-        workspaceId: 'ws-1',
-        expectedIsAgent: true,
-        text: 'line one\nline two',
-        enter: true,
-      });
-      assert.equal(rejected.ok, false);
-      assert.equal(rejected.error, 'target_kind_changed');
-      assert.equal(mock.calls.filter((c) => c.method === 'terminal.sendText').length, 0);
-
-      const wrongWs = await mock.handlers.get('atlas.push')({
-        terminalId: 'term-waiting',
-        workspaceId: 'ws-other',
-        expectedIsAgent: false,
-        text: 'hello',
-      });
-      assert.equal(wrongWs.ok, false);
-      assert.equal(wrongWs.error, 'workspace_changed');
-    } finally {
-      await w.stop();
-    }
-  }
-
-  // P1 #3: ambiguous workspace resolution (two workspaces named 'app' on 'main' without workspaceId) fails closed.
-  {
-    const mock = createMockOrca();
-    const orig = mock.orca.host.call.bind(mock.orca.host);
-    mock.orca.host.call = async (k, p) => {
-      if (k === 'workspace.list') {
-        return {
-          workspaces: [
-            { id: 'A', name: 'app', branch: 'main', path: '/one/app' },
-            { id: 'B', name: 'app', branch: 'main', path: '/two/app' },
-          ],
-        };
-      }
-      if (k === 'workspace.readContext') {
-        return { displayName: 'app', branch: 'main', terminals: [{ id: 'term-B', title: 'zsh' }] };
-      }
-      return orig(k, p);
-    };
-    const w = await startWorker(mock.orca);
-    try {
-      const boot = await mock.handlers.get('atlas.bootstrap')({});
-      assert.equal(boot.workspace, null);
-      assert.deepEqual(boot.targets, []);
-      const launch = await mock.handlers.get('atlas.launchAgent')({ text: 'ambiguous launch' });
-      assert.equal(launch.ok, false);
-      assert.equal(launch.error, 'no_workspace');
-      assert.equal(mock.calls.filter((c) => c.method === 'agent.launch').length, 0);
-    } finally {
-      await w.stop();
-    }
-  }
-
-  // P2 #4: aborted panelCtx.signal prevents queued push, launchAgent, and createTerminal side effects.
-  {
-    const mock = createMockOrca();
-    const orig = mock.orca.host.call.bind(mock.orca.host);
-    let unblock;
-    mock.orca.host.call = (k, p) => (
-      k === 'settings.set'
-        ? new Promise((r) => { unblock = () => r({ ok: true }); })
-        : orig(k, p)
-    );
-    const w = await startWorker(mock.orca);
-    try {
-      await mock.handlers.get('atlas.bootstrap')({});
-      const pending = mock.handlers.get('atlas.setAiMode')({ mode: 'off', target: 'suggest' });
-      await pause();
-      const ac = new AbortController();
-      const ctx = { signal: ac.signal };
-      const tasks = [
-        mock.handlers.get('atlas.push')({ text: 'cancelled submit', terminalId: 'term-waiting', enter: true, workspaceId: 'ws-1', expectedIsAgent: true }, ctx),
-        mock.handlers.get('atlas.launchAgent')({ text: 'cancelled launch', workspaceId: 'ws-1' }, ctx),
-        mock.handlers.get('atlas.createTerminal')({ workspaceId: 'ws-1' }, ctx),
-      ];
-      ac.abort();
-      unblock();
-      await pending;
-      const results = await Promise.all(tasks);
-      assert.deepEqual(results.map((r) => r.ok), [false, false, false]);
-      assert.deepEqual(results.map((r) => r.error), ['aborted', 'aborted', 'aborted']);
-      assert.equal(mock.calls.some((c) => ['terminal.sendText', 'agent.launch', 'terminal.create'].includes(c.method)), false);
-    } finally {
-      await w.stop();
-    }
-  }
-
-  // P2 #5: post-dispatch Off read committing DURING active suggest/polish returns authoritative settings + broadcasts.
-  {
-    for (const target of ['suggest', 'polish']) {
-      const store = { aiSuggestCli: 'codex', aiPolishCli: 'claude', defaultStyle: 'claude-xml' };
-      const mock = createMockOrca({ settings: store });
-      let startedResolve;
-      const started = new Promise((r) => { startedResolve = r; });
-      const w = await startWorker(mock.orca, {
-        detectCliFn: () => 'codex',
-        aiSuggestFn: async (_d, { signal }) => {
-          startedResolve();
-          return new Promise((resolve) => signal.addEventListener('abort', () => resolve({ ok: false, error: 'aborted' }), { once: true }));
-        },
-        aiPolishFn: async (_d, { signal }) => {
-          startedResolve();
-          return new Promise((resolve) => signal.addEventListener('abort', () => resolve({ ok: false, error: 'aborted' }), { once: true }));
-        },
-      });
-      try {
-        await mock.handlers.get('atlas.bootstrap')({ forceSettings: true });
-        const postsBefore = mock.posts.length;
-        const activeP = target === 'suggest'
-          ? mock.handlers.get('atlas.aiSuggest')({ draft: 'active suggest draft', expectedCli: 'codex' })
-          : mock.handlers.get('atlas.aiPolish')({ draft: 'active polish draft', expectedCli: 'claude' });
-        await started;
-        // Another read commits Off for the active provider.
-        store.aiSuggestCli = 'off';
-        store.aiPolishCli = 'off';
-        const otherRes = target === 'suggest'
-          ? await mock.handlers.get('atlas.aiPolish')({ draft: 'other read off', expectedCli: 'claude' })
-          : await mock.handlers.get('atlas.aiSuggest')({ draft: 'other read off', expectedCli: 'codex' });
-        assert.equal(otherRes.error, 'cli_disabled');
-        const activeRes = await activeP;
-        assert.equal(activeRes.ok, false);
-        assert.equal(activeRes.error, 'cli_disabled');
-        assert.equal(activeRes.settings?.[target === 'suggest' ? 'aiSuggestCli' : 'aiPolishCli'], 'off');
-        assert.ok(activeRes.settingsGen >= 1);
-        assert.ok(mock.posts.slice(postsBefore).some((p) => p.event === 'atlas.settingsChanged' && p.payload.settings[target === 'suggest' ? 'aiSuggestCli' : 'aiPolishCli'] === 'off'));
-      } finally {
-        await w.stop();
-      }
-    }
-  }
-
-  // P2 #8: missing, null, empty, numeric, and bogus expectedCli all reject with provider_mismatch and 0 dispatches.
-  {
-    const mock = createMockOrca({ settings: { aiSuggestCli: 'claude', aiPolishCli: 'codex' } });
-    const dispatched = [];
-    const w = await startWorker(mock.orca, {
-      detectCliFn: () => 'claude',
-      aiSuggestFn: async (_d, o) => { dispatched.push(o.cli); return { ok: true, cli: o.cli, suggestions: [{ id: 'ai-0', label: 'X', suffix: ' x.', isAi: true, isStarter: false, lang: 'en' }] }; },
-      aiPolishFn: async (_d, o) => { dispatched.push(o.cli); return { ok: true, cli: o.cli, text: 'ok' }; },
-    });
-    try {
-      for (const handler of ['atlas.aiSuggest', 'atlas.aiPolish']) {
-        for (const bad of [undefined, null, '', 42, 'bogus']) {
-          const res = await mock.handlers.get(handler)({ draft: 'expectedCli check', expectedCli: bad });
-          assert.equal(res.ok, false);
-          assert.equal(res.error, 'provider_mismatch');
-        }
-      }
-      assert.equal(dispatched.length, 0);
-    } finally {
-      await w.stop();
-    }
-  }
-
-  // P3 #11: scoped read honors concurrent defaultStyle change when style is omitted.
+  // Scoped read honors concurrent defaultStyle change when style is omitted.
   {
     const store = { aiSuggestCli: 'codex', aiPolishCli: 'claude', defaultStyle: 'claude-xml' };
     const seenStyles = [];
@@ -2542,8 +2044,7 @@ test('Gate 6 Cycle 7: pending Off barrier, target kind & workspace ambiguity gua
         for (const fn of listeners) fn({ key: mode === 'suggest' ? 'aiPolishCli' : 'aiSuggestCli' });
         await pause();
         releaseRead();
-        const res = await reqP;
-        assert.equal(res.ok, true);
+        assert.equal((await reqP).ok, true);
         store.aiSuggestCli = 'codex';
         store.aiPolishCli = 'claude';
       }
@@ -2552,239 +2053,131 @@ test('Gate 6 Cycle 7: pending Off barrier, target kind & workspace ambiguity gua
       await w.stop();
     }
   }
-});
 
-test('Gate 6 Cycle 8: optOut hold barrier, truncated workspace rejection, cancelled/stopped opt-in guards, mandatory push bindings, and pack page warnings', async () => {
-  const pause = () => new Promise((r) => setImmediate(r));
-
-  // P1 #1: holdOptOut immediately blocks panel B suggest while codex setAiMode is pending; transfer into setAiMode('off') releases cleanly even on write failure.
+  // Agent exit during focus invalidates bracketed push; next push flattens.
   {
-    const store = { aiSuggestCli: 'claude', aiPolishCli: 'off' };
-    const calls = [];
-    let releaseSet;
-    let failSet = false;
-    const mock = createMockOrca({ settings: store });
-    const orig = mock.orca.host.call.bind(mock.orca.host);
-    mock.orca.host.call = (k, p) => {
-      if (k === 'settings.get') return { settings: { ...store } };
-      if (k === 'settings.set') {
-        return new Promise((r) => {
-          releaseSet = () => {
-            if (failSet) return r({ ok: false });
-            store[p.key] = p.value;
-            return r({ ok: true });
-          };
-        });
-      }
-      return orig(k, p);
-    };
-    const w = await startWorker(mock.orca, {
-      detectCliFn: () => 'claude',
-      aiSuggestFn: async (_d, o) => { calls.push(o.cli); return { ok: true, cli: o.cli, suggestions: [{ id: 'ai-0', label: 'X', suffix: ' x.', isAi: true, isStarter: false, lang: 'en' }] }; },
-    });
-    try {
-      await mock.handlers.get('atlas.bootstrap')({ forceSettings: true });
-      const enableP = mock.handlers.get('atlas.setAiMode')({ mode: 'codex', target: 'suggest' });
-      await pause();
-      assert.equal((await mock.handlers.get('atlas.holdOptOut')({ target: 'suggest', holdId: 'h1' })).ok, true);
-      const blocked = await mock.handlers.get('atlas.aiSuggest')({ draft: 'panel b blocked', expectedCli: 'claude' });
-      assert.equal(blocked.ok, false);
-      assert.equal(blocked.error, 'cli_disabled');
-      assert.equal(calls.length, 0);
-
-      // (a) Transfer hold into queued Off write while codex opt-in is in flight -> codex rolls back to off cleanly.
-      const offP = mock.handlers.get('atlas.setAiMode')({ mode: 'off', target: 'suggest', holdId: 'h1' });
-      releaseSet();
-      await pause();
-      releaseSet();
-      const enableRes = await enableP;
-      assert.equal(enableRes.ok, false);
-      assert.equal(enableRes.error, 'superseded_by_opt_out');
-      await pause();
-      releaseSet();
-      const offRes1 = await offP;
-      assert.equal(offRes1.ok, true);
-      assert.equal(store.aiSuggestCli, 'off');
-
-      // (b) Standalone hold transfer into failing Off write releases barrier cleanly so existing claude stays usable.
-      store.aiSuggestCli = 'claude';
-      await mock.handlers.get('atlas.bootstrap')({ forceSettings: true });
-      assert.equal((await mock.handlers.get('atlas.holdOptOut')({ target: 'suggest', holdId: 'h2' })).ok, true);
-      const blocked2 = await mock.handlers.get('atlas.aiSuggest')({ draft: 'panel b blocked 2', expectedCli: 'claude' });
-      assert.equal(blocked2.ok, false);
-      assert.equal(blocked2.error, 'cli_disabled');
-      failSet = true;
-      const offP2 = mock.handlers.get('atlas.setAiMode')({ mode: 'off', target: 'suggest', holdId: 'h2' });
-      await pause();
-      releaseSet();
-      const offRes2 = await offP2;
-      assert.equal(offRes2.ok, false);
-      failSet = false;
-      const afterRelease = await mock.handlers.get('atlas.aiSuggest')({ draft: 'after release', expectedCli: 'claude' });
-      assert.equal(afterRelease.ok, true);
-    } finally {
-      await w.stop();
-    }
-  }
-
-  // P1 #3: truncated workspace.list without context workspaceId fails closed instead of guessing.
-  {
+    let isAgent = true;
     const mock = createMockOrca();
     const orig = mock.orca.host.call.bind(mock.orca.host);
     mock.orca.host.call = async (k, p) => {
-      if (k === 'workspace.list') {
-        return { workspaces: [{ id: 'A', name: 'repo', branch: 'main', path: '/one' }], truncated: true };
+      if (k === 'agents.list') {
+        return { agents: isAgent ? [{ terminalId: 'term-sh', agent: 'claude', status: 'waiting', workspaceId: 'ws-1' }] : [] };
       }
       if (k === 'workspace.readContext') {
-        return { displayName: 'repo', branch: 'main', terminals: [{ id: 'term-A', title: 'zsh' }, { id: 'term-B', title: 'zsh' }] };
+        return { workspaceId: 'ws-1', displayName: 'demo-repo', branch: 'main', terminals: [{ id: 'term-sh', title: 'zsh' }] };
       }
       return orig(k, p);
     };
-    const w = await startWorker(mock.orca);
-    try {
-      const boot = await mock.handlers.get('atlas.bootstrap')({});
-      assert.equal(boot.workspace, null);
-      assert.deepEqual(boot.targets, []);
-      const launch = await mock.handlers.get('atlas.launchAgent')({ text: 'truncated draft' });
-      assert.equal(launch.ok, false);
-      assert.equal(launch.error, 'no_workspace');
-      assert.equal(mock.calls.filter((c) => c.method === 'agent.launch').length, 0);
-    } finally {
-      await w.stop();
-    }
-  }
-
-  // P1 #4: cancelled or stopped queued AI opt-ins never call settings.set; queued Off still persists while running.
-  for (const scenario of ['cancel-enable', 'stop-enable', 'cancel-off']) {
-    const store = { aiSuggestCli: scenario === 'cancel-off' ? 'claude' : 'off', aiPolishCli: 'off' };
-    const setCalls = [];
-    let releaseFirst;
-    const mock = createMockOrca({ settings: store });
-    const orig = mock.orca.host.call.bind(mock.orca.host);
-    mock.orca.host.call = (k, p) => {
-      if (k === 'settings.get') return { settings: { ...store } };
-      if (k === 'settings.set') {
-        setCalls.push(p);
-        if (setCalls.length === 1) {
-          return new Promise((r) => {
-            releaseFirst = () => { store[p.key] = p.value; r({ ok: true }); };
-          });
-        }
-        store[p.key] = p.value;
-        return { ok: true };
-      }
-      return orig(k, p);
-    };
-    const w = await startWorker(mock.orca);
-    try {
-      const blocker = mock.handlers.get('atlas.setAiMode')({ mode: 'claude', target: 'polish' });
-      await pause();
-      const ac = new AbortController();
-      const queued = mock.handlers.get('atlas.setAiMode')(
-        { mode: scenario === 'cancel-off' ? 'off' : 'codex', target: 'suggest' },
-        { signal: ac.signal }
-      );
-      if (scenario === 'stop-enable') {
-        const stopP = w.stop();
-        releaseFirst();
-        await Promise.all([blocker, queued, stopP]);
-        assert.equal(store.aiSuggestCli, 'off');
-        assert.equal(setCalls.filter((c) => c.key === 'aiSuggestCli').length, 0);
-      } else {
-        ac.abort();
-        releaseFirst();
-        const [, res] = await Promise.all([blocker, queued]);
-        if (scenario === 'cancel-enable') {
-          assert.equal(res.ok, false);
-          assert.equal(res.error, 'aborted');
-          assert.equal(store.aiSuggestCli, 'off');
-          assert.equal(setCalls.filter((c) => c.key === 'aiSuggestCli').length, 0);
-        } else {
-          assert.equal(res.ok, true);
-          assert.equal(store.aiSuggestCli, 'off');
-        }
-      }
-    } finally {
-      await w.stop();
-    }
-  }
-
-  // P2 #5: missing workspaceId, missing expectedIsAgent, and non-boolean expectedIsAgent reject at IPC boundary.
-  {
-    const mock = createMockOrca();
-    const w = await startWorker(mock.orca);
-    try {
-      await mock.handlers.get('atlas.bootstrap')({});
-      const r1 = await mock.handlers.get('atlas.push')({ text: 'hi', terminalId: 'term-waiting', expectedIsAgent: true, enter: true });
-      const r2 = await mock.handlers.get('atlas.push')({ text: 'hi', terminalId: 'term-waiting', workspaceId: 'ws-1', enter: true });
-      const r3 = await mock.handlers.get('atlas.push')({ text: 'hi', terminalId: 'term-waiting', workspaceId: 'ws-1', expectedIsAgent: 'true', enter: true });
-      assert.equal(r1.error, 'invalid_workspace_id');
-      assert.equal(r2.error, 'invalid_target_kind');
-      assert.equal(r3.error, 'invalid_target_kind');
-      assert.equal(mock.calls.filter((c) => c.method === 'terminal.sendText').length, 0);
-    } finally {
-      await w.stop();
-    }
-  }
-
-  // P2 #7: successful listPromptsPage({ source: 'pack' }) includes warnings array.
-  {
-    const dir = await mkdtemp(join(tmpdir(), 'atlas-pack-warn-'));
-    const packFile = join(dir, 'pack.json');
-    await writeFile(packFile, JSON.stringify([{ id: 'valid-one', title: 'Valid One', prompt: 'Hello' }, { bad: true }]), 'utf8');
-    const mock = createMockOrca({ settings: { customPackPath: packFile } });
-    const w = await startWorker(mock.orca);
-    try {
-      const page = await mock.handlers.get('atlas.listPromptsPage')({ source: 'pack', offset: 0, limit: 20 });
-      assert.equal(page.ok, true);
-      assert.equal(page.items.length, 1);
-      assert.ok(Array.isArray(page.warnings));
-      assert.ok(page.warnings.length >= 1);
-    } finally {
-      await w.stop();
-      await rm(dir, { recursive: true, force: true });
-    }
-  }
-});
-
-test('Gate 6 Cycle 9: owner-scoped opt-out holds, workspace cache generation guard, and bootstrap packRevision', async () => {
-  const pause = () => new Promise((r) => setImmediate(r));
-
-  // P1 #1: holdOptOut ownership prevents cross-panel collision & release.
-  {
-    const store = { aiSuggestCli: 'claude', aiPolishCli: 'off' };
-    let dispatched = 0;
-    const mock = createMockOrca({ settings: store });
-    const w = await startWorker(mock.orca, {
-      detectCliFn: () => 'claude',
-      aiSuggestFn: async () => { dispatched++; return { ok: true, cli: 'claude', suggestions: [{ id: 'ai-0', label: 'X', suffix: ' x.', isAi: true, isStarter: false, lang: 'en' }] }; },
+    mock.setFocusOverride(() => {
+      isAgent = false;
+      mock.events.get('agent.status.changed')({ workspaceListId: 'ws-1', state: 'done' });
+      return { focused: true };
     });
+    const w = await startWorker(mock.orca, { notifyMs: 200 });
     try {
-      const hA = await mock.handlers.get('atlas.holdOptOut')({ target: 'suggest', holdId: 'shared-1', ownerId: 'panel-A' });
-      assert.equal(hA.ok, true);
-      const conflict = await mock.handlers.get('atlas.holdOptOut')({ target: 'suggest', holdId: 'shared-1', ownerId: 'panel-B' });
-      assert.equal(conflict.ok, false);
-      assert.equal(conflict.error, 'hold_conflict');
-      const badRel = await mock.handlers.get('atlas.releaseOptOut')({ target: 'suggest', holdId: 'shared-1', ownerId: 'panel-B' });
-      assert.equal(badRel.ok, false);
-      assert.equal(badRel.error, 'hold_owner_mismatch');
-      const stillBlocked = await mock.handlers.get('atlas.aiSuggest')({ draft: 'must stay blocked', expectedCli: 'claude' });
-      assert.equal(stillBlocked.ok, false);
-      assert.equal(stillBlocked.error, 'cli_disabled');
-      assert.equal(dispatched, 0);
-
-      // Panel B acquiring and releasing its own unique hold never releases Panel A's hold.
-      assert.equal((await mock.handlers.get('atlas.holdOptOut')({ target: 'suggest', holdId: 'panel-B:1', ownerId: 'panel-B' })).ok, true);
-      assert.equal((await mock.handlers.get('atlas.releaseOptOut')({ target: 'suggest', holdId: 'panel-B:1', ownerId: 'panel-B' })).ok, true);
-      assert.equal((await mock.handlers.get('atlas.aiSuggest')({ draft: 'still blocked', expectedCli: 'claude' })).error, 'cli_disabled');
-      assert.equal((await mock.handlers.get('atlas.releaseOptOut')({ target: 'suggest', holdId: 'shared-1', ownerId: 'panel-A' })).ok, true);
-      assert.equal((await mock.handlers.get('atlas.aiSuggest')({ draft: 'allowed now', expectedCli: 'claude' })).ok, true);
+      const blocked = await mock.handlers.get('atlas.push')({ text: 'line one\nline two', terminalId: 'term-sh', workspaceId: 'ws-1', expectedIsAgent: true });
+      assert.equal(blocked.error, 'targets_stale');
+      assert.equal(mock.calls.filter((c) => c.method === 'terminal.sendText').length, 0);
+      mock.setFocusOverride(null);
+      const safe = await mock.handlers.get('atlas.push')({ text: 'line one\nline two', terminalId: 'term-sh', workspaceId: 'ws-1', expectedIsAgent: false });
+      assert.equal(safe.ok, true);
+      assert.equal(safe.mode, 'single-line');
+      const sent = mock.calls.filter((c) => c.method === 'terminal.sendText');
+      assert.equal(sent[0].params.text.includes('\x1b[200~'), false);
     } finally {
       await w.stop();
     }
   }
 
-  // P1 #5: delayed workspace.list completing after workspace.changed cannot repopulate workspacesCache.
+  // Mandatory push bindings, ambiguous/truncated workspace rejection, and malformed envelopes.
+  {
+    let agentsMode = 'ok';
+    let wsMode = 'ok';
+    let termMode = 'ok';
+    let ctxMode = 'explicit';
+    const sends = [];
+    const mock = createMockOrca();
+    const orig = mock.orca.host.call.bind(mock.orca.host);
+    mock.orca.host.call = async (k, p) => {
+      if (k === 'workspace.readContext') {
+        if (ctxMode === 'err-envelope') return { ok: false, error: 'ctx_err', workspaceId: 'ws-1', displayName: 'demo', branch: 'main', terminals: [{ id: 't1', title: 'zsh' }] };
+        if (ctxMode === 'ambiguous') return { displayName: 'app', branch: 'main', terminals: [{ id: 't1', title: 'zsh' }] };
+        return { workspaceId: ctxMode === 'fallback' ? '' : 'ws-1', displayName: 'demo', branch: 'main', terminals: [{ id: 't1', title: 'zsh' }] };
+      }
+      if (k === 'workspace.list') {
+        if (wsMode === 'failed') return { ok: false, error: 'ws_err', workspaces: [{ id: 'ws-1', name: 'demo', branch: 'main' }] };
+        if (wsMode === 'bad-trunc') return { workspaces: [{ id: 'ws-1', name: 'demo', branch: 'main' }], truncated: 'yes' };
+        if (wsMode === 'ambiguous') return { workspaces: [{ id: 'A', name: 'app', branch: 'main', path: '/a' }, { id: 'B', name: 'app', branch: 'main', path: '/b' }], truncated: false };
+        if (wsMode === 'truncated') return { workspaces: [{ id: 'A', name: 'app', branch: 'main', path: '/a' }], truncated: true };
+        return { workspaces: [{ id: 'ws-1', name: 'demo', branch: 'main' }], truncated: false };
+      }
+      if (k === 'terminal.list') {
+        if (termMode === 'failed') return { ok: false, error: 'term_err', terminals: [{ id: 't1', title: 'zsh' }] };
+        return { terminals: [{ id: 't1', title: 'zsh' }, { id: 'agent-1', title: 'Claude' }], truncated: false };
+      }
+      if (k === 'agents.list') {
+        if (agentsMode === 'throw') throw new Error('timeout');
+        if (agentsMode === 'err-envelope') return { ok: false, error: 'busy', agents: [] };
+        if (agentsMode === 'malformed') return { agents: 'not-an-array' };
+        if (agentsMode === 'malformed-null-row') return { agents: [null] };
+        if (agentsMode === 'malformed-empty-row') return { agents: [{}] };
+        if (agentsMode === 'malformed-num-id') return { agents: [{ terminalId: 123 }] };
+        if (agentsMode === 'valid-null-tid') return { agents: [{ terminalId: null, agent: 'claude', state: 'waiting' }] };
+        if (agentsMode === 'truncated-empty') return { agents: [], truncated: true };
+        if (agentsMode === 'truncated-with-agent') return { agents: [{ terminalId: 'agent-1', agent: 'claude', state: 'waiting', title: 'Claude' }], truncated: true };
+        if (agentsMode === 'wrong-ws') return { agents: [{ terminalId: 't2', workspaceId: 'ws-other', agent: 'claude', state: 'waiting' }] };
+        return { agents: [] };
+      }
+      if (k === 'terminal.focus') return { focused: true };
+      if (k === 'terminal.sendText') { sends.push(p); return { accepted: true }; }
+      return orig(k, p);
+    };
+    const w = await startWorker(mock.orca);
+    try {
+      assert.equal((await mock.handlers.get('atlas.push')({ text: 'hi', terminalId: 't1', expectedIsAgent: false, enter: true })).error, 'invalid_workspace_id');
+      assert.equal((await mock.handlers.get('atlas.push')({ text: 'hi', terminalId: 't1', workspaceId: 'ws-1', enter: true })).error, 'invalid_target_kind');
+      assert.equal((await mock.handlers.get('atlas.push')({ text: 'hi', terminalId: 't1', workspaceId: 'ws-1', expectedIsAgent: 'true', enter: true })).error, 'invalid_target_kind');
+
+      for (const mode of ['throw', 'err-envelope', 'malformed', 'malformed-null-row', 'malformed-empty-row', 'malformed-num-id', 'truncated-empty']) {
+        agentsMode = mode;
+        const r = await mock.handlers.get('atlas.push')({ text: 'demo', enter: true, terminalId: 't1', workspaceId: 'ws-1', expectedIsAgent: false }, ctxA);
+        assert.equal(r.error, 'target_kind_unverified', `agentsMode=${mode}`);
+      }
+      agentsMode = 'valid-null-tid';
+      assert.equal((await mock.handlers.get('atlas.push')({ text: 'demo', enter: true, terminalId: 't1', workspaceId: 'ws-1', expectedIsAgent: false }, ctxA)).ok, true);
+      agentsMode = 'truncated-with-agent';
+      assert.equal((await mock.handlers.get('atlas.push')({ text: 'demo', enter: true, terminalId: 't1', workspaceId: 'ws-1', expectedIsAgent: false }, ctxA)).error, 'target_kind_unverified');
+      assert.equal((await mock.handlers.get('atlas.push')({ text: 'demo', enter: true, terminalId: 'agent-1', workspaceId: 'ws-1', expectedIsAgent: true }, ctxA)).ok, true);
+      agentsMode = 'wrong-ws';
+      assert.equal((await mock.handlers.get('atlas.push')({ text: 'demo', enter: true, terminalId: 't2', workspaceId: 'ws-1', expectedIsAgent: true }, ctxA)).error, 'target_not_found');
+
+      agentsMode = 'ok';
+      ctxMode = 'fallback';
+      assert.equal((await mock.handlers.get('atlas.push')({ text: 'demo', enter: true, terminalId: 't1', workspaceId: 'ws-1', expectedIsAgent: false }, ctxA)).ok, true);
+      ctxMode = 'explicit';
+      wsMode = 'failed';
+      assert.equal((await mock.handlers.get('atlas.push')({ text: 'demo', enter: true, terminalId: 't1', workspaceId: 'ws-1', expectedIsAgent: false }, ctxA)).error, 'target_kind_unverified');
+      wsMode = 'bad-trunc';
+      assert.equal((await mock.handlers.get('atlas.push')({ text: 'demo', enter: true, terminalId: 't1', workspaceId: 'ws-1', expectedIsAgent: false }, ctxA)).error, 'target_kind_unverified');
+      wsMode = 'ok';
+      ctxMode = 'err-envelope';
+      assert.equal((await mock.handlers.get('atlas.push')({ text: 'demo', enter: true, terminalId: 't1', workspaceId: 'ws-1', expectedIsAgent: false }, ctxA)).ok, false);
+      ctxMode = 'explicit';
+      termMode = 'failed';
+      assert.equal((await mock.handlers.get('atlas.push')({ text: 'demo', enter: true, terminalId: 't1', workspaceId: 'ws-1', expectedIsAgent: false }, ctxA)).error, 'target_kind_unverified');
+      termMode = 'ok';
+      ctxMode = 'ambiguous';
+      wsMode = 'ambiguous';
+      assert.equal((await mock.handlers.get('atlas.launchAgent')({ text: 'ambiguous' })).error, 'no_workspace');
+      wsMode = 'truncated';
+      assert.equal((await mock.handlers.get('atlas.launchAgent')({ text: 'truncated' })).error, 'no_workspace');
+      assert.equal(sends.length, 3);
+    } finally {
+      await w.stop();
+    }
+  }
+
+  // Delayed workspace.list after workspace.changed cannot repopulate workspacesCache.
   {
     const mock = createMockOrca();
     const orig = mock.orca.host.call.bind(mock.orca.host);
@@ -2793,10 +2186,9 @@ test('Gate 6 Cycle 9: owner-scoped opt-out holds, workspace cache generation gua
     let ctxMode = 'with-id';
     mock.orca.host.call = (k, p) => {
       if (k === 'workspace.readContext') {
-        if (ctxMode === 'no-id') {
-          return { displayName: 'repo', branch: 'main', terminals: [{ id: 'term-A', title: 'zsh' }] };
-        }
-        return { workspaceId: 'A', displayName: 'repo', branch: 'main', terminals: [{ id: 'term-A', title: 'zsh' }] };
+        return ctxMode === 'no-id'
+          ? { displayName: 'repo', branch: 'main', terminals: [{ id: 'term-A', title: 'zsh' }] }
+          : { workspaceId: 'A', displayName: 'repo', branch: 'main', terminals: [{ id: 'term-A', title: 'zsh' }] };
       }
       if (k === 'workspace.list') {
         listCalls++;
@@ -2816,719 +2208,32 @@ test('Gate 6 Cycle 9: owner-scoped opt-out holds, workspace cache generation gua
       ctxMode = 'no-id';
       mock.events.get('workspace.changed')({ context: { displayName: 'repo', branch: 'main', terminals: [{ id: 'term-A', title: 'zsh' }] } });
       releaseFirstList();
-      const staleRes = await firstTargets;
-      assert.equal(staleRes.stale, true);
-
-      const launchRes = await mock.handlers.get('atlas.launchAgent')({ text: 'draft after change' });
-      assert.equal(launchRes.ok, false);
-      assert.equal(launchRes.error, 'no_workspace');
+      assert.equal((await firstTargets).stale, true);
+      assert.equal((await mock.handlers.get('atlas.launchAgent')({ text: 'draft after change' })).error, 'no_workspace');
       assert.equal(listCalls, 2);
-      assert.equal(mock.calls.filter((c) => c.method === 'agent.launch').length, 0);
     } finally {
       await w.stop();
     }
   }
 
-  // P2 #9: bootstrap packRevision matches listPromptsPage({ source: 'pack' }).revision.
+  // listPromptsPage(pack) warnings and bootstrap packRevision parity.
   {
-    const dir = await mkdtemp(join(tmpdir(), 'atlas-pack-rev-'));
+    const dir = await mkdtemp(join(tmpdir(), 'atlas-pack-warn-'));
     const packFile = join(dir, 'pack.json');
-    await writeFile(packFile, JSON.stringify([{ id: 'rev-a', title: 'Rev A', prompt: 'Body A' }, { id: 'rev-b', title: 'Rev B', prompt: 'Body B' }]), 'utf8');
+    await writeFile(packFile, JSON.stringify([{ id: 'valid-one', title: 'Valid One', prompt: 'Hello' }, { bad: true }]), 'utf8');
     const mock = createMockOrca({ settings: { customPackPath: packFile } });
     const w = await startWorker(mock.orca);
     try {
       const boot = await mock.handlers.get('atlas.bootstrap')({ forceSettings: true });
       const page = await mock.handlers.get('atlas.listPromptsPage')({ source: 'pack', offset: 0, limit: 20 });
+      assert.equal(page.ok, true);
+      assert.equal(page.items.length, 1);
+      assert.ok(Array.isArray(page.warnings) && page.warnings.length >= 1);
       assert.ok(boot.packRevision);
       assert.equal(boot.packRevision, page.revision);
     } finally {
       await w.stop();
       await rm(dir, { recursive: true, force: true });
-    }
-  }
-});
-
-test('Gate 6 Cycle 10: ctx.panel.id hold ownership & strict target validation, unverified agents.list push blocking, and cross-panel opt-out epoch ordering', async () => {
-  const pause = () => new Promise((r) => setImmediate(r));
-  const ctxA = { panel: { id: 'panel-A', surface: 'editor', contributionId: 'prompt-atlas' } };
-  const ctxB = { panel: { id: 'panel-B', surface: 'editor', contributionId: 'prompt-atlas' } };
-
-  // P1-2: authoritative ctx.panel.id defeats matching spoofed ownerId and invalid/omitted target never bypasses key check.
-  {
-    const store = { aiSuggestCli: 'claude', aiPolishCli: 'off' };
-    let dispatched = 0;
-    const mock = createMockOrca({ settings: store });
-    const w = await startWorker(mock.orca, {
-      detectCliFn: () => 'claude',
-      aiSuggestFn: async () => {
-        dispatched++;
-        return { ok: true, cli: 'claude', suggestions: [{ id: 'ai-0', label: 'X', suffix: ' x.', isAi: true, isStarter: false, lang: 'en' }] };
-      },
-    });
-    try {
-      const hA = await mock.handlers.get('atlas.holdOptOut')({ target: 'suggest', holdId: 'shared-ctx', ownerId: 'same-id' }, ctxA);
-      assert.equal(hA.ok, true);
-      assert.equal((await mock.handlers.get('atlas.holdOptOut')({ target: 'bogus', holdId: 'bad-t', ownerId: 'same-id' }, ctxA)).error, 'invalid_target');
-      assert.equal((await mock.handlers.get('atlas.holdOptOut')({ holdId: 'missing-t', ownerId: 'same-id' }, ctxA)).error, 'invalid_target');
-
-      const dupB = await mock.handlers.get('atlas.holdOptOut')({ target: 'suggest', holdId: 'shared-ctx', ownerId: 'same-id' }, ctxB);
-      assert.equal(dupB.ok, false);
-      assert.equal(dupB.error, 'hold_conflict');
-
-      const relB = await mock.handlers.get('atlas.releaseOptOut')({ target: 'suggest', holdId: 'shared-ctx', ownerId: 'same-id' }, ctxB);
-      assert.equal(relB.ok, false);
-      assert.equal(relB.error, 'hold_owner_mismatch');
-
-      const relBadTarget = await mock.handlers.get('atlas.releaseOptOut')({ target: 'bogus', holdId: 'shared-ctx', ownerId: 'same-id' }, ctxA);
-      assert.equal(relBadTarget.ok, false);
-      assert.equal(relBadTarget.error, 'invalid_target');
-      const relMissingTarget = await mock.handlers.get('atlas.releaseOptOut')({ holdId: 'shared-ctx', ownerId: 'same-id' }, ctxA);
-      assert.equal(relMissingTarget.ok, false);
-      assert.equal(relMissingTarget.error, 'invalid_target');
-
-      const blocked = await mock.handlers.get('atlas.aiSuggest')({ draft: 'must stay blocked', expectedCli: 'claude' }, ctxB);
-      assert.equal(blocked.ok, false);
-      assert.equal(blocked.error, 'cli_disabled');
-      assert.equal(dispatched, 0);
-
-      assert.equal((await mock.handlers.get('atlas.releaseOptOut')({ target: 'suggest', holdId: 'shared-ctx', ownerId: 'same-id' }, ctxA)).ok, true);
-      assert.equal((await mock.handlers.get('atlas.aiSuggest')({ draft: 'allowed now', expectedCli: 'claude' }, ctxB)).ok, true);
-      assert.equal(dispatched, 1);
-
-      // P1-3: setAiMode rejects omitted target without consuming an active hold or writing settings.
-      assert.equal((await mock.handlers.get('atlas.holdOptOut')({ target: 'suggest', holdId: 'keep-hold' }, ctxA)).ok, true);
-      const omittedOptIn = await mock.handlers.get('atlas.setAiMode')({ mode: 'codex' }, ctxB);
-      assert.equal(omittedOptIn.ok, false);
-      assert.equal(omittedOptIn.error, 'invalid_target');
-      const omittedOff = await mock.handlers.get('atlas.setAiMode')({ mode: 'off', holdId: 'keep-hold' }, ctxA);
-      assert.equal(omittedOff.ok, false);
-      assert.equal(omittedOff.error, 'invalid_target');
-      assert.equal((await mock.handlers.get('atlas.aiSuggest')({ draft: 'still held', expectedCli: 'claude' }, ctxB)).error, 'cli_disabled');
-      assert.equal((await mock.handlers.get('atlas.releaseOptOut')({ target: 'suggest', holdId: 'keep-hold' }, ctxA)).ok, true);
-    } finally {
-      await w.stop();
-    }
-  }
-
-  // P1-3: failed, malformed, error-enveloped, or truncated agents.list blocks unverified shell-bound submit.
-  {
-    const sends = [];
-    let agentsMode = 'throw';
-    const mock = createMockOrca();
-    const orig = mock.orca.host.call.bind(mock.orca.host);
-    mock.orca.host.call = async (k, p) => {
-      if (k === 'workspace.readContext') return { workspaceId: 'ws-1', branch: 'main', displayName: 'demo', terminals: [{ id: 'term-1', title: 'zsh' }] };
-      if (k === 'workspace.list') return { workspaces: [{ id: 'ws-1', name: 'demo', branch: 'main', path: '' }], truncated: false };
-      if (k === 'terminal.list') return { terminals: [{ id: 'term-1', title: 'zsh' }, { id: 'agent-1', title: 'Claude' }], truncated: false };
-      if (k === 'agents.list') {
-        if (agentsMode === 'throw') throw new Error('timeout');
-        if (agentsMode === 'err-envelope') return { ok: false, error: 'busy', agents: [] };
-        if (agentsMode === 'malformed') return { agents: 'not-an-array' };
-        if (agentsMode === 'malformed-null-row') return { agents: [null] };
-        if (agentsMode === 'malformed-empty-row') return { agents: [{}] };
-        if (agentsMode === 'malformed-num-id') return { agents: [{ terminalId: 123 }] };
-        if (agentsMode === 'valid-null-tid') return { agents: [{ terminalId: null, agent: 'claude', state: 'waiting' }] };
-        if (agentsMode === 'truncated-empty') return { agents: [], truncated: true };
-        if (agentsMode === 'truncated-with-agent') {
-          return { agents: [{ terminalId: 'agent-1', agent: 'claude', state: 'waiting', title: 'Claude' }], truncated: true };
-        }
-      }
-      if (k === 'terminal.focus') return { focused: true };
-      if (k === 'terminal.sendText') { sends.push(p); return { accepted: true }; }
-      return orig(k, p);
-    };
-    const w = await startWorker(mock.orca);
-    try {
-      for (const mode of ['throw', 'err-envelope', 'malformed', 'malformed-null-row', 'malformed-empty-row', 'malformed-num-id', 'truncated-empty']) {
-        agentsMode = mode;
-        const r = await mock.handlers.get('atlas.push')({ text: 'demo', enter: true, terminalId: 'term-1', workspaceId: 'ws-1', expectedIsAgent: false }, ctxA);
-        assert.equal(r.ok, false, `expected reject for agentsMode=${mode}`);
-        assert.equal(r.error, 'target_kind_unverified', `expected target_kind_unverified for agentsMode=${mode}`);
-      }
-      assert.equal(sends.length, 0);
-
-      // Valid agent row with documented terminalId: null still classifies remaining shells normally.
-      agentsMode = 'valid-null-tid';
-      const validNullRes = await mock.handlers.get('atlas.push')({ text: 'demo', enter: true, terminalId: 'term-1', workspaceId: 'ws-1', expectedIsAgent: false }, ctxA);
-      assert.equal(validNullRes.ok, true);
-      assert.equal(sends.length, 1);
-
-      agentsMode = 'truncated-with-agent';
-      const unverifiedShell = await mock.handlers.get('atlas.push')({ text: 'demo', enter: true, terminalId: 'term-1', workspaceId: 'ws-1', expectedIsAgent: false }, ctxA);
-      assert.equal(unverifiedShell.ok, false);
-      assert.equal(unverifiedShell.error, 'target_kind_unverified');
-      const verifiedAgent = await mock.handlers.get('atlas.push')({ text: 'demo', enter: true, terminalId: 'agent-1', workspaceId: 'ws-1', expectedIsAgent: true }, ctxA);
-      assert.equal(verifiedAgent.ok, true);
-      assert.equal(sends.length, 2);
-      assert.equal(sends[1].terminalId, 'agent-1');
-    } finally {
-      await w.stop();
-    }
-  }
-
-  // P1-1 worker-level: queued earlier opt-in, stale expectedOffEpoch after external Off, and active cross-panel hold all reject with superseded_by_opt_out.
-  {
-    const store = { aiSuggestCli: 'claude', aiPolishCli: 'off' };
-    const writes = [];
-    let releaseFirstSet = null;
-    let onSettingsChange = null;
-    const mock = createMockOrca({ settings: store });
-    mock.orca.settings = {
-      onDidChange(fn) {
-        onSettingsChange = fn;
-        return { dispose() {} };
-      },
-    };
-    const orig = mock.orca.host.call.bind(mock.orca.host);
-    mock.orca.host.call = (k, p) => {
-      if (k === 'settings.get') return { settings: { ...store } };
-      if (k === 'settings.set') {
-        writes.push(p.value);
-        if (writes.length === 1) {
-          return new Promise((r) => {
-            releaseFirstSet = () => { store[p.key] = p.value; r({ ok: true }); };
-          });
-        }
-        store[p.key] = p.value;
-        return Promise.resolve({ ok: true });
-      }
-      return orig(k, p);
-    };
-    const w = await startWorker(mock.orca, { detectCliFn: () => 'claude' });
-    try {
-      const boot = await mock.handlers.get('atlas.bootstrap')({ forceSettings: true });
-      const initialEpoch = boot.offEpoch.aiSuggestCli;
-
-      const codexP = mock.handlers.get('atlas.setAiMode')({ mode: 'codex', target: 'suggest', expectedOffEpoch: initialEpoch }, ctxA);
-      await pause();
-      const staleClaudeP = mock.handlers.get('atlas.setAiMode')({ mode: 'claude', target: 'suggest', expectedOffEpoch: initialEpoch }, ctxA);
-      await pause();
-      const offP = mock.handlers.get('atlas.setAiMode')({ mode: 'off', target: 'suggest' }, ctxB);
-      releaseFirstSet();
-      const [codexRes, staleRes, offRes] = await Promise.all([codexP, staleClaudeP, offP]);
-      assert.equal(codexRes.ok, false);
-      assert.equal(codexRes.error, 'superseded_by_opt_out');
-      assert.equal(staleRes.ok, false);
-      assert.equal(staleRes.error, 'superseded_by_opt_out');
-      assert.equal(offRes.ok, true);
-      assert.equal(writes[0], 'codex');
-      assert.ok(writes.length >= 2);
-      assert.equal(writes.slice(1).every((m) => m === 'off'), true);
-      assert.equal(writes.includes('claude'), false);
-      assert.equal(store.aiSuggestCli, 'off');
-
-      // P3-1: capture epoch immediately before external Off and verify it strictly advances and rejects that epoch.
-      const epochBeforeExt = offRes.offEpoch.aiSuggestCli;
-      store.aiSuggestCli = 'claude';
-      onSettingsChange({ key: 'aiSuggestCli' });
-      await pause();
-      store.aiSuggestCli = 'off';
-      onSettingsChange({ key: 'aiSuggestCli' });
-      await pause();
-      const writeCountBefore = writes.length;
-      const staleAfterExt = await mock.handlers.get('atlas.setAiMode')({ mode: 'claude', target: 'suggest', expectedOffEpoch: epochBeforeExt }, ctxA);
-      assert.equal(staleAfterExt.ok, false);
-      assert.equal(staleAfterExt.error, 'superseded_by_opt_out');
-      assert.ok(staleAfterExt.offEpoch.aiSuggestCli > epochBeforeExt);
-      assert.equal(writes.length, writeCountBefore);
-
-      // Active cross-panel hold blocks another panel's opt-in without writing.
-      assert.equal((await mock.handlers.get('atlas.holdOptOut')({ target: 'suggest', holdId: 'block-opt-in' }, ctxB)).ok, true);
-      const blockedOptIn = await mock.handlers.get('atlas.setAiMode')({ mode: 'claude', target: 'suggest', expectedOffEpoch: staleAfterExt.offEpoch.aiSuggestCli }, ctxA);
-      assert.equal(blockedOptIn.ok, false);
-      assert.equal(blockedOptIn.error, 'superseded_by_opt_out');
-      assert.equal(writes.length, writeCountBefore);
-      assert.equal((await mock.handlers.get('atlas.releaseOptOut')({ target: 'suggest', holdId: 'block-opt-in' }, ctxB)).ok, true);
-
-      // P1-1 + P2-1: queued opt-in behind stalled external Off read resolves to Off, and independent read broadcasts never leak Codex while Off is pending.
-      let releaseExtRead;
-      let slowNextGet = false;
-      const prevHostCall = mock.orca.host.call;
-      mock.orca.host.call = (k, p) => {
-        if (k === 'settings.get' && slowNextGet) {
-          slowNextGet = false;
-          return new Promise((r) => { releaseExtRead = () => r({ settings: { ...store } }); });
-        }
-        return prevHostCall(k, p);
-      };
-      // Re-enable cleanly with current epoch first.
-      const reEnable = await mock.handlers.get('atlas.setAiMode')({ mode: 'claude', target: 'suggest', expectedOffEpoch: staleAfterExt.offEpoch.aiSuggestCli }, ctxA);
-      assert.equal(reEnable.ok, true);
-      const epNow = reEnable.offEpoch.aiSuggestCli;
-
-      // Stall an unrelated polish write, queue suggest=codex behind it, emit external Off with slow read -> queued codex MUST fail superseded_by_opt_out.
-      let releasePolish;
-      mock.orca.host.call = (k, p) => {
-        if (k === 'settings.set' && p.key === 'aiPolishCli') {
-          writes.push(`polish:${p.value}`);
-          return new Promise((r) => { releasePolish = () => { store[p.key] = p.value; r({ ok: true }); }; });
-        }
-        if (k === 'settings.get' && slowNextGet) {
-          slowNextGet = false;
-          return new Promise((r) => { releaseExtRead = () => r({ settings: { ...store } }); });
-        }
-        return prevHostCall(k, p);
-      };
-      const postsBeforeExt = mock.posts.length;
-      const busyPolish = mock.handlers.get('atlas.setAiMode')({ mode: 'claude', target: 'polish' }, ctxA);
-      await pause();
-      const queuedCodex = mock.handlers.get('atlas.setAiMode')({ mode: 'codex', target: 'suggest', expectedOffEpoch: epNow }, ctxA);
-      store.aiSuggestCli = 'off';
-      slowNextGet = true;
-      onSettingsChange({ key: 'aiSuggestCli' });
-      await pause();
-      releasePolish();
-      await busyPolish;
-      await pause();
-      releaseExtRead();
-      const queuedRes = await queuedCodex;
-      assert.equal(queuedRes.ok, false);
-      assert.equal(queuedRes.error, 'superseded_by_opt_out');
-      assert.equal(store.aiSuggestCli, 'off');
-      assert.equal(
-        mock.posts.slice(postsBeforeExt).some((p) => p.event === 'atlas.settingsChanged' && p.payload?.settings?.aiSuggestCli === 'codex'),
-        false
-      );
-
-      // P2-1: independent settings.onDidChange read completing while cross-panel Off is pending never emits a codex broadcast.
-      mock.orca.host.call = (k, p) => {
-        if (k === 'settings.set' && p.key === 'aiSuggestCli' && p.value === 'off') {
-          return new Promise((r) => { releaseExtRead = () => { store.aiSuggestCli = 'off'; r({ ok: true }); }; });
-        }
-        return prevHostCall(k, p);
-      };
-      const postsBeforeHold = mock.posts.length;
-      const holdOff = mock.handlers.get('atlas.setAiMode')({ mode: 'off', target: 'suggest' }, ctxB);
-      await pause();
-      store.aiSuggestCli = 'codex';
-      onSettingsChange({ key: 'aiSuggestCli' });
-      await pause();
-      assert.equal(
-        mock.posts.slice(postsBeforeHold).some((p) => p.event === 'atlas.settingsChanged' && p.payload?.settings?.aiSuggestCli === 'codex'),
-        false
-      );
-      releaseExtRead();
-      await holdOff;
-    } finally {
-      await w.stop();
-    }
-  }
-});
-
-test('Gate 6 Cycle 12: delayed external Off read wins, rollback fails closed, deferred broadcasts replay, failed Off returns offEpoch, and malformed ws/term envelopes block push', async () => {
-  const pause = () => new Promise((r) => setImmediate(r));
-  const ctxA = { panel: { id: 'panel-A', surface: 'editor', contributionId: 'prompt-atlas' } };
-  const ctxB = { panel: { id: 'panel-B', surface: 'editor', contributionId: 'prompt-atlas' } };
-
-  // P1-01 + P1-02: off-read-late, rollback-pending, rollback-rejected, and rollback-throws all fail closed for both Suggest and Polish.
-  for (const target of ['suggest', 'polish']) {
-    const key = target === 'polish' ? 'aiPolishCli' : 'aiSuggestCli';
-    const handler = target === 'polish' ? 'atlas.aiPolish' : 'atlas.aiSuggest';
-    for (const scenario of ['off-read-late', 'rollback-pending', 'rollback-rejected', 'rollback-throws']) {
-      const store = { aiSuggestCli: 'off', aiPolishCli: 'off', [key]: 'claude' };
-      const mock = createMockOrca({ settings: store });
-      let onChange = null;
-      let releaseSet = null;
-      let releaseRead = null;
-      let releaseRollback = null;
-      let delayRead = false;
-      let dispatched = 0;
-      mock.orca.settings = { onDidChange(fn) { onChange = fn; return { dispose() {} }; } };
-      const orig = mock.orca.host.call.bind(mock.orca.host);
-      mock.orca.host.call = async (k, p) => {
-        if (k === 'settings.get') {
-          const settings = { ...store };
-          if (delayRead) {
-            delayRead = false;
-            return new Promise((r) => { releaseRead = () => r({ settings }); });
-          }
-          return { settings };
-        }
-        if (k === 'settings.set') {
-          if (p.value === 'codex') {
-            return new Promise((r) => { releaseSet = () => { store[p.key] = p.value; r({ ok: true }); }; });
-          }
-          if (scenario === 'rollback-rejected') return { ok: false };
-          if (scenario === 'rollback-throws') throw new Error('write_failed');
-          if (scenario === 'rollback-pending') {
-            return new Promise((r) => { releaseRollback = () => { store[p.key] = p.value; r({ ok: true }); }; });
-          }
-          store[p.key] = p.value;
-          return { ok: true };
-        }
-        return orig(k, p);
-      };
-      const w = await startWorker(mock.orca, {
-        detectCliFn: () => null,
-        aiSuggestFn: async () => { dispatched++; return { ok: true, cli: 'codex', suggestions: [{ id: 'a', label: 'X', suffix: ' y', isAi: true, isStarter: false, lang: 'en' }] }; },
-        aiPolishFn: async () => { dispatched++; return { ok: true, cli: 'codex', text: 'ok' }; },
-      });
-      try {
-        const boot = await mock.handlers.get('atlas.bootstrap')({});
-        const optInP = mock.handlers.get('atlas.setAiMode')({ target, mode: 'codex', expectedOffEpoch: boot.offEpoch[key] }, ctxA);
-        await pause();
-        const postsBefore = mock.posts.length;
-        store[key] = 'off';
-        delayRead = scenario === 'off-read-late';
-        onChange({ key });
-        await pause();
-        releaseSet();
-        await pause();
-        if (releaseRead) { releaseRead(); await pause(); }
-        if (releaseRollback) {
-          const during = await mock.handlers.get(handler)({ draft: 'during rollback', expectedCli: 'codex' }, ctxB);
-          assert.equal(during.ok, false, `${target}/${scenario} during rollback`);
-          assert.equal(during.error, 'cli_disabled');
-          releaseRollback();
-        }
-        const optInRes = await optInP;
-        assert.equal(optInRes.ok, false, `${target}/${scenario} opt-in must fail`);
-        assert.equal(optInRes.error, 'superseded_by_opt_out', `${target}/${scenario}`);
-        assert.ok(optInRes.offEpoch[key] > boot.offEpoch[key], `${target}/${scenario} offEpoch must advance`);
-        const after = await mock.handlers.get(handler)({ draft: 'after rollback', expectedCli: 'codex' }, ctxB);
-        assert.equal(after.ok, false, `${target}/${scenario} after must fail`);
-        assert.equal(after.error, 'cli_disabled', `${target}/${scenario}`);
-        assert.equal(dispatched, 0, `${target}/${scenario} dispatched`);
-        if (scenario === 'off-read-late' || scenario === 'rollback-pending') {
-          assert.equal(store[key], 'off', `${target}/${scenario} store must be off`);
-        }
-        assert.equal(
-          mock.posts.slice(postsBefore).some((p) => p.event === 'atlas.settingsChanged' && p.payload?.settings?.[key] === 'codex'),
-          false,
-          `${target}/${scenario} must not broadcast codex`
-        );
-      } finally {
-        await w.stop();
-      }
-    }
-  }
-
-  // P2-01 + P2-03 + C14-P3-01: failed Off returns updated offEpoch, and genuinely dirty deferred broadcast fails transiently then replays on next good read.
-  {
-    const store = { language: 'en', aiSuggestCli: 'claude', aiPolishCli: 'claude' };
-    const mock = createMockOrca({ settings: store });
-    let onChange = null;
-    mock.orca.settings = {
-      onDidChange(fn) {
-        onChange = fn;
-        return { dispose() { onChange = null; } };
-      },
-    };
-    let failOff = true;
-    let failNextGet = false;
-    let failedGetCount = 0;
-    let goodReadsAfterFail = 0;
-    let releasePolishOff = null;
-    const orig = mock.orca.host.call.bind(mock.orca.host);
-    mock.orca.host.call = async (k, p) => {
-      if (k === 'settings.set' && p.key === 'aiSuggestCli' && p.value === 'off' && failOff) return { ok: false };
-      if (k === 'settings.set' && p.key === 'aiPolishCli' && p.value === 'off') {
-        return new Promise((r) => { releasePolishOff = () => r({ ok: false }); });
-      }
-      if (k === 'settings.set') { store[p.key] = p.value; return { ok: true }; }
-      if (k === 'settings.get') {
-        if (failNextGet) { failNextGet = false; failedGetCount++; return { ok: false }; }
-        if (failedGetCount > 0) goodReadsAfterFail++;
-        return { settings: { ...store } };
-      }
-      return orig(k, p);
-    };
-    const w = await startWorker(mock.orca, { detectCliFn: () => null });
-    try {
-      const boot = await mock.handlers.get('atlas.bootstrap')({});
-      const failedOff = await mock.handlers.get('atlas.setAiMode')({ target: 'suggest', mode: 'off' }, ctxA);
-      assert.equal(failedOff.ok, false);
-      assert.equal(failedOff.error, 'settings_write_failed');
-      assert.ok(failedOff.offEpoch.aiSuggestCli > boot.offEpoch.aiSuggestCli);
-
-      // Concurrent suggest=off succeeds while polish=off is stalled; broadcast is suppressed until polish barrier clears.
-      failOff = false;
-      const postsBefore = mock.posts.length;
-      const sP = mock.handlers.get('atlas.setAiMode')({ target: 'suggest', mode: 'off' }, ctxA);
-      const pP = mock.handlers.get('atlas.setAiMode')({ target: 'polish', mode: 'off' }, ctxB);
-      const sRes = await sP;
-      assert.equal(sRes.ok, true);
-      await pause();
-      assert.equal(
-        mock.posts.slice(postsBefore).some((p) => p.event === 'atlas.settingsChanged' && p.payload?.settings?.aiSuggestCli === 'off'),
-        false,
-        'suggest=off broadcast must stay deferred while polish=off is active'
-      );
-      // Force cache genuinely dirty with a failed settings read before releasing polish=off.
-      failNextGet = true;
-      onChange?.({ key: 'language' });
-      await pause();
-      assert.equal(failedGetCount, 1, 'dirty language read must hit the injected failure');
-
-      // Release polish=off with replay read also failing: zero aiSuggestCli=off broadcasts must be emitted.
-      failNextGet = true;
-      releasePolishOff();
-      const pRes = await pP;
-      assert.equal(pRes.ok, false);
-      await pause();
-      assert.equal(failedGetCount, 2, 'replay read on barrier clear must hit the injected failure');
-      assert.equal(goodReadsAfterFail, 0);
-      assert.equal(
-        mock.posts.slice(postsBefore).some((p) => p.event === 'atlas.settingsChanged' && p.payload?.settingsGen >= 0),
-        false,
-        'failed replay read must not emit any deferred authoritative settingsChanged broadcast'
-      );
-      // Next good read recovers and replays exactly one authoritative deferred broadcast (no duplicate).
-      const boot2 = await mock.handlers.get('atlas.bootstrap')({ forceSettings: true });
-      assert.ok(boot2.settingsGen > 0);
-      await pause();
-      assert.ok(goodReadsAfterFail >= 1);
-      const authReplays = mock.posts
-        .slice(postsBefore)
-        .filter((p) => p.event === 'atlas.settingsChanged' && p.payload?.settingsGen >= 0);
-      assert.equal(authReplays.length, 1, 'deferred authoritative broadcast must replay exactly once without duplicates');
-      assert.equal(authReplays[0].payload?.settings?.aiSuggestCli, 'off');
-    } finally {
-      await w.stop();
-    }
-  }
-
-  // P2-05 + C13-P2-04 + C13-P2-05: valid name+branch fallback works (no wsList ReferenceError);
-  // error-enveloped workspace.list (even with explicit workspaceId), error-enveloped workspace.readContext,
-  // non-boolean truncated, terminal.list error, and wrong-workspace agents all fail closed on push.
-  {
-    let ctxMode = 'explicit';
-    let wsMode = 'ok';
-    let termMode = 'ok';
-    let agentsMode = 'ok';
-    const sends = [];
-    const mock = createMockOrca();
-    const orig = mock.orca.host.call.bind(mock.orca.host);
-    mock.orca.host.call = async (k, p) => {
-      if (k === 'workspace.readContext') {
-        if (ctxMode === 'err-envelope') return { ok: false, error: 'ctx_err', workspaceId: 'ws-1', displayName: 'demo', branch: 'main', terminals: [{ id: 't1', title: 'zsh' }] };
-        return { workspaceId: ctxMode === 'fallback' ? '' : 'ws-1', displayName: 'demo', branch: 'main', terminals: [{ id: 't1', title: 'zsh' }] };
-      }
-      if (k === 'workspace.list') {
-        if (wsMode === 'failed') return { ok: false, error: 'ws_err', workspaces: [{ id: 'ws-1', name: 'demo', branch: 'main' }] };
-        if (wsMode === 'bad-trunc') return { workspaces: [{ id: 'ws-1', name: 'demo', branch: 'main' }], truncated: 'yes' };
-        return { workspaces: [{ id: 'ws-1', name: 'demo', branch: 'main' }], truncated: false };
-      }
-      if (k === 'terminal.list') {
-        if (termMode === 'failed') return { ok: false, error: 'term_err', terminals: [{ id: 't1', title: 'zsh' }] };
-        return { terminals: [{ id: 't1', title: 'zsh' }], truncated: false };
-      }
-      if (k === 'agents.list') {
-        if (agentsMode === 'wrong-ws') return { agents: [{ terminalId: 't2', workspaceId: 'ws-other', agent: 'claude', state: 'waiting' }] };
-        return { agents: [] };
-      }
-      if (k === 'terminal.focus') return { focused: true };
-      if (k === 'terminal.sendText') { sends.push(p); return { accepted: true }; }
-      return orig(k, p);
-    };
-    const w = await startWorker(mock.orca);
-    try {
-      // C13-P2-04: valid name+branch fallback without workspaceId succeeds cleanly.
-      ctxMode = 'fallback';
-      const fallbackOk = await mock.handlers.get('atlas.push')({ text: 'test', enter: true, terminalId: 't1', workspaceId: 'ws-1', expectedIsAgent: false }, ctxA);
-      assert.equal(fallbackOk.ok, true);
-      assert.equal(sends.length, 1);
-
-      // C13-P2-05: explicit workspaceId with error-enveloped workspace.list fails closed.
-      ctxMode = 'explicit';
-      wsMode = 'failed';
-      const wsErr = await mock.handlers.get('atlas.push')({ text: 'test', enter: true, terminalId: 't1', workspaceId: 'ws-1', expectedIsAgent: false }, ctxA);
-      assert.equal(wsErr.ok, false);
-      assert.equal(wsErr.error, 'target_kind_unverified');
-
-      // C13-P2-05: non-boolean truncated fails closed.
-      wsMode = 'bad-trunc';
-      const badTrunc = await mock.handlers.get('atlas.push')({ text: 'test', enter: true, terminalId: 't1', workspaceId: 'ws-1', expectedIsAgent: false }, ctxA);
-      assert.equal(badTrunc.ok, false);
-      assert.equal(badTrunc.error, 'target_kind_unverified');
-
-      // C13-P2-05: error-enveloped workspace.readContext carrying workspaceId fails closed.
-      wsMode = 'ok';
-      ctxMode = 'err-envelope';
-      const ctxErr = await mock.handlers.get('atlas.push')({ text: 'test', enter: true, terminalId: 't1', workspaceId: 'ws-1', expectedIsAgent: false }, ctxA);
-      assert.equal(ctxErr.ok, false);
-
-      ctxMode = 'explicit';
-      termMode = 'failed';
-      const termErr = await mock.handlers.get('atlas.push')({ text: 'test', enter: true, terminalId: 't1', workspaceId: 'ws-1', expectedIsAgent: false }, ctxA);
-      assert.equal(termErr.ok, false);
-      assert.equal(termErr.error, 'target_kind_unverified');
-      termMode = 'ok';
-      agentsMode = 'wrong-ws';
-      const wrongWs = await mock.handlers.get('atlas.push')({ text: 'test', enter: true, terminalId: 't2', workspaceId: 'ws-1', expectedIsAgent: true }, ctxA);
-      assert.equal(wrongWs.ok, false);
-      assert.equal(wrongWs.error, 'target_not_found');
-      assert.equal(sends.length, 1);
-    } finally {
-      await w.stop();
-    }
-  }
-});
-
-test('Gate 6 Cycle 13: delayed external Off blocks dispatch, partial read keeps rollback lock, lock persists across restart, and single Off bumps epoch once', async () => {
-  const pause = () => new Promise((r) => setImmediate(r));
-  const ctxA = { panel: { id: 'panel-A', surface: 'editor', contributionId: 'prompt-atlas' } };
-  const ctxB = { panel: { id: 'panel-B', surface: 'editor', contributionId: 'prompt-atlas' } };
-
-  for (const target of ['suggest', 'polish']) {
-    const key = target === 'polish' ? 'aiPolishCli' : 'aiSuggestCli';
-    const handler = target === 'polish' ? 'atlas.aiPolish' : 'atlas.aiSuggest';
-    // C13-P1-01: during delayed external Off read after releaseSet(), AI returns cli_disabled and unrelated onChange does not emit codex.
-    {
-      const store = { aiSuggestCli: 'off', aiPolishCli: 'off', [key]: 'claude' };
-      const mock = createMockOrca({ settings: store });
-      let change, releaseSet, releaseRead, delayRead = false, dispatched = 0;
-      mock.orca.settings = { onDidChange(fn) { change = fn; return { dispose() {} }; } };
-      const orig = mock.orca.host.call.bind(mock.orca.host);
-      mock.orca.host.call = async (k, p) => {
-        if (k === 'settings.get') {
-          const settings = { ...store };
-          if (delayRead) { delayRead = false; return new Promise((r) => { releaseRead = () => r({ settings }); }); }
-          return { settings };
-        }
-        if (k === 'settings.set' && p.value === 'codex') {
-          return new Promise((r) => { releaseSet = () => { store[p.key] = p.value; r({ ok: true }); }; });
-        }
-        if (k === 'settings.set') { store[p.key] = p.value; return { ok: true }; }
-        return orig(k, p);
-      };
-      const w = await startWorker(mock.orca, {
-        detectCliFn: () => null,
-        aiSuggestFn: async () => { dispatched++; return { ok: true, cli: 'codex', suggestions: [{ id: 'a', label: 'X', suffix: ' y', isAi: true, isStarter: false, lang: 'en' }] }; },
-        aiPolishFn: async () => { dispatched++; return { ok: true, cli: 'codex', text: 'ok' }; },
-      });
-      try {
-        const boot = await mock.handlers.get('atlas.bootstrap')({});
-        const writeP = mock.handlers.get('atlas.setAiMode')({ target, mode: 'codex', expectedOffEpoch: boot.offEpoch[key] }, ctxA);
-        await pause();
-        const postsBefore = mock.posts.length;
-        store[key] = 'off';
-        delayRead = true;
-        change({ key });
-        await pause();
-        releaseSet();
-        await pause();
-        const during = await mock.handlers.get(handler)({ draft: 'during delayed off read', expectedCli: 'codex' }, ctxB);
-        assert.equal(during.ok, false, `${target} must block dispatch during delayed off read`);
-        assert.equal(during.error, 'cli_disabled');
-        assert.equal(dispatched, 0);
-        change({ key: 'language' });
-        await pause();
-        assert.equal(mock.posts.slice(postsBefore).some((p) => p.event === 'atlas.settingsChanged' && p.payload?.settings?.[key] === 'codex'), false);
-        releaseRead();
-        const res = await writeP;
-        assert.equal(res.ok, false);
-        assert.equal(res.error, 'superseded_by_opt_out');
-        assert.equal(dispatched, 0);
-      } finally {
-        await w.stop();
-      }
-    }
-
-    // C13-P1-02 + C13-P1-03: partial read ({ language: 'en' }) cannot clear rollbackBlock, and durable lock survives worker restart.
-    {
-      const store = { aiSuggestCli: 'off', aiPolishCli: 'off', [key]: 'claude' };
-      const sharedStorage = new Map();
-      const makeMock = () => {
-        const m = createMockOrca({ settings: store });
-        m.orca.storage = {
-          async get(k) { return sharedStorage.has(k) ? sharedStorage.get(k) : null; },
-          async set(k, v) { sharedStorage.set(k, v); },
-          async delete(k) { sharedStorage.delete(k); },
-        };
-        return m;
-      };
-      const m1 = makeMock();
-      let change, releaseSet, partial = false, rejectRollback = true, dispatched = 0;
-      m1.orca.settings = { onDidChange(fn) { change = fn; return { dispose() {} }; } };
-      const orig1 = m1.orca.host.call.bind(m1.orca.host);
-      m1.orca.host.call = async (k, p) => {
-        if (k === 'settings.get') return { settings: partial ? { language: 'en' } : { ...store } };
-        if (k === 'settings.set' && p.value === 'codex') {
-          return new Promise((r) => { releaseSet = () => { store[p.key] = p.value; r({ ok: true }); }; });
-        }
-        if (k === 'settings.set' && rejectRollback) return { ok: false };
-        return orig1(k, p);
-      };
-      const w1 = await startWorker(m1.orca, {
-        detectCliFn: () => null,
-        aiSuggestFn: async () => { dispatched++; return { ok: true, cli: 'codex', suggestions: [{ id: 'a', label: 'X', suffix: ' y', isAi: true, isStarter: false, lang: 'en' }] }; },
-        aiPolishFn: async () => { dispatched++; return { ok: true, cli: 'codex', text: 'ok' }; },
-      });
-      try {
-        const boot = await m1.handlers.get('atlas.bootstrap')({});
-        const writeP = m1.handlers.get('atlas.setAiMode')({ target, mode: 'codex', expectedOffEpoch: boot.offEpoch[key] }, ctxA);
-        await pause();
-        store[key] = 'off';
-        change({ key });
-        await pause();
-        releaseSet();
-        const res = await writeP;
-        assert.equal(res.error, 'superseded_by_opt_out');
-        assert.equal(store[key], 'codex');
-
-        // Partial read missing AI field must NOT clear rollbackBlock.
-        partial = true;
-        change({ key: 'language' });
-        await pause();
-        partial = false;
-        change({ key });
-        await pause();
-        const afterPartial = await m1.handlers.get(handler)({ draft: 'blocked after partial', expectedCli: 'codex' }, ctxB);
-        assert.equal(afterPartial.ok, false);
-        assert.equal(afterPartial.error, 'cli_disabled');
-        assert.equal(dispatched, 0);
-      } finally {
-        await w1.stop();
-      }
-
-      // Restart fresh worker against the same durable storage and persisted 'codex' setting.
-      const m2 = makeMock();
-      const w2 = await startWorker(m2.orca, {
-        detectCliFn: () => null,
-        aiSuggestFn: async () => { dispatched++; return { ok: true, cli: 'codex', suggestions: [{ id: 'a', label: 'X', suffix: ' y', isAi: true, isStarter: false, lang: 'en' }] }; },
-        aiPolishFn: async () => { dispatched++; return { ok: true, cli: 'codex', text: 'ok' }; },
-      });
-      try {
-        const boot2 = await m2.handlers.get('atlas.bootstrap')({});
-        assert.equal(boot2.settings[key], 'off', `${target} must report off after restart with durable rollback lock`);
-        const afterRestart = await m2.handlers.get(handler)({ draft: 'blocked after restart', expectedCli: 'codex' }, ctxB);
-        assert.equal(afterRestart.ok, false);
-        assert.equal(afterRestart.error, 'cli_disabled');
-        assert.equal(dispatched, 0);
-      } finally {
-        await w2.stop();
-      }
-    }
-  }
-
-  // C13-P2-01: single Off with settings.onDidChange echo + unrelated language event advances epoch by exactly +1.
-  {
-    const store = { aiSuggestCli: 'claude', aiPolishCli: 'off', language: 'en' };
-    const mock = createMockOrca({ settings: store });
-    let change = null;
-    mock.orca.settings = { onDidChange(fn) { change = fn; return { dispose() {} }; } };
-    const orig = mock.orca.host.call.bind(mock.orca.host);
-    mock.orca.host.call = async (k, p) => {
-      if (k === 'settings.set') {
-        store[p.key] = p.value;
-        change?.({ key: p.key });
-        change?.({ key: 'language' });
-        await pause();
-        return { ok: true };
-      }
-      if (k === 'settings.get') return { settings: { ...store } };
-      return orig(k, p);
-    };
-    const w = await startWorker(mock.orca, { detectCliFn: () => null });
-    try {
-      const boot = await mock.handlers.get('atlas.bootstrap')({});
-      const offRes = await mock.handlers.get('atlas.setAiMode')({ target: 'suggest', mode: 'off' }, ctxA);
-      assert.equal(offRes.ok, true);
-      await pause();
-      assert.equal(offRes.offEpoch.aiSuggestCli, boot.offEpoch.aiSuggestCli + 1);
-    } finally {
-      await w.stop();
     }
   }
 });
@@ -3540,7 +2245,6 @@ test('parseGhostSuggestionsJson preserves embedded fences, fixes English sentenc
   assert.equal(parsed[0].isAi, true);
   assert.equal(parsed[0].suffix, ' by profiling CPU hotspots first.');
 
-  // P3-2: Direct JSON containing triple backticks must parse intact without regex truncation
   const directWithFence = JSON.stringify({
     suggestions: [{ label: 'Code block', suffix: 'Return output wrapped in ```ts\nconst x = 1;\n```.' }],
   });
@@ -3548,7 +2252,6 @@ test('parseGhostSuggestionsJson preserves embedded fences, fixes English sentenc
   assert.equal(fenceParsed.length, 1);
   assert.ok(fenceParsed[0].suffix.includes('```ts'));
 
-  // P3-3: English sentence-boundary spacing avoids "email.Include" both before and after punctuation
   const spaced = parseGhostSuggestionsJson(
     JSON.stringify({ suggestions: [{ label: 'Examples', suffix: 'Include examples.' }] }),
     'Write an email',
@@ -3583,7 +2286,6 @@ test('parseGhostSuggestionsJson preserves embedded fences, fixes English sentenc
   const tmp = await mkdtemp(join(tmpdir(), 'atlas-bin-'));
   try {
     const { mkdir, chmod } = await import('node:fs/promises');
-    // P3-1: executable directory named 'codex' and relative PATH entry must be ignored
     const { relative } = await import('node:path');
     const fakeDir = join(tmp, 'dir-path', 'codex');
     await mkdir(fakeDir, { recursive: true });
@@ -3604,7 +2306,6 @@ test('parseGhostSuggestionsJson preserves embedded fences, fixes English sentenc
     await chmod(fakeClaude, 0o755);
     assert.equal(resolveCliBinary('claude', { env: { PATH: '/nonexistent' }, home: tmp }), fakeClaude);
 
-    // P3-1 (Cycle 12): NVM-only Claude installation resolves identically to Codex under minimal PATH.
     const nvmOnlyHome = join(tmp, 'nvm-home');
     const nvmBinDir = join(nvmOnlyHome, '.nvm', 'versions', 'node', 'v22.0.0', 'bin');
     await mkdir(nvmBinDir, { recursive: true });
@@ -3618,1636 +2319,5 @@ test('parseGhostSuggestionsJson preserves embedded fences, fixes English sentenc
     assert.equal(childEnv.OPENAI_API_KEY, undefined);
   } finally {
     await rm(tmp, { recursive: true, force: true });
-  }
-});
-
-test('Gate 6 Cycle 14: closes pre-ack opt-in, stale lock clearing, epoch credits, WAL/host-storage durability, partial reads, error masking, and stop cancellation', async () => {
-  const pause = () => new Promise((r) => setImmediate(r));
-  const ctxA = { panel: { id: 'panel-A', surface: 'editor', contributionId: 'prompt-atlas' } };
-  const ctxB = { panel: { id: 'panel-B', surface: 'editor', contributionId: 'prompt-atlas' } };
-
-  for (const target of ['suggest', 'polish']) {
-    const key = target === 'suggest' ? 'aiSuggestCli' : 'aiPolishCli';
-    const otherKey = target === 'suggest' ? 'aiPolishCli' : 'aiSuggestCli';
-    const handler = target === 'suggest' ? 'atlas.aiSuggest' : 'atlas.aiPolish';
-
-    // C14-P1-01: pre-ack codex visibility + onDidChange after external Off blocks AI and broadcasts until rollback finishes.
-    {
-      const store = { language: 'en', aiSuggestCli: 'claude', aiPolishCli: 'claude' };
-      store[key] = 'off';
-      const mock = createMockOrca({ settings: store });
-      let onChange = null;
-      let releaseSetAck = null;
-      let dispatched = 0;
-      mock.orca.settings = {
-        onDidChange(fn) {
-          onChange = fn;
-          return { dispose() { onChange = null; } };
-        },
-      };
-      const orig = mock.orca.host.call.bind(mock.orca.host);
-      mock.orca.host.call = async (k, p) => {
-        if (k === 'settings.set' && p.key === key && p.value === 'codex') {
-          return new Promise((r) => {
-            releaseSetAck = () => {
-              store[key] = 'codex';
-              r({ ok: true });
-            };
-          });
-        }
-        if (k === 'settings.set') {
-          store[p.key] = p.value;
-          return { ok: true };
-        }
-        if (k === 'settings.get') return { settings: { ...store } };
-        return orig(k, p);
-      };
-      const w = await startWorker(mock.orca, {
-        detectCliFn: () => 'codex',
-        aiSuggestFn: async () => {
-          dispatched++;
-          return { ok: true, cli: 'codex', suggestions: [{ id: 'ai-0', label: 'X', suffix: ' x.', isAi: true, isStarter: false, lang: 'en' }] };
-        },
-        aiPolishFn: async () => {
-          dispatched++;
-          return { ok: true, cli: 'codex', text: 'polished' };
-        },
-      });
-      try {
-        await mock.handlers.get('atlas.bootstrap')({});
-        const postsBefore = mock.posts.length;
-        const optInP = mock.handlers.get('atlas.setAiMode')({ target, mode: 'codex' }, ctxA);
-        await pause();
-        assert.equal(typeof releaseSetAck, 'function', `${target} must reach settings.set`);
-
-        // Step 2: external Off commits and finishes reading.
-        store[key] = 'off';
-        onChange?.({ key });
-        await pause();
-
-        // Step 3: host makes pending codex write visible and emits onDidChange BEFORE resolving settings.set ACK.
-        store[key] = 'codex';
-        onChange?.({ key });
-        await pause();
-
-        // Step 4: another panel requests AI before ACK arrives -> must fail closed with 0 codex broadcasts.
-        const mid = await mock.handlers.get(handler)({ draft: 'pre-ack request', expectedCli: 'codex' }, ctxB);
-        assert.equal(mid.ok, false, `${target} pre-ack request must fail closed`);
-        assert.equal(mid.error, 'cli_disabled', `${target} pre-ack error`);
-        assert.equal(dispatched, 0, `${target} must not dispatch pre-ack`);
-        assert.equal(
-          mock.posts.slice(postsBefore).some((p) => p.event === 'atlas.settingsChanged' && p.payload?.settings?.[key] === 'codex'),
-          false,
-          `${target} must not broadcast codex pre-ack`
-        );
-
-        releaseSetAck();
-        const optInRes = await optInP;
-        assert.equal(optInRes.ok, false, `${target} opt-in must resolve superseded`);
-        assert.equal(optInRes.error, 'superseded_by_opt_out', `${target}`);
-        assert.equal(store[key], 'off', `${target} store must roll back to off`);
-        assert.equal(dispatched, 0, `${target} final dispatched`);
-      } finally {
-        await w.stop();
-      }
-    }
-
-    // C14-P1-02: pre-write delayed language read capturing Off cannot clear rollback lock during rollback or across restart.
-    {
-      const store = { language: 'en', aiSuggestCli: 'claude', aiPolishCli: 'claude' };
-      store[key] = 'off';
-      const sharedStorage = new Map();
-      const makeMock = () => {
-        const m = createMockOrca({ settings: store });
-        m.orca.storage.get = async (k) => (sharedStorage.has(k) ? sharedStorage.get(k) : null);
-        m.orca.storage.set = async (k, v) => { sharedStorage.set(k, v); };
-        m.orca.storage.delete = async (k) => { sharedStorage.delete(k); };
-        return m;
-      };
-      const mock = makeMock();
-      let onChange = null;
-      let releaseStaleLangRead = null;
-      let captureNextGet = false;
-      let releaseSetAck = null;
-      let releaseRollback = null;
-      let dispatched = 0;
-      mock.orca.settings = {
-        onDidChange(fn) {
-          onChange = fn;
-          return { dispose() { onChange = null; } };
-        },
-      };
-      const orig = mock.orca.host.call.bind(mock.orca.host);
-      mock.orca.host.call = async (k, p) => {
-        if (k === 'settings.set' && p.key === key && p.value === 'codex') {
-          return new Promise((r) => {
-            releaseSetAck = () => {
-              store[key] = 'codex';
-              r({ ok: true });
-            };
-          });
-        }
-        if (k === 'settings.set' && p.key === key && p.value === 'off') {
-          return new Promise((r) => {
-            releaseRollback = () => r({ ok: false });
-          });
-        }
-        if (k === 'settings.set') {
-          store[p.key] = p.value;
-          return { ok: true };
-        }
-        if (k === 'settings.get') {
-          if (captureNextGet) {
-            captureNextGet = false;
-            const snap = { ...store };
-            return new Promise((r) => {
-              releaseStaleLangRead = () => r({ settings: snap });
-            });
-          }
-          return { settings: { ...store } };
-        }
-        return orig(k, p);
-      };
-      const w1 = await startWorker(mock.orca, {
-        detectCliFn: () => 'codex',
-        aiSuggestFn: async () => {
-          dispatched++;
-          return { ok: true, cli: 'codex', suggestions: [{ id: 'ai-0', label: 'X', suffix: ' x.', isAi: true, isStarter: false, lang: 'en' }] };
-        },
-        aiPolishFn: async () => {
-          dispatched++;
-          return { ok: true, cli: 'codex', text: 'polished' };
-        },
-      });
-      try {
-        await mock.handlers.get('atlas.bootstrap')({});
-        const optInP = mock.handlers.get('atlas.setAiMode')({ target, mode: 'codex' }, ctxA);
-        await pause();
-        // Start a delayed language read capturing Off before the superseded codex write finishes.
-        captureNextGet = true;
-        onChange?.({ key: 'language' });
-        await pause();
-        assert.equal(typeof releaseStaleLangRead, 'function', `${target} must capture stale language read`);
-
-        // External Off supersedes opt-in; release codex ACK to enter rollback.
-        store[key] = 'off';
-        onChange?.({ key });
-        await pause();
-        releaseSetAck();
-        await pause();
-        assert.equal(typeof releaseRollback, 'function', `${target} must enter rollback`);
-
-        // Release stale language read during pending rollback -> must NOT clear lock.
-        releaseStaleLangRead();
-        await pause();
-        const duringRb = await mock.handlers.get(handler)({ draft: 'during rollback', expectedCli: 'codex' }, ctxB);
-        assert.equal(duringRb.ok, false, `${target} must stay blocked during rollback`);
-        assert.equal(duringRb.error, 'cli_disabled');
-        assert.equal(dispatched, 0);
-
-        // Reject rollback -> current worker stays locked AND persisted lock stays true.
-        releaseRollback();
-        const optInRes = await optInP;
-        assert.equal(optInRes.ok, false);
-        assert.equal(optInRes.error, 'superseded_by_opt_out');
-        assert.equal(sharedStorage.get(`atlas.rollbackLock.${key}`)?.locked, true, `${target} lock must remain true on disk`);
-        const afterReject = await mock.handlers.get(handler)({ draft: 'after reject', expectedCli: 'codex' }, ctxB);
-        assert.equal(afterReject.ok, false);
-        assert.equal(afterReject.error, 'cli_disabled');
-        assert.equal(dispatched, 0);
-      } finally {
-        await w1.stop();
-      }
-
-      // Restarted worker must stay locked against persisted codex.
-      const mock2 = makeMock();
-      const orig2 = mock2.orca.host.call.bind(mock2.orca.host);
-      mock2.orca.host.call = async (k, p) => {
-        if (k === 'settings.get') return { settings: { ...store } };
-        return orig2(k, p);
-      };
-      const w2 = await startWorker(mock2.orca, {
-        detectCliFn: () => 'codex',
-        aiSuggestFn: async () => { dispatched++; return { ok: true, cli: 'codex', suggestions: [{ id: 'ai-0', label: 'X', suffix: ' x.', isAi: true, isStarter: false, lang: 'en' }] }; },
-        aiPolishFn: async () => { dispatched++; return { ok: true, cli: 'codex', text: 'polished' }; },
-      });
-      try {
-        const boot2 = await mock2.handlers.get('atlas.bootstrap')({});
-        assert.equal(boot2.settings[key], 'off', `${target} restarted bootstrap must mask locked key`);
-        const res2 = await mock2.handlers.get(handler)({ draft: 'after restart', expectedCli: 'codex' }, ctxB);
-        assert.equal(res2.ok, false);
-        assert.equal(res2.error, 'cli_disabled');
-        assert.equal(dispatched, 0);
-      } finally {
-        await w2.stop();
-      }
-    }
-
-    // C14-P1-03: (a) external Off -> rollback -> re-enable -> second independent external Off advances epoch & rejects stale opt-in;
-    //            (b) delayed own-Off echo keeps epoch at +1 (never +2).
-    {
-      const store = { language: 'en', aiSuggestCli: 'claude', aiPolishCli: 'claude' };
-      const mock = createMockOrca({ settings: store });
-      let onChange = null;
-      let stallNextCodex = true;
-      let delayNextExtOffRead = false;
-      let releaseCodex = null;
-      let releaseExtOffRead = null;
-      mock.orca.settings = {
-        onDidChange(fn) {
-          onChange = fn;
-          return { dispose() { onChange = null; } };
-        },
-      };
-      const orig = mock.orca.host.call.bind(mock.orca.host);
-      mock.orca.host.call = async (k, p) => {
-        if (k === 'settings.set' && p.key === key && p.value === 'codex' && stallNextCodex) {
-          stallNextCodex = false;
-          return new Promise((r) => {
-            releaseCodex = () => { store[key] = 'codex'; r({ ok: true }); };
-          });
-        }
-        if (k === 'settings.set') { store[p.key] = p.value; return { ok: true }; }
-        if (k === 'settings.get') {
-          if (delayNextExtOffRead) {
-            delayNextExtOffRead = false;
-            const snap = { ...store };
-            return new Promise((r) => {
-              releaseExtOffRead = () => r({ settings: snap });
-            });
-          }
-          return { settings: { ...store } };
-        }
-        return orig(k, p);
-      };
-      const w = await startWorker(mock.orca, { detectCliFn: () => 'codex' });
-      try {
-        const boot = await mock.handlers.get('atlas.bootstrap')({});
-        const optIn1 = mock.handlers.get('atlas.setAiMode')({ target, mode: 'codex' }, ctxA);
-        await pause();
-        delayNextExtOffRead = true;
-        store[key] = 'off';
-        onChange?.({ key });
-        await pause();
-        releaseCodex();
-        await pause();
-        releaseExtOffRead();
-        const rbRes = await optIn1;
-        assert.equal(rbRes.ok, false);
-        assert.equal(rbRes.error, 'superseded_by_opt_out');
-        const epochAfterFirst = rbRes.offEpoch[key];
-        assert.equal(epochAfterFirst, boot.offEpoch[key] + 1, `${target} first external Off must advance epoch to +1`);
-
-        // Explicit re-enable with current epoch succeeds.
-        const reEnable = await mock.handlers.get('atlas.setAiMode')(
-          { target, mode: 'codex', expectedOffEpoch: epochAfterFirst },
-          ctxA
-        );
-        assert.equal(reEnable.ok, true, `${target} re-enable must succeed`);
-        assert.equal(store[key], 'codex');
-
-        // Second independent external Off MUST advance epoch again and reject stale opt-in carrying epochAfterFirst.
-        store[key] = 'off';
-        onChange?.({ key });
-        await pause();
-        const staleOptIn = await mock.handlers.get('atlas.setAiMode')(
-          { target, mode: 'codex', expectedOffEpoch: epochAfterFirst },
-          ctxB
-        );
-        assert.equal(staleOptIn.ok, false, `${target} stale opt-in after second external Off must be rejected`);
-        assert.equal(staleOptIn.error, 'superseded_by_opt_out');
-        assert.equal(staleOptIn.offEpoch[key], epochAfterFirst + 1, `${target} second external Off must advance epoch by +1`);
-
-        // (b) Re-enable then perform own Off with delayed echo arriving AFTER own Off completes -> epoch advances only by +1.
-        const curEpoch = staleOptIn.offEpoch[key];
-        const re2 = await mock.handlers.get('atlas.setAiMode')({ target, mode: 'codex', expectedOffEpoch: curEpoch }, ctxA);
-        assert.equal(re2.ok, true);
-        const ownOff = await mock.handlers.get('atlas.setAiMode')({ target, mode: 'off' }, ctxA);
-        assert.equal(ownOff.ok, true);
-        assert.equal(ownOff.offEpoch[key], curEpoch + 1, `${target} own Off advances epoch by +1`);
-        onChange?.({ key }); // delayed echo after own Off already resolved
-        await pause();
-        const afterEcho = await mock.handlers.get('atlas.setAiMode')(
-          { target, mode: 'codex', expectedOffEpoch: curEpoch + 1 },
-          ctxA
-        );
-        assert.equal(afterEcho.ok, true, `${target} delayed own-Off echo must not double-increment epoch`);
-        assert.equal(afterEcho.offEpoch[key], curEpoch + 1, `${target} epoch must remain +1 after delayed own-Off echo`);
-      } finally {
-        await w.stop();
-      }
-    }
-
-    // C14-P2-03: ensure otherKey is unaffected while key has durable lock — check error metadata masks locked key.
-    assert.notEqual(key, otherKey);
-  }
-
-  // C14-P1-04 (a) WAL failure before opt-in prevents settings.set;
-  //            (b) WAL success then dual rollback + lock-write failure still keeps lock on restart;
-  //            (c) host.call('storage.get') error envelope fails closed.
-  {
-    // (a) WAL failure before opt-in prevents settings.set('codex').
-    const store = { language: 'en', aiSuggestCli: 'off', aiPolishCli: 'off' };
-    const mock = createMockOrca({ settings: store });
-    let setCalls = 0;
-    mock.orca.storage.set = async () => { throw new Error('wal_write_denied'); };
-    const orig = mock.orca.host.call.bind(mock.orca.host);
-    mock.orca.host.call = async (k, p) => {
-      if (k === 'settings.set') { setCalls++; store[p.key] = p.value; return { ok: true }; }
-      if (k === 'settings.get') return { settings: { ...store } };
-      return orig(k, p);
-    };
-    const w = await startWorker(mock.orca, { detectCliFn: () => 'codex' });
-    try {
-      const res = await mock.handlers.get('atlas.setAiMode')({ target: 'suggest', mode: 'codex' }, ctxA);
-      assert.equal(res.ok, false);
-      assert.equal(res.error, 'storage_write_failed');
-      assert.equal(setCalls, 0, 'settings.set must not be called when WAL fails');
-      assert.equal(store.aiSuggestCli, 'off');
-    } finally {
-      await w.stop();
-    }
-  }
-  {
-    // (b) WAL succeeds before settings.set('codex'), then both rollback settings.set('off') AND storage.set fail -> restart stays locked.
-    const store = { language: 'en', aiSuggestCli: 'off', aiPolishCli: 'off' };
-    const sharedStorage = new Map();
-    const makeMock = () => {
-      const m = createMockOrca({ settings: store });
-      m.orca.storage.get = async (k) => (sharedStorage.has(k) ? sharedStorage.get(k) : null);
-      m.orca.storage.set = async (k, v) => { sharedStorage.set(k, v); };
-      m.orca.storage.delete = async (k) => { sharedStorage.delete(k); };
-      return m;
-    };
-    const mock = makeMock();
-    let onChange = null;
-    let releaseAck = null;
-    let dispatched = 0;
-    let relockFailCount = 0;
-    mock.orca.settings = { onDidChange(fn) { onChange = fn; return { dispose() {} }; } };
-    const orig = mock.orca.host.call.bind(mock.orca.host);
-    mock.orca.host.call = async (k, p) => {
-      if (k === 'settings.set' && p.key === 'aiSuggestCli' && p.value === 'codex') {
-        return new Promise((r) => {
-          releaseAck = () => {
-            store.aiSuggestCli = 'codex';
-            r({ ok: true });
-          };
-        });
-      }
-      if (k === 'settings.set' && p.key === 'aiSuggestCli' && p.value === 'off') {
-        return { ok: false };
-      }
-      if (k === 'settings.get') return { settings: { ...store } };
-      return orig(k, p);
-    };
-    const w1 = await startWorker(mock.orca, {
-      detectCliFn: () => 'codex',
-      aiSuggestFn: async () => { dispatched++; return { ok: true, cli: 'codex', suggestions: [{ id: 'ai-0', label: 'X', suffix: ' x.', isAi: true, isStarter: false, lang: 'en' }] }; },
-    });
-    try {
-      await mock.handlers.get('atlas.bootstrap')({});
-      const optInP = mock.handlers.get('atlas.setAiMode')({ target: 'suggest', mode: 'codex' }, ctxA);
-      await pause();
-      assert.equal(sharedStorage.get('atlas.rollbackLock.aiSuggestCli')?.locked, true, 'WAL must persist true before settings.set');
-      store.aiSuggestCli = 'off';
-      onChange?.({ key: 'aiSuggestCli' });
-      await pause();
-      // Inject storage failure BEFORE releaseAck so rollback relock itself is proven to fail.
-      mock.orca.storage.set = async () => { relockFailCount++; throw new Error('disk_full'); };
-      releaseAck();
-      const optInRes = await optInP;
-      assert.equal(optInRes.ok, false);
-      assert.equal(optInRes.error, 'superseded_by_opt_out');
-      assert.ok(relockFailCount >= 1, 'rollback relock storage write must have hit the injected disk_full failure');
-      const cur = await mock.handlers.get('atlas.aiSuggest')({ draft: 'blocked now', expectedCli: 'codex' }, ctxB);
-      assert.equal(cur.ok, false);
-      assert.equal(cur.error, 'cli_disabled');
-      assert.equal(dispatched, 0);
-    } finally {
-      await w1.stop();
-    }
-    const mock2 = makeMock();
-    const orig2 = mock2.orca.host.call.bind(mock2.orca.host);
-    mock2.orca.host.call = async (k, p) => {
-      if (k === 'settings.get') return { settings: { ...store } };
-      return orig2(k, p);
-    };
-    const w2 = await startWorker(mock2.orca, {
-      detectCliFn: () => 'codex',
-      aiSuggestFn: async () => { dispatched++; return { ok: true, cli: 'codex', suggestions: [{ id: 'ai-0', label: 'X', suffix: ' x.', isAi: true, isStarter: false, lang: 'en' }] }; },
-    });
-    try {
-      const boot2 = await mock2.handlers.get('atlas.bootstrap')({});
-      assert.equal(boot2.settings.aiSuggestCli, 'off');
-      const res2 = await mock2.handlers.get('atlas.aiSuggest')({ draft: 'blocked after restart', expectedCli: 'codex' }, ctxB);
-      assert.equal(res2.ok, false);
-      assert.equal(res2.error, 'cli_disabled');
-      assert.equal(dispatched, 0);
-    } finally {
-      await w2.stop();
-    }
-  }
-  {
-    // (c) host.call('storage.get') error envelope without value fails closed.
-    const store = { language: 'en', aiSuggestCli: 'codex', aiPolishCli: 'codex' };
-    const mock = createMockOrca({ settings: store });
-    let dispatched = 0;
-    mock.orca.storage = undefined;
-    const orig = mock.orca.host.call.bind(mock.orca.host);
-    mock.orca.host.call = async (k, p) => {
-      if (k === 'storage.get' && p?.key === 'atlas.rollbackLocks') {
-        return { ok: false, error: 'storage_read_failed' };
-      }
-      if (k === 'settings.get') return { settings: { ...store } };
-      return orig(k, p);
-    };
-    const w = await startWorker(mock.orca, {
-      detectCliFn: () => 'codex',
-      aiSuggestFn: async () => { dispatched++; return { ok: true, cli: 'codex', suggestions: [{ id: 'ai-0', label: 'X', suffix: ' x.', isAi: true, isStarter: false, lang: 'en' }] }; },
-      aiPolishFn: async () => { dispatched++; return { ok: true, cli: 'codex', text: 'polished' }; },
-    });
-    try {
-      const sug = await mock.handlers.get('atlas.aiSuggest')({ draft: 'host storage fail', expectedCli: 'codex' }, ctxA);
-      const pol = await mock.handlers.get('atlas.aiPolish')({ draft: 'host storage fail', expectedCli: 'codex' }, ctxA);
-      assert.equal(sug.ok, false);
-      assert.equal(sug.error, 'cli_disabled');
-      assert.equal(pol.ok, false);
-      assert.equal(pol.error, 'cli_disabled');
-      assert.equal(dispatched, 0);
-    } finally {
-      await w.stop();
-    }
-  }
-
-  // C14-P2-01: partial { language: 'en' } settings read during opt-in neither advances offEpoch nor rolls back.
-  {
-    const store = { language: 'zh-CN', aiSuggestCli: 'off', aiPolishCli: 'off' };
-    const mock = createMockOrca({ settings: store });
-    let onChange = null;
-    let releaseAck = null;
-    let returnPartial = false;
-    let setOffCalls = 0;
-    mock.orca.settings = { onDidChange(fn) { onChange = fn; return { dispose() {} }; } };
-    const orig = mock.orca.host.call.bind(mock.orca.host);
-    mock.orca.host.call = async (k, p) => {
-      if (k === 'settings.set' && p.key === 'aiSuggestCli' && p.value === 'codex') {
-        return new Promise((r) => {
-          releaseAck = () => { store.aiSuggestCli = 'codex'; r({ ok: true }); };
-        });
-      }
-      if (k === 'settings.set' && p.key === 'aiSuggestCli' && p.value === 'off') {
-        setOffCalls++;
-        store.aiSuggestCli = 'off';
-        return { ok: true };
-      }
-      if (k === 'settings.get') {
-        if (returnPartial) {
-          returnPartial = false;
-          return { settings: { language: 'en' } };
-        }
-        return { settings: { ...store } };
-      }
-      return orig(k, p);
-    };
-    const w = await startWorker(mock.orca, { detectCliFn: () => 'codex' });
-    try {
-      const boot = await mock.handlers.get('atlas.bootstrap')({});
-      const optInP = mock.handlers.get('atlas.setAiMode')({ target: 'suggest', mode: 'codex' }, ctxA);
-      await pause();
-      returnPartial = true;
-      onChange?.({ key: 'aiSuggestCli' });
-      await pause();
-      releaseAck();
-      const optInRes = await optInP;
-      assert.equal(optInRes.ok, true, 'partial language-only read must not roll back opt-in');
-      assert.equal(optInRes.offEpoch.aiSuggestCli, boot.offEpoch.aiSuggestCli, 'partial read must not advance offEpoch');
-      assert.equal(setOffCalls, 0);
-      assert.equal(store.aiSuggestCli, 'codex');
-    } finally {
-      await w.stop();
-    }
-  }
-
-  // C14-P2-03: Polish cli_disabled error metadata masks durably locked Suggest as 'off' (never 'codex').
-  {
-    const store = { language: 'en', aiSuggestCli: 'codex', aiPolishCli: 'off' };
-    const mock = createMockOrca({ settings: store });
-    mock.storage.set('atlas.rollbackLocks', { aiSuggestCli: true, aiPolishCli: false });
-    const orig = mock.orca.host.call.bind(mock.orca.host);
-    mock.orca.host.call = async (k, p) => {
-      if (k === 'settings.get') return { settings: { ...store } };
-      return orig(k, p);
-    };
-    const w = await startWorker(mock.orca, { detectCliFn: () => 'codex' });
-    try {
-      const boot = await mock.handlers.get('atlas.bootstrap')({});
-      assert.equal(boot.settings.aiSuggestCli, 'off');
-      const pol = await mock.handlers.get('atlas.aiPolish')({ draft: 'mask suggest', expectedCli: 'codex' }, ctxA);
-      assert.equal(pol.ok, false);
-      assert.equal(pol.error, 'cli_disabled');
-      assert.equal(pol.settings?.aiSuggestCli, 'off', 'error metadata must mask locked suggest as off');
-    } finally {
-      await w.stop();
-    }
-  }
-
-  // C14-P2-04: worker.stop() settles promptly while initial storage.get for rollback locks hangs.
-  for (const target of ['suggest', 'polish']) {
-    const handler = target === 'suggest' ? 'atlas.aiSuggest' : 'atlas.aiPolish';
-    const store = { language: 'en', aiSuggestCli: 'codex', aiPolishCli: 'codex' };
-    const mock = createMockOrca({ settings: store });
-    let releaseRead = null;
-    mock.orca.storage.get = async (k) => {
-      if (k === 'atlas.rollbackLocks') {
-        return new Promise((r) => { releaseRead = () => r(null); });
-      }
-      return null;
-    };
-    const w = await startWorker(mock.orca, { detectCliFn: () => 'codex' });
-    const aiP = mock.handlers.get(handler)({ draft: 'hanging lock read', expectedCli: 'codex' }, ctxA);
-    await pause();
-    const stopP = w.stop();
-    const race = await Promise.race([
-      stopP.then(() => 'stopped'),
-      new Promise((r) => setTimeout(() => r('timeout'), 80)),
-    ]);
-    assert.equal(race, 'stopped', `${target} worker.stop() must not block on stalled rollback-lock read`);
-    const aiRes = await aiP;
-    assert.equal(aiRes.ok, false);
-    assert.equal(aiRes.error, 'worker_stopped', `${target} stalled AI request must return worker_stopped`);
-    releaseRead?.();
-  }
-});
-
-test('Gate 6 Cycle 15: ACK loss rollback, cross-key WAL preservation, opt-out fences, storage requirement, epoch dedupe/recovery, restart safety, clear races, and stop guards', async () => {
-  const pause = () => new Promise((r) => setImmediate(r));
-  const ctxA = { panel: { id: 'panel-A', surface: 'editor', contributionId: 'prompt-atlas' } };
-  const ctxB = { panel: { id: 'panel-B', surface: 'editor', contributionId: 'prompt-atlas' } };
-
-  for (const target of ['suggest', 'polish']) {
-    const key = target === 'suggest' ? 'aiSuggestCli' : 'aiPolishCli';
-    const otherTarget = target === 'suggest' ? 'polish' : 'suggest';
-    const otherKey = target === 'suggest' ? 'aiPolishCli' : 'aiSuggestCli';
-    const handler = target === 'suggest' ? 'atlas.aiSuggest' : 'atlas.aiPolish';
-
-    // C15-P1-01: throwing ACK after external Off + pre-ack codex visibility rolls back, emits zero codex broadcasts, and dispatches zero AI.
-    {
-      const store = { language: 'en', aiSuggestCli: 'off', aiPolishCli: 'off' };
-      const mock = createMockOrca({ settings: store });
-      let onChange = null;
-      let rejectAck = null;
-      let dispatched = 0;
-      mock.orca.settings = { onDidChange(fn) { onChange = fn; return { dispose() {} }; } };
-      const orig = mock.orca.host.call.bind(mock.orca.host);
-      mock.orca.host.call = async (k, p) => {
-        if (k === 'settings.set' && p.key === key && p.value === 'codex') {
-          return new Promise((_r, rej) => { rejectAck = () => rej(new Error('ack_lost')); });
-        }
-        if (k === 'settings.set') { store[p.key] = p.value; return { ok: true }; }
-        if (k === 'settings.get') return { settings: { ...store } };
-        return orig(k, p);
-      };
-      const w = await startWorker(mock.orca, {
-        detectCliFn: () => 'codex',
-        aiSuggestFn: async () => { dispatched++; return { ok: true, cli: 'codex', suggestions: [{ id: 'a', label: 'X', suffix: ' x.', isAi: true, isStarter: false, lang: 'en' }] }; },
-        aiPolishFn: async () => { dispatched++; return { ok: true, cli: 'codex', text: 'ok' }; },
-      });
-      try {
-        await mock.handlers.get('atlas.bootstrap')({});
-        const postsBefore = mock.posts.length;
-        const optInP = mock.handlers.get('atlas.setAiMode')({ target, mode: 'codex' }, ctxA);
-        await pause();
-        store[key] = 'off';
-        onChange?.({ key });
-        await pause();
-        store[key] = 'codex';
-        onChange?.({ key });
-        await pause();
-        rejectAck();
-        const res = await optInP;
-        assert.equal(res.ok, false, `${target} lost ACK after Off must fail`);
-        assert.equal(res.error, 'superseded_by_opt_out', `${target}`);
-        assert.equal(store[key], 'off', `${target} must roll back store to off`);
-        assert.equal(
-          mock.posts.slice(postsBefore).some((p) => p.event === 'atlas.settingsChanged' && p.payload?.settings?.[key] === 'codex'),
-          false,
-          `${target} must not broadcast codex after lost ACK`
-        );
-        const after = await mock.handlers.get(handler)({ draft: 'after lost ack', expectedCli: 'codex' }, ctxB);
-        assert.equal(after.ok, false);
-        assert.equal(after.error, 'cli_disabled');
-        assert.equal(dispatched, 0);
-      } finally {
-        await w.stop();
-      }
-    }
-
-    // C15-P1-02: peer key unlock preserves active WAL on disk across external Off and worker restart.
-    {
-      const store = { language: 'en', [key]: 'off', [otherKey]: 'off' };
-      const sharedStorage = new Map([['atlas.rollbackLocks', { [key]: false, [otherKey]: true }]]);
-      const makeMock = () => {
-        const m = createMockOrca({ settings: store });
-        m.orca.storage.get = async (k) => (sharedStorage.has(k) ? sharedStorage.get(k) : null);
-        m.orca.storage.set = async (k, v) => { sharedStorage.set(k, v); };
-        m.orca.storage.delete = async (k) => { sharedStorage.delete(k); };
-        return m;
-      };
-      const mock = makeMock();
-      let onChange = null;
-      let releaseAck = null;
-      let dispatched = 0;
-      mock.orca.settings = { onDidChange(fn) { onChange = fn; return { dispose() {} }; } };
-      const orig = mock.orca.host.call.bind(mock.orca.host);
-      mock.orca.host.call = async (k, p) => {
-        if (k === 'settings.set' && p.key === key && p.value === 'codex') {
-          return new Promise((r) => { releaseAck = () => { store[key] = 'codex'; r({ ok: true }); }; });
-        }
-        if (k === 'settings.set') { store[p.key] = p.value; return { ok: true }; }
-        if (k === 'settings.get') return { settings: { ...store } };
-        return orig(k, p);
-      };
-      const w1 = await startWorker(mock.orca, {
-        detectCliFn: () => 'codex',
-        aiSuggestFn: async () => { dispatched++; return { ok: true, cli: 'codex', suggestions: [{ id: 'a', label: 'X', suffix: ' x.', isAi: true, isStarter: false, lang: 'en' }] }; },
-        aiPolishFn: async () => { dispatched++; return { ok: true, cli: 'codex', text: 'ok' }; },
-      });
-      try {
-        await mock.handlers.get('atlas.bootstrap')({});
-        const optInP = mock.handlers.get('atlas.setAiMode')({ target, mode: 'codex' }, ctxA);
-        await pause();
-        assert.equal(sharedStorage.get(`atlas.rollbackLock.${key}`)?.locked, true, `${target} WAL must be true`);
-        // Passive peer Off must not overwrite active WAL.
-        store[otherKey] = 'off';
-        onChange?.({ key: otherKey });
-        await pause();
-        assert.equal(sharedStorage.get(`atlas.rollbackLock.${key}`)?.locked, true, `${target} WAL must survive passive peer unlock`);
-        // Explicit peer Off must not overwrite active WAL either.
-        const peerOff = mock.handlers.get('atlas.setAiMode')({ target: otherTarget, mode: 'off' }, ctxB);
-        // External Off supersedes optInP while peerOff is queued behind it.
-        store[key] = 'off';
-        onChange?.({ key });
-        await pause();
-        // Now simulate lost rollback + storage write failure so WAL alone must protect restart.
-        store[key] = 'codex';
-        const prevSet = mock.orca.host.call;
-        mock.orca.host.call = async (k, p) => {
-          if (k === 'settings.set' && p.key === key && p.value === 'off') return { ok: false };
-          return prevSet(k, p);
-        };
-        mock.orca.storage.set = async () => { throw new Error('disk_full'); };
-        releaseAck();
-        const res = await optInP;
-        await peerOff;
-        assert.equal(res.ok, false);
-        assert.equal(res.error, 'superseded_by_opt_out');
-        assert.equal(sharedStorage.get(`atlas.rollbackLock.${key}`)?.locked, true);
-      } finally {
-        await w1.stop();
-      }
-      const mock2 = makeMock();
-      const orig2 = mock2.orca.host.call.bind(mock2.orca.host);
-      mock2.orca.host.call = async (k, p) => (k === 'settings.get' ? { settings: { ...store } } : orig2(k, p));
-      const w2 = await startWorker(mock2.orca, {
-        detectCliFn: () => 'codex',
-        aiSuggestFn: async () => { dispatched++; return { ok: true, cli: 'codex', suggestions: [{ id: 'a', label: 'X', suffix: ' x.', isAi: true, isStarter: false, lang: 'en' }] }; },
-        aiPolishFn: async () => { dispatched++; return { ok: true, cli: 'codex', text: 'ok' }; },
-      });
-      try {
-        const boot2 = await mock2.handlers.get('atlas.bootstrap')({});
-        assert.equal(boot2.settings[key], 'off');
-        const ask2 = await mock2.handlers.get(handler)({ draft: 'after restart', expectedCli: 'codex' }, ctxB);
-        assert.equal(ask2.ok, false);
-        assert.equal(ask2.error, 'cli_disabled');
-        assert.equal(dispatched, 0);
-      } finally {
-        await w2.stop();
-      }
-    }
-
-    // C15-P1-03: Off during WAL clear writes separate optOutFences key so restart stays locked even if relock+rollback fail.
-    {
-      const store = { language: 'en', [key]: 'off', [otherKey]: 'off' };
-      const sharedStorage = new Map();
-      let releaseClear = null;
-      let failLockWrites = false;
-      const makeMock = () => {
-        const m = createMockOrca({ settings: store });
-        m.orca.storage.get = async (k) => (sharedStorage.has(k) ? sharedStorage.get(k) : null);
-        m.orca.storage.set = async (k, v) => {
-          if (k === `atlas.rollbackLock.${key}` && v?.locked === false && !releaseClear && !failLockWrites) {
-            return new Promise((r) => {
-              releaseClear = () => { sharedStorage.set(k, v); r(); };
-            });
-          }
-          if (k === `atlas.rollbackLock.${key}` && failLockWrites) throw new Error('disk_full');
-          sharedStorage.set(k, v);
-        };
-        m.orca.storage.delete = async (k) => { sharedStorage.delete(k); };
-        return m;
-      };
-      const mock = makeMock();
-      let dispatched = 0;
-      const orig = mock.orca.host.call.bind(mock.orca.host);
-      mock.orca.host.call = async (k, p) => {
-        if (k === 'settings.set' && p.key === key && p.value === 'off') return { ok: false };
-        if (k === 'settings.set') { store[p.key] = p.value; return { ok: true }; }
-        if (k === 'settings.get') return { settings: { ...store } };
-        return orig(k, p);
-      };
-      const w1 = await startWorker(mock.orca, {
-        detectCliFn: () => 'codex',
-        aiSuggestFn: async () => { dispatched++; return { ok: true, cli: 'codex', suggestions: [{ id: 'a', label: 'X', suffix: ' x.', isAi: true, isStarter: false, lang: 'en' }] }; },
-        aiPolishFn: async () => { dispatched++; return { ok: true, cli: 'codex', text: 'ok' }; },
-      });
-      try {
-        await mock.handlers.get('atlas.bootstrap')({});
-        const optInP = mock.handlers.get('atlas.setAiMode')({ target, mode: 'codex' }, ctxA);
-        await pause();
-        assert.equal(typeof releaseClear, 'function', `${target} must pause at WAL clear`);
-        // Concurrent panel Off arrives while WAL clear is in flight.
-        const offP = mock.handlers.get('atlas.setAiMode')({ target, mode: 'off' }, ctxB);
-        await pause();
-        assert.ok((sharedStorage.get(`atlas.optOutFence.${key}`)?.fence || 0) >= 1, `${target} fence must be persisted independently`);
-        failLockWrites = true;
-        releaseClear();
-        const optInRes = await optInP;
-        await offP;
-        assert.equal(optInRes.ok, false);
-        assert.equal(optInRes.error, 'superseded_by_opt_out');
-        const live = await mock.handlers.get(handler)({ draft: 'live check', expectedCli: 'codex' }, ctxB);
-        assert.equal(live.ok, false);
-        assert.equal(live.error, 'cli_disabled');
-        assert.equal(dispatched, 0);
-      } finally {
-        await w1.stop();
-      }
-      const mock2 = makeMock();
-      const orig2 = mock2.orca.host.call.bind(mock2.orca.host);
-      mock2.orca.host.call = async (k, p) => (k === 'settings.get' ? { settings: { ...store } } : orig2(k, p));
-      const w2 = await startWorker(mock2.orca, {
-        detectCliFn: () => 'codex',
-        aiSuggestFn: async () => { dispatched++; return { ok: true, cli: 'codex', suggestions: [{ id: 'a', label: 'X', suffix: ' x.', isAi: true, isStarter: false, lang: 'en' }] }; },
-        aiPolishFn: async () => { dispatched++; return { ok: true, cli: 'codex', text: 'ok' }; },
-      });
-      try {
-        const boot2 = await mock2.handlers.get('atlas.bootstrap')({});
-        assert.equal(boot2.settings[key], 'off', `${target} restart must stay locked via optOutFences`);
-        const ask2 = await mock2.handlers.get(handler)({ draft: 'restart check', expectedCli: 'codex' }, ctxB);
-        assert.equal(ask2.ok, false);
-        assert.equal(ask2.error, 'cli_disabled');
-        assert.equal(dispatched, 0);
-      } finally {
-        await w2.stop();
-      }
-    }
-
-    // C15-P1-04: storage completely unavailable rejects opt-in without calling settings.set.
-    {
-      const caps = new Set(['workspace.readContext', 'workspace.list', 'settings.get', 'settings.set']);
-      const mock = createMockOrca({ settings: { language: 'en', [key]: 'off', [otherKey]: 'off' }, capabilities: caps });
-      mock.orca.storage = undefined;
-      let setCalls = 0;
-      const orig = mock.orca.host.call.bind(mock.orca.host);
-      mock.orca.host.call = async (k, p) => {
-        if (k === 'settings.set') { setCalls++; return { ok: true }; }
-        return orig(k, p);
-      };
-      const w = await startWorker(mock.orca, { detectCliFn: () => 'codex' });
-      try {
-        const res = await mock.handlers.get('atlas.setAiMode')({ target, mode: 'codex' }, ctxA);
-        assert.equal(res.ok, false, `${target} must fail closed when storage unavailable`);
-        assert.equal(res.error, 'storage_unavailable', `${target}`);
-        assert.equal(setCalls, 0, `${target} must not write settings without WAL storage`);
-      } finally {
-        await w.stop();
-      }
-    }
-
-    // C15-P1-05 (a): single external Off with delayed event read + concurrent AI read bumps epoch strictly +1.
-    {
-      const store = { language: 'en', [key]: 'claude', [otherKey]: 'off' };
-      const mock = createMockOrca({ settings: store });
-      let onChange = null;
-      let releaseDelayed = null;
-      let delayNext = false;
-      mock.orca.settings = { onDidChange(fn) { onChange = fn; return { dispose() {} }; } };
-      const orig = mock.orca.host.call.bind(mock.orca.host);
-      mock.orca.host.call = async (k, p) => {
-        if (k === 'settings.get' && delayNext) {
-          delayNext = false;
-          const snap = { ...store };
-          return new Promise((r) => { releaseDelayed = () => r({ settings: snap }); });
-        }
-        if (k === 'settings.get') return { settings: { ...store } };
-        if (k === 'settings.set') { store[p.key] = p.value; return { ok: true }; }
-        return orig(k, p);
-      };
-      const w = await startWorker(mock.orca, { detectCliFn: () => 'codex' });
-      try {
-        const boot = await mock.handlers.get('atlas.bootstrap')({});
-        store[key] = 'off';
-        delayNext = true;
-        onChange?.({ key });
-        await pause();
-        await mock.handlers.get(handler)({ draft: 'concurrent read', expectedCli: 'claude' }, ctxB);
-        releaseDelayed();
-        await pause();
-        const reEnable = await mock.handlers.get('atlas.setAiMode')({ target, mode: 'codex', expectedOffEpoch: boot.offEpoch[key] + 1 }, ctxA);
-        assert.equal(reEnable.ok, true, `${target} delayed event read + concurrent read must bump epoch only +1`);
-        assert.equal(reEnable.offEpoch[key], boot.offEpoch[key] + 1);
-      } finally {
-        await w.stop();
-      }
-    }
-
-    // C15-P1-05 (b): opt-in superseded by panel Off whose rollback triggers own Off echo bumps epoch strictly +1.
-    {
-      const store = { language: 'en', [key]: 'off', [otherKey]: 'off' };
-      const mock = createMockOrca({ settings: store });
-      let onChange = null;
-      let releaseCodex = null;
-      mock.orca.settings = { onDidChange(fn) { onChange = fn; return { dispose() {} }; } };
-      const orig = mock.orca.host.call.bind(mock.orca.host);
-      mock.orca.host.call = async (k, p) => {
-        if (k === 'settings.set' && p.key === key && p.value === 'codex') {
-          return new Promise((r) => { releaseCodex = () => { store[key] = 'codex'; r({ ok: true }); }; });
-        }
-        if (k === 'settings.set' && p.key === key && p.value === 'off') {
-          store[key] = 'off';
-          onChange?.({ key });
-          return { ok: true };
-        }
-        if (k === 'settings.get') return { settings: { ...store } };
-        return orig(k, p);
-      };
-      const w = await startWorker(mock.orca, { detectCliFn: () => 'codex' });
-      try {
-        const boot = await mock.handlers.get('atlas.bootstrap')({});
-        const optInP = mock.handlers.get('atlas.setAiMode')({ target, mode: 'codex' }, ctxA);
-        await pause();
-        const offP = mock.handlers.get('atlas.setAiMode')({ target, mode: 'off' }, ctxB);
-        releaseCodex();
-        const [, offRes] = await Promise.all([optInP, offP]);
-        await pause();
-        assert.equal(offRes.offEpoch[key], boot.offEpoch[key] + 1, `${target} rollback echo must not double-increment epoch`);
-      } finally {
-        await w.stop();
-      }
-    }
-
-    // C15-P1-05 (c): overlapping external enable reads (newer succeeds, older fails) still detect next external Off.
-    {
-      const store = { language: 'en', [key]: 'off', [otherKey]: 'off' };
-      const mock = createMockOrca({ settings: store });
-      let onChange = null;
-      let rejectOld = null;
-      let getCount = 0;
-      mock.orca.settings = { onDidChange(fn) { onChange = fn; return { dispose() {} }; } };
-      const orig = mock.orca.host.call.bind(mock.orca.host);
-      mock.orca.host.call = async (k, p) => {
-        if (k === 'settings.get') {
-          getCount++;
-          if (getCount === 2) {
-            return new Promise((_r, rej) => { rejectOld = () => rej(new Error('old_read_failed')); });
-          }
-          return { settings: { ...store } };
-        }
-        if (k === 'settings.set') { store[p.key] = p.value; return { ok: true }; }
-        return orig(k, p);
-      };
-      const w = await startWorker(mock.orca, { detectCliFn: () => 'codex' });
-      try {
-        const boot = await mock.handlers.get('atlas.bootstrap')({});
-        store[key] = 'claude';
-        onChange?.({ key }); // getCount === 2 (slow, will fail)
-        await pause();
-        onChange?.({ key }); // getCount === 3 (newer, succeeds immediately)
-        await pause();
-        rejectOld();
-        await pause();
-        store[key] = 'off';
-        onChange?.({ key });
-        await pause();
-        const stale = await mock.handlers.get('atlas.setAiMode')({ target, mode: 'codex', expectedOffEpoch: boot.offEpoch[key] }, ctxA);
-        assert.equal(stale.ok, false, `${target} stale opt-in must be rejected after overlapping enable reads + external Off`);
-        assert.equal(stale.error, 'superseded_by_opt_out');
-        assert.equal(stale.offEpoch[key], boot.offEpoch[key] + 1);
-      } finally {
-        await w.stop();
-      }
-    }
-
-    // C15-P1-06: zombie opt-in write landing after worker.stop() + restart bootstrap stays locked and masked.
-    {
-      const store = { language: 'en', [key]: 'off', [otherKey]: 'off' };
-      const sharedStorage = new Map();
-      let releaseZombie = null;
-      let dispatched = 0;
-      const makeMock = () => {
-        const m = createMockOrca({ settings: store });
-        m.orca.storage.get = async (k) => (sharedStorage.has(k) ? sharedStorage.get(k) : null);
-        m.orca.storage.set = async (k, v) => { sharedStorage.set(k, v); };
-        m.orca.storage.delete = async (k) => { sharedStorage.delete(k); };
-        return m;
-      };
-      const mock1 = makeMock();
-      const orig1 = mock1.orca.host.call.bind(mock1.orca.host);
-      mock1.orca.host.call = async (k, p) => {
-        if (k === 'settings.set' && p.key === key && p.value === 'codex') {
-          return new Promise((r) => { releaseZombie = () => { store[key] = 'codex'; r({ ok: true }); }; });
-        }
-        if (k === 'settings.get') return { settings: { ...store } };
-        return orig1(k, p);
-      };
-      const w1 = await startWorker(mock1.orca, { detectCliFn: () => 'codex' });
-      await mock1.handlers.get('atlas.bootstrap')({});
-      const optIn1 = mock1.handlers.get('atlas.setAiMode')({ target, mode: 'codex' }, ctxA);
-      await pause();
-      await w1.stop();
-      assert.equal((await optIn1).error, 'worker_stopped');
-
-      const mock2 = makeMock();
-      let onChange2 = null;
-      mock2.orca.settings = { onDidChange(fn) { onChange2 = fn; return { dispose() {} }; } };
-      const orig2 = mock2.orca.host.call.bind(mock2.orca.host);
-      mock2.orca.host.call = async (k, p) => (k === 'settings.get' ? { settings: { ...store } } : orig2(k, p));
-      const w2 = await startWorker(mock2.orca, {
-        detectCliFn: () => 'codex',
-        aiSuggestFn: async () => { dispatched++; return { ok: true, cli: 'codex', suggestions: [{ id: 'a', label: 'X', suffix: ' x.', isAi: true, isStarter: false, lang: 'en' }] }; },
-        aiPolishFn: async () => { dispatched++; return { ok: true, cli: 'codex', text: 'ok' }; },
-      });
-      try {
-        const boot2 = await mock2.handlers.get('atlas.bootstrap')({});
-        assert.equal(boot2.settings[key], 'off', `${target} passive bootstrap must preserve WAL lock`);
-        const postsBefore = mock2.posts.length;
-        releaseZombie();
-        onChange2?.({ key });
-        await pause();
-        assert.equal(
-          mock2.posts.slice(postsBefore).some((p) => p.event === 'atlas.settingsChanged' && p.payload?.settings?.[key] === 'codex'),
-          false,
-          `${target} restarted worker must not broadcast zombie codex`
-        );
-        const ask2 = await mock2.handlers.get(handler)({ draft: 'zombie write', expectedCli: 'codex' }, ctxB);
-        assert.equal(ask2.ok, false);
-        assert.equal(ask2.error, 'cli_disabled');
-        assert.equal(dispatched, 0);
-      } finally {
-        await w2.stop();
-      }
-    }
-
-    // C15-P2-02: external switch to claude while WAL clear is paused is never overwritten back to codex.
-    {
-      const store = { language: 'en', [key]: 'off', [otherKey]: 'off' };
-      const mock = createMockOrca({ settings: store });
-      let onChange = null;
-      let releaseClear = null;
-      mock.orca.settings = { onDidChange(fn) { onChange = fn; return { dispose() {} }; } };
-      mock.orca.storage.set = async (k, v) => {
-        if (k === `atlas.rollbackLock.${key}` && v?.locked === false && !releaseClear) {
-          return new Promise((r) => { releaseClear = () => { mock.storage.set(k, v); r(); }; });
-        }
-        mock.storage.set(k, v);
-      };
-      const orig = mock.orca.host.call.bind(mock.orca.host);
-      mock.orca.host.call = async (k, p) => {
-        if (k === 'settings.set') { store[p.key] = p.value; return { ok: true }; }
-        if (k === 'settings.get') return { settings: { ...store } };
-        return orig(k, p);
-      };
-      const w = await startWorker(mock.orca, { detectCliFn: () => 'claude' });
-      try {
-        await mock.handlers.get('atlas.bootstrap')({});
-        const optInP = mock.handlers.get('atlas.setAiMode')({ target, mode: 'codex' }, ctxA);
-        await pause();
-        assert.equal(typeof releaseClear, 'function');
-        store[key] = 'claude';
-        onChange?.({ key });
-        await pause();
-        releaseClear();
-        const res = await optInP;
-        assert.equal(res.ok, true);
-        assert.equal(res.settings[key], 'claude', `${target} must preserve newer claude setting after WAL clear`);
-        assert.equal(res[key], 'claude');
-      } finally {
-        await w.stop();
-      }
-    }
-
-    // C15-P2-03: WAL clear failure returns storage_write_failed and locks live worker to match restart.
-    {
-      const store = { language: 'en', [key]: 'off', [otherKey]: 'off' };
-      const sharedStorage = new Map();
-      let dispatched = 0;
-      const makeMock = () => {
-        const m = createMockOrca({ settings: store });
-        m.orca.storage.get = async (k) => (sharedStorage.has(k) ? sharedStorage.get(k) : null);
-        m.orca.storage.set = async (k, v) => {
-          if (k === `atlas.rollbackLock.${key}` && v?.locked === false) throw new Error('disk_full');
-          sharedStorage.set(k, v);
-        };
-        return m;
-      };
-      const mock = makeMock();
-      const orig = mock.orca.host.call.bind(mock.orca.host);
-      mock.orca.host.call = async (k, p) => {
-        if (k === 'settings.set') { store[p.key] = p.value; return { ok: true }; }
-        if (k === 'settings.get') return { settings: { ...store } };
-        return orig(k, p);
-      };
-      const w = await startWorker(mock.orca, {
-        detectCliFn: () => 'codex',
-        aiSuggestFn: async () => { dispatched++; return { ok: true, cli: 'codex', suggestions: [{ id: 'a', label: 'X', suffix: ' x.', isAi: true, isStarter: false, lang: 'en' }] }; },
-        aiPolishFn: async () => { dispatched++; return { ok: true, cli: 'codex', text: 'ok' }; },
-      });
-      try {
-        await mock.handlers.get('atlas.bootstrap')({});
-        const res = await mock.handlers.get('atlas.setAiMode')({ target, mode: 'codex' }, ctxA);
-        assert.equal(res.ok, false, `${target} WAL clear failure must not report ok:true`);
-        assert.equal(res.error, 'storage_write_failed');
-        const ask = await mock.handlers.get(handler)({ draft: 'after clear fail', expectedCli: 'codex' }, ctxB);
-        assert.equal(ask.ok, false);
-        assert.equal(ask.error, 'cli_disabled');
-        assert.equal(dispatched, 0);
-      } finally {
-        await w.stop();
-      }
-    }
-
-    // C15-P2-04: worker.stop() during hanging rollback lock write prevents any subsequent settings.set('off') call.
-    {
-      const store = { language: 'en', [key]: 'off', [otherKey]: 'off' };
-      const mock = createMockOrca({ settings: store });
-      let onChange = null;
-      let releaseAck = null;
-      let releaseLockWrite = null;
-      let rollbackSetCalls = 0;
-      let walCount = 0;
-      mock.orca.settings = { onDidChange(fn) { onChange = fn; return { dispose() {} }; } };
-      mock.orca.storage.set = async (k, v) => {
-        if (k === `atlas.rollbackLock.${key}`) {
-          walCount++;
-          if (walCount === 2) {
-            return new Promise((r) => { releaseLockWrite = () => { mock.storage.set(k, v); r(); }; });
-          }
-        }
-        mock.storage.set(k, v);
-      };
-      const orig = mock.orca.host.call.bind(mock.orca.host);
-      mock.orca.host.call = async (k, p) => {
-        if (k === 'settings.set' && p.key === key && p.value === 'codex') {
-          return new Promise((r) => { releaseAck = () => { store[key] = 'codex'; r({ ok: true }); }; });
-        }
-        if (k === 'settings.set' && p.key === key && p.value === 'off') {
-          rollbackSetCalls++;
-          return { ok: true };
-        }
-        if (k === 'settings.get') return { settings: { ...store } };
-        return orig(k, p);
-      };
-      const w = await startWorker(mock.orca, { detectCliFn: () => 'codex' });
-      await mock.handlers.get('atlas.bootstrap')({});
-      const optInP = mock.handlers.get('atlas.setAiMode')({ target, mode: 'codex' }, ctxA);
-      await pause();
-      store[key] = 'off';
-      onChange?.({ key });
-      await pause();
-      releaseAck();
-      await pause();
-      assert.equal(typeof releaseLockWrite, 'function', `${target} must hang on rollback lock write`);
-      await w.stop();
-      releaseLockWrite();
-      const res = await optInP;
-      assert.equal(res.error, 'worker_stopped');
-      assert.equal(rollbackSetCalls, 0, `${target} must not invoke settings.set('off') after stop()`);
-    }
-  }
-});
-
-test('Gate 6 Cycle 16: monotonic fences, holdOptOut fencing, failed-ACK cleanup, sticky inherited locks, partitioned peer keys, WAL-clear barriers, deferred broadcast flush, failed-Off echo, post retry, unavailable fail-closed, and top-level masking', async () => {
-  const pause = () => new Promise((r) => setImmediate(r));
-  const ctxA = { panel: { id: 'panel-A', surface: 'editor', contributionId: 'prompt-atlas' } };
-  const ctxB = { panel: { id: 'panel-B', surface: 'editor', contributionId: 'prompt-atlas' } };
-
-  for (const target of ['suggest', 'polish']) {
-    const key = target === 'suggest' ? 'aiSuggestCli' : 'aiPolishCli';
-    const otherTarget = target === 'suggest' ? 'polish' : 'suggest';
-    const otherKey = target === 'suggest' ? 'aiPolishCli' : 'aiSuggestCli';
-    const handler = target === 'suggest' ? 'atlas.aiSuggest' : 'atlas.aiPolish';
-    const lockK = `atlas.rollbackLock.${key}`;
-    const otherLockK = `atlas.rollbackLock.${otherKey}`;
-    const fenceK = `atlas.optOutFence.${key}`;
-
-    // C16-P1-01: out-of-order concurrent fence writes stay monotonic and next worker never reuses a committed fence.
-    {
-      const store = { language: 'en', [key]: 'off', [otherKey]: 'off' };
-      const shared = new Map();
-      let phase = 1;
-      let releaseClear1 = null;
-      let releaseFence1 = null;
-      let releaseClear2 = null;
-      let fenceWrites = 0;
-      let failLocks = false;
-      let dispatched = 0;
-      const makeMock = () => {
-        const m = createMockOrca({ settings: store });
-        m.orca.storage.get = async (k) => (shared.has(k) ? shared.get(k) : null);
-        m.orca.storage.set = async (k, v) => {
-          if (k === lockK && failLocks) throw new Error('disk_full');
-          if (k === lockK && v?.locked === false && phase === 1 && !releaseClear1) {
-            return new Promise((r) => { releaseClear1 = () => { shared.set(k, v); r(); }; });
-          }
-          if (k === lockK && v?.locked === false && phase === 2 && !releaseClear2) {
-            return new Promise((r) => { releaseClear2 = () => { shared.set(k, v); r(); }; });
-          }
-          if (k === fenceK) {
-            fenceWrites++;
-            if (fenceWrites === 1) {
-              return new Promise((r) => { releaseFence1 = () => { shared.set(k, v); r(); }; });
-            }
-          }
-          shared.set(k, v);
-        };
-        return m;
-      };
-      const m1 = makeMock();
-      const o1 = m1.orca.host.call.bind(m1.orca.host);
-      m1.orca.host.call = async (k, p) => {
-        if (k === 'settings.set') { store[p.key] = p.value; return { ok: true }; }
-        if (k === 'settings.get') return { settings: { ...store } };
-        return o1(k, p);
-      };
-      const w1 = await startWorker(m1.orca, { detectCliFn: () => 'codex' });
-      try {
-        await m1.handlers.get('atlas.bootstrap')({});
-        const opt1 = m1.handlers.get('atlas.setAiMode')({ target, mode: 'codex' }, ctxA);
-        await pause();
-        const off1 = m1.handlers.get('atlas.setAiMode')({ target, mode: 'off' }, ctxB);
-        const off2 = m1.handlers.get('atlas.setAiMode')({ target, mode: 'off' }, ctxB);
-        await pause();
-        releaseFence1();
-        releaseClear1();
-        await Promise.all([opt1, off1, off2]);
-        assert.ok((shared.get(fenceK)?.fence || 0) >= 2, `${target} serialized fences must end at >= 2`);
-      } finally {
-        await w1.stop();
-      }
-      phase = 2;
-      const m2 = makeMock();
-      const o2 = m2.orca.host.call.bind(m2.orca.host);
-      m2.orca.host.call = async (k, p) => {
-        if (k === 'settings.set' && p.key === key && p.value === 'off') return { ok: false };
-        if (k === 'settings.set') { store[p.key] = p.value; return { ok: true }; }
-        if (k === 'settings.get') return { settings: { ...store } };
-        return o2(k, p);
-      };
-      const w2 = await startWorker(m2.orca, { detectCliFn: () => 'codex' });
-      try {
-        await m2.handlers.get('atlas.bootstrap')({});
-        const opt2 = m2.handlers.get('atlas.setAiMode')({ target, mode: 'codex' }, ctxA);
-        await pause();
-        const off3 = m2.handlers.get('atlas.setAiMode')({ target, mode: 'off' }, ctxB);
-        await pause();
-        assert.ok((shared.get(fenceK)?.fence || 0) >= 3, `${target} restarted Off must exceed committed fence 2`);
-        failLocks = true;
-        releaseClear2();
-        await Promise.all([opt2, off3]);
-      } finally {
-        await w2.stop();
-      }
-      const m3 = makeMock();
-      const o3 = m3.orca.host.call.bind(m3.orca.host);
-      m3.orca.host.call = async (k, p) => (k === 'settings.get' ? { settings: { ...store } } : o3(k, p));
-      const w3 = await startWorker(m3.orca, {
-        detectCliFn: () => 'codex',
-        aiSuggestFn: async () => { dispatched++; return { ok: true, cli: 'codex', suggestions: [{ id: 'a', label: 'X', suffix: ' x.', isAi: true, isStarter: false, lang: 'en' }] }; },
-        aiPolishFn: async () => { dispatched++; return { ok: true, cli: 'codex', text: 'ok' }; },
-      });
-      try {
-        const boot3 = await m3.handlers.get('atlas.bootstrap')({});
-        assert.equal(boot3.settings[key], 'off');
-        assert.equal((await m3.handlers.get(handler)({ draft: 'fenced', expectedCli: 'codex' }, ctxB)).error, 'cli_disabled');
-        assert.equal(dispatched, 0);
-      } finally {
-        await w3.stop();
-      }
-    }
-
-    // C16-P1-02: atlas.holdOptOut during paused WAL clear persists durable fence so restart stays locked.
-    {
-      const store = { language: 'en', [key]: 'off', [otherKey]: 'off' };
-      const shared = new Map();
-      let releaseClear = null;
-      let failLocks = false;
-      let dispatched = 0;
-      const makeMock = () => {
-        const m = createMockOrca({ settings: store });
-        m.orca.storage.get = async (k) => (shared.has(k) ? shared.get(k) : null);
-        m.orca.storage.set = async (k, v) => {
-          if (k === lockK && failLocks) throw new Error('disk_full');
-          if (k === lockK && v?.locked === false && !releaseClear) {
-            return new Promise((r) => { releaseClear = () => { shared.set(k, v); r(); }; });
-          }
-          shared.set(k, v);
-        };
-        return m;
-      };
-      const m1 = makeMock();
-      const o1 = m1.orca.host.call.bind(m1.orca.host);
-      m1.orca.host.call = async (k, p) => {
-        if (k === 'settings.set' && p.key === key && p.value === 'off') return { ok: false };
-        if (k === 'settings.set') { store[p.key] = p.value; return { ok: true }; }
-        if (k === 'settings.get') return { settings: { ...store } };
-        return o1(k, p);
-      };
-      const w1 = await startWorker(m1.orca, { detectCliFn: () => 'codex' });
-      try {
-        await m1.handlers.get('atlas.bootstrap')({});
-        const optP = m1.handlers.get('atlas.setAiMode')({ target, mode: 'codex' }, ctxA);
-        await pause();
-        assert.equal((await m1.handlers.get('atlas.holdOptOut')({ target, holdId: `h-${target}` }, ctxB)).ok, true);
-        await pause();
-        assert.ok((shared.get(fenceK)?.fence || 0) >= 1, `${target} holdOptOut must write durable fence`);
-        failLocks = true;
-        releaseClear();
-        const optRes = await optP;
-        const offRes = await m1.handlers.get('atlas.setAiMode')({ target, mode: 'off', holdId: `h-${target}` }, ctxB);
-        assert.equal(optRes.error, 'superseded_by_opt_out');
-        assert.equal(offRes.error, 'settings_write_failed');
-      } finally {
-        await w1.stop();
-      }
-      const m2 = makeMock();
-      const o2 = m2.orca.host.call.bind(m2.orca.host);
-      m2.orca.host.call = async (k, p) => (k === 'settings.get' ? { settings: { ...store } } : o2(k, p));
-      const w2 = await startWorker(m2.orca, {
-        detectCliFn: () => 'codex',
-        aiSuggestFn: async () => { dispatched++; return { ok: true, cli: 'codex', suggestions: [{ id: 'a', label: 'X', suffix: ' x.', isAi: true, isStarter: false, lang: 'en' }] }; },
-        aiPolishFn: async () => { dispatched++; return { ok: true, cli: 'codex', text: 'ok' }; },
-      });
-      try {
-        assert.equal((await m2.handlers.get('atlas.bootstrap')({})).settings[key], 'off');
-        assert.equal((await m2.handlers.get(handler)({ draft: 'after hold', expectedCli: 'codex' }, ctxB)).error, 'cli_disabled');
-        assert.equal(dispatched, 0);
-      } finally {
-        await w2.stop();
-      }
-    }
-
-    // C16-P1-03 (a): paused failed-ACK cleanup sees external Off + delayed codex visibility and rolls back with zero dispatch.
-    {
-      const store = { language: 'en', [key]: 'off', [otherKey]: 'off' };
-      const mock = createMockOrca({ settings: store });
-      let onChange = null;
-      let releaseCleanup = null;
-      let dispatched = 0;
-      mock.orca.settings = { onDidChange(fn) { onChange = fn; return { dispose() {} }; } };
-      mock.orca.storage.set = async (k, v) => {
-        if (k === lockK && v?.locked === false && !releaseCleanup) {
-          return new Promise((r) => { releaseCleanup = () => { mock.storage.set(k, v); r(); }; });
-        }
-        mock.storage.set(k, v);
-      };
-      const orig = mock.orca.host.call.bind(mock.orca.host);
-      mock.orca.host.call = async (k, p) => {
-        if (k === 'settings.set' && p.key === key && p.value === 'codex') return { ok: false };
-        if (k === 'settings.set') { store[p.key] = p.value; return { ok: true }; }
-        if (k === 'settings.get') return { settings: { ...store } };
-        return orig(k, p);
-      };
-      const w = await startWorker(mock.orca, {
-        detectCliFn: () => 'codex',
-        aiSuggestFn: async () => { dispatched++; return { ok: true, cli: 'codex', suggestions: [{ id: 'a', label: 'X', suffix: ' x.', isAi: true, isStarter: false, lang: 'en' }] }; },
-        aiPolishFn: async () => { dispatched++; return { ok: true, cli: 'codex', text: 'ok' }; },
-      });
-      try {
-        await mock.handlers.get('atlas.bootstrap')({});
-        const postsBefore = mock.posts.length;
-        const optP = mock.handlers.get('atlas.setAiMode')({ target, mode: 'codex' }, ctxA);
-        await pause();
-        assert.equal(typeof releaseCleanup, 'function', `${target} must pause at failed-ACK cleanup`);
-        store[key] = 'off';
-        onChange?.({ key });
-        await pause();
-        store[key] = 'codex';
-        onChange?.({ key });
-        await pause();
-        releaseCleanup();
-        const res = await optP;
-        assert.equal(res.error, 'superseded_by_opt_out');
-        assert.equal(store[key], 'off');
-        assert.equal(
-          mock.posts.slice(postsBefore).some((p) => p.event === 'atlas.settingsChanged' && p.payload?.settings?.[key] === 'codex'),
-          false
-        );
-        assert.equal((await mock.handlers.get(handler)({ draft: 'blocked', expectedCli: 'codex' }, ctxB)).error, 'cli_disabled');
-        assert.equal(dispatched, 0);
-      } finally {
-        await w.stop();
-      }
-    }
-
-    // C16-P1-03 (b): failed external Off read + codex echo + negative ACK keeps key locked.
-    {
-      const store = { language: 'en', [key]: 'off', [otherKey]: 'off' };
-      const mock = createMockOrca({ settings: store });
-      let onChange = null;
-      let rejectAck = null;
-      let failNextGet = false;
-      let dispatched = 0;
-      mock.orca.settings = { onDidChange(fn) { onChange = fn; return { dispose() {} }; } };
-      const orig = mock.orca.host.call.bind(mock.orca.host);
-      mock.orca.host.call = async (k, p) => {
-        if (k === 'settings.set' && p.key === key && p.value === 'codex') {
-          return new Promise((_r, rej) => { rejectAck = () => rej(new Error('neg_ack')); });
-        }
-        if (k === 'settings.set') { store[p.key] = p.value; return { ok: true }; }
-        if (k === 'settings.get') {
-          if (failNextGet) { failNextGet = false; return { ok: false }; }
-          return { settings: { ...store } };
-        }
-        return orig(k, p);
-      };
-      const w = await startWorker(mock.orca, {
-        detectCliFn: () => 'codex',
-        aiSuggestFn: async () => { dispatched++; return { ok: true, cli: 'codex', suggestions: [{ id: 'a', label: 'X', suffix: ' x.', isAi: true, isStarter: false, lang: 'en' }] }; },
-        aiPolishFn: async () => { dispatched++; return { ok: true, cli: 'codex', text: 'ok' }; },
-      });
-      try {
-        await mock.handlers.get('atlas.bootstrap')({});
-        const optP = mock.handlers.get('atlas.setAiMode')({ target, mode: 'codex' }, ctxA);
-        await pause();
-        failNextGet = true;
-        onChange?.({ key });
-        await pause();
-        store[key] = 'codex';
-        onChange?.({ key });
-        await pause();
-        rejectAck();
-        const res = await optP;
-        assert.equal(res.error, 'superseded_by_opt_out');
-        assert.equal(store[key], 'off');
-        assert.equal((await mock.handlers.get(handler)({ draft: 'blocked', expectedCli: 'codex' }, ctxB)).error, 'cli_disabled');
-        assert.equal(dispatched, 0);
-      } finally {
-        await w.stop();
-      }
-    }
-
-    // C16-P1-04 (a) + (b): explicit Off on restarted worker keeps inherited zombie lock sticky; delayed peer clear never touches other key.
-    {
-      const store = { language: 'en', [key]: 'off', [otherKey]: 'off' };
-      const shared = new Map();
-      let releaseZombie = null;
-      let dispatched = 0;
-      const makeMock = () => {
-        const m = createMockOrca({ settings: store });
-        m.orca.storage.get = async (k) => (shared.has(k) ? shared.get(k) : null);
-        m.orca.storage.set = async (k, v) => { shared.set(k, v); };
-        return m;
-      };
-      const m1 = makeMock();
-      const o1 = m1.orca.host.call.bind(m1.orca.host);
-      m1.orca.host.call = async (k, p) => {
-        if (k === 'settings.set' && p.key === key && p.value === 'codex') {
-          return new Promise((r) => { releaseZombie = () => { store[key] = 'codex'; r({ ok: true }); }; });
-        }
-        if (k === 'settings.get') return { settings: { ...store } };
-        return o1(k, p);
-      };
-      const w1 = await startWorker(m1.orca, { detectCliFn: () => 'codex' });
-      await m1.handlers.get('atlas.bootstrap')({});
-      const zP = m1.handlers.get('atlas.setAiMode')({ target, mode: 'codex' }, ctxA);
-      await pause();
-      await w1.stop();
-      assert.equal((await zP).error, 'worker_stopped');
-
-      const m2 = makeMock();
-      let onChange2 = null;
-      m2.orca.settings = { onDidChange(fn) { onChange2 = fn; return { dispose() {} }; } };
-      const o2 = m2.orca.host.call.bind(m2.orca.host);
-      m2.orca.host.call = async (k, p) => {
-        if (k === 'settings.set') { store[p.key] = p.value; return { ok: true }; }
-        if (k === 'settings.get') return { settings: { ...store } };
-        return o2(k, p);
-      };
-      const w2 = await startWorker(m2.orca, {
-        detectCliFn: () => 'codex',
-        aiSuggestFn: async () => { dispatched++; return { ok: true, cli: 'codex', suggestions: [{ id: 'a', label: 'X', suffix: ' x.', isAi: true, isStarter: false, lang: 'en' }] }; },
-        aiPolishFn: async () => { dispatched++; return { ok: true, cli: 'codex', text: 'ok' }; },
-      });
-      try {
-        assert.equal((await m2.handlers.get('atlas.bootstrap')({})).settings[key], 'off');
-        // Explicit Off on worker B must keep inherited lock sticky against zombie opt-in from worker A.
-        assert.equal((await m2.handlers.get('atlas.setAiMode')({ target, mode: 'off' }, ctxB)).ok, true);
-        assert.equal(shared.get(lockK)?.locked, true);
-        releaseZombie();
-        onChange2?.({ key });
-        await pause();
-        assert.equal((await m2.handlers.get(handler)({ draft: 'zombie blocked', expectedCli: 'codex' }, ctxB)).error, 'cli_disabled');
-        assert.equal(dispatched, 0);
-        // Peer-key lock storage is strictly partitioned.
-        shared.set(otherLockK, { locked: false, committedFence: 0 });
-        assert.equal(shared.get(lockK)?.locked, true);
-      } finally {
-        await w2.stop();
-      }
-    }
-
-    // C16-P1-05: paused WAL clear blocks AI dispatch and authoritative codex broadcasts until clear succeeds.
-    {
-      const store = { language: 'en', [key]: 'off', [otherKey]: 'off' };
-      const mock = createMockOrca({ settings: store });
-      let rejectClear = null;
-      let dispatched = 0;
-      mock.orca.storage.set = async (k, v) => {
-        if (k === lockK && v?.locked === false) {
-          return new Promise((_r, rej) => { rejectClear = () => rej(new Error('disk_full')); });
-        }
-        mock.storage.set(k, v);
-      };
-      const orig = mock.orca.host.call.bind(mock.orca.host);
-      mock.orca.host.call = async (k, p) => {
-        if (k === 'settings.set') { store[p.key] = p.value; return { ok: true }; }
-        if (k === 'settings.get') return { settings: { ...store } };
-        return orig(k, p);
-      };
-      const w = await startWorker(mock.orca, {
-        detectCliFn: () => 'codex',
-        aiSuggestFn: async () => { dispatched++; return { ok: true, cli: 'codex', suggestions: [{ id: 'a', label: 'X', suffix: ' x.', isAi: true, isStarter: false, lang: 'en' }] }; },
-        aiPolishFn: async () => { dispatched++; return { ok: true, cli: 'codex', text: 'ok' }; },
-      });
-      try {
-        await mock.handlers.get('atlas.bootstrap')({});
-        const postsBefore = mock.posts.length;
-        const optP = mock.handlers.get('atlas.setAiMode')({ target, mode: 'codex' }, ctxA);
-        await pause();
-        const mid = await mock.handlers.get(handler)({ draft: 'during clear', expectedCli: 'codex' }, ctxB);
-        assert.equal(mid.error, 'cli_disabled');
-        assert.equal(dispatched, 0);
-        assert.equal(
-          mock.posts.slice(postsBefore).some((p) => p.event === 'atlas.settingsChanged' && p.payload?.settings?.[key] === 'codex'),
-          false
-        );
-        rejectClear();
-        assert.equal((await optP).error, 'storage_write_failed');
-        assert.equal(dispatched, 0);
-      } finally {
-        await w.stop();
-      }
-    }
-
-    // C16-P2-02: older failing external enable read flushes deferred broadcast from newer successful enable read.
-    {
-      const store = { language: 'en', [key]: 'off', [otherKey]: 'off' };
-      const mock = createMockOrca({ settings: store });
-      let onChange = null;
-      let rejectOld = null;
-      let getCount = 0;
-      mock.orca.settings = { onDidChange(fn) { onChange = fn; return { dispose() {} }; } };
-      const orig = mock.orca.host.call.bind(mock.orca.host);
-      mock.orca.host.call = async (k, p) => {
-        if (k === 'settings.get') {
-          getCount++;
-          if (getCount === 2) {
-            return new Promise((_r, rej) => { rejectOld = () => rej(new Error('old_err')); });
-          }
-          return { settings: { ...store } };
-        }
-        return orig(k, p);
-      };
-      const w = await startWorker(mock.orca, { detectCliFn: () => 'claude' });
-      try {
-        await mock.handlers.get('atlas.bootstrap')({});
-        const postsBefore = mock.posts.length;
-        store[key] = 'claude';
-        onChange?.({ key }); // slow, will fail
-        await pause();
-        onChange?.({ key }); // newer, succeeds
-        await pause();
-        rejectOld();
-        await pause();
-        assert.equal(
-          mock.posts.slice(postsBefore).some((p) => p.event === 'atlas.settingsChanged' && p.payload?.settings?.[key] === 'claude'),
-          true,
-          `${target} deferred enable broadcast must flush once older failing read exits`
-        );
-      } finally {
-        await w.stop();
-      }
-    }
-
-    // C16-P2-03: failed Off ACK after host applied Off + delayed echo keeps epoch at +1 (never +2).
-    {
-      const store = { language: 'en', [key]: 'claude', [otherKey]: 'off' };
-      const mock = createMockOrca({ settings: store });
-      let onChange = null;
-      mock.orca.settings = { onDidChange(fn) { onChange = fn; return { dispose() {} }; } };
-      const orig = mock.orca.host.call.bind(mock.orca.host);
-      mock.orca.host.call = async (k, p) => {
-        if (k === 'settings.set' && p.key === key && p.value === 'off') {
-          store[key] = 'off';
-          return { ok: false };
-        }
-        if (k === 'settings.set') { store[p.key] = p.value; return { ok: true }; }
-        if (k === 'settings.get') return { settings: { ...store } };
-        return orig(k, p);
-      };
-      const w = await startWorker(mock.orca, { detectCliFn: () => 'codex' });
-      try {
-        const boot = await mock.handlers.get('atlas.bootstrap')({});
-        const failedOff = await mock.handlers.get('atlas.setAiMode')({ target, mode: 'off' }, ctxA);
-        assert.equal(failedOff.error, 'settings_write_failed');
-        assert.equal(failedOff.offEpoch[key], boot.offEpoch[key] + 1);
-        onChange?.({ key });
-        await pause();
-        const reEnable = await mock.handlers.get('atlas.setAiMode')({ target, mode: 'codex', expectedOffEpoch: boot.offEpoch[key] + 1 }, ctxB);
-        assert.equal(reEnable.ok, true, `${target} delayed echo of failed Off ACK must not double-increment epoch`);
-        assert.equal(reEnable.offEpoch[key], boot.offEpoch[key] + 1);
-      } finally {
-        await w.stop();
-      }
-    }
-
-    // C16-P2-04: one-time throwing panels.post does not commit lastBroadcastSig, so retry delivers Off.
-    {
-      const store = { language: 'en', [key]: 'claude', [otherKey]: 'off' };
-      const mock = createMockOrca({ settings: store });
-      let threwOnce = false;
-      const delivered = [];
-      mock.orca.panels.post = (ev, payload) => {
-        if (ev === 'atlas.settingsChanged' && payload?.settings?.[key] === 'off' && !threwOnce) {
-          threwOnce = true;
-          throw new Error('post_transient_fail');
-        }
-        delivered.push({ ev, payload });
-      };
-      const orig = mock.orca.host.call.bind(mock.orca.host);
-      mock.orca.host.call = async (k, p) => {
-        if (k === 'settings.set') { store[p.key] = p.value; return { ok: true }; }
-        if (k === 'settings.get') return { settings: { ...store } };
-        return orig(k, p);
-      };
-      const w = await startWorker(mock.orca, { detectCliFn: () => 'claude' });
-      try {
-        await mock.handlers.get('atlas.bootstrap')({});
-        const offRes = await mock.handlers.get('atlas.setAiMode')({ target, mode: 'off' }, ctxA);
-        assert.equal(offRes.ok, true);
-        await pause();
-        assert.equal(threwOnce, true);
-        assert.equal(
-          delivered.some((p) => p.ev === 'atlas.settingsChanged' && p.payload?.settings?.[key] === 'off'),
-          true,
-          `${target} broadcast retry must succeed after one-time panels.post throw`
-        );
-      } finally {
-        await w.stop();
-      }
-    }
-
-    // Extra notes (a) storage unavailable fails closed on existing codex; (b) peer update masks locked key at top-level.
-    {
-      const caps = new Set(['workspace.readContext', 'workspace.list', 'settings.get', 'settings.set']);
-      const mock = createMockOrca({ settings: { language: 'en', [key]: 'codex', [otherKey]: 'off' }, capabilities: caps });
-      mock.orca.storage = undefined;
-      let dispatched = 0;
-      const w = await startWorker(mock.orca, {
-        detectCliFn: () => 'codex',
-        aiSuggestFn: async () => { dispatched++; return { ok: true, cli: 'codex', suggestions: [{ id: 'a', label: 'X', suffix: ' x.', isAi: true, isStarter: false, lang: 'en' }] }; },
-        aiPolishFn: async () => { dispatched++; return { ok: true, cli: 'codex', text: 'ok' }; },
-      });
-      try {
-        const boot = await mock.handlers.get('atlas.bootstrap')({});
-        assert.equal(boot.settings[key], 'off', `${target} unavailable storage must mask existing codex`);
-        assert.equal((await mock.handlers.get(handler)({ draft: 'no storage', expectedCli: 'codex' }, ctxA)).error, 'cli_disabled');
-        assert.equal(dispatched, 0);
-      } finally {
-        await w.stop();
-      }
-    }
-    {
-      const store = { language: 'en', [key]: 'codex', [otherKey]: 'off' };
-      const mock = createMockOrca({ settings: store });
-      mock.storage.set(lockK, { locked: true, committedFence: 0 });
-      const orig = mock.orca.host.call.bind(mock.orca.host);
-      mock.orca.host.call = async (k, p) => {
-        if (k === 'settings.set') { store[p.key] = p.value; return { ok: true }; }
-        if (k === 'settings.get') return { settings: { ...store } };
-        return orig(k, p);
-      };
-      const w = await startWorker(mock.orca, { detectCliFn: () => 'codex' });
-      try {
-        await mock.handlers.get('atlas.bootstrap')({});
-        const peerRes = await mock.handlers.get('atlas.setAiMode')({ target: otherTarget, mode: 'codex' }, ctxA);
-        assert.equal(peerRes.ok, true);
-        assert.equal(peerRes[key], 'off', `${target} locked key must be masked at top-level response`);
-        assert.equal(peerRes.settings[key], 'off');
-      } finally {
-        await w.stop();
-      }
-    }
   }
 });

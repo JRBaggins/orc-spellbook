@@ -274,9 +274,30 @@ test('writing scenario omits git-worktree boilerplate, buildLineDiff handles reo
   assert.equal(detectScenario(ZH_SAMPLES.zhWriteCodeOptWeekly), 'general');
   assert.equal(detectScenario(ZH_SAMPLES.zhWriteCodeOptWeeklyFlow), 'general');
   assert.equal(detectScenario(ZH_SAMPLES.zhWritePythonScriptOptGuide), 'writing');
-  for (const style of OPTIMIZATION_STYLES) {
-    const guideOpt = optimizePrompt(ZH_SAMPLES.zhWritePythonScriptOptGuide, { style: style.id, lang: 'zh-CN' });
-    assert.equal(guideOpt.optimizedText.includes(ZH_SAMPLES.dirtyWorktree), false, `${style.id} leaked worktree rule into optimization guide`);
+  for (const writingZh of [
+    ZH_SAMPLES.zhWritePythonScriptOptGuide,
+    ZH_SAMPLES.zhPleaseWriteCodeOptGuide,
+    ZH_SAMPLES.zhWritePlainPythonScriptOptGuide,
+    ZH_SAMPLES.zhWriteCodeOptAnalysisReport,
+    ZH_SAMPLES.zhComposeCodeOptSummary,
+    ZH_SAMPLES.zhWriteCodeOptRetroReport,
+    ZH_SAMPLES.zhWriteCodeOptTutorial,
+    ZH_SAMPLES.zhWriteCodeOptReportForSummary,
+    ZH_SAMPLES.zhWriteCodeOptGuideForNewbies,
+  ]) {
+    assert.equal(detectScenario(writingZh), 'writing', `expected writing scenario for: ${writingZh}`);
+    for (const style of OPTIMIZATION_STYLES) {
+      const guideOpt = optimizePrompt(writingZh, { style: style.id, lang: 'zh-CN' });
+      assert.equal(guideOpt.optimizedText.includes(ZH_SAMPLES.dirtyWorktree), false, `${style.id} leaked worktree rule into: ${writingZh}`);
+    }
+  }
+  for (const engZh of [
+    ZH_SAMPLES.zhWriteToolGenCodeOptReport,
+    ZH_SAMPLES.zhWriteCodeToGenAnalysisReport,
+    ZH_SAMPLES.zhWriteFnSummarizeArticle,
+    ZH_SAMPLES.zhWriteCodeOptApiPerfWeekly,
+  ]) {
+    assert.equal(detectScenario(engZh), 'general', `expected general engineering scenario for: ${engZh}`);
   }
   assert.equal(detectScenario('Write an email-sending service'), 'general');
   assert.equal(detectScenario('Write an email-parser'), 'general');

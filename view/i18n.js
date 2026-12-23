@@ -45,16 +45,8 @@ export const UI_STRINGS = {
       if (mode === 'codex') return 'AI: Codex';
       return 'AI: Off';
     },
-    aiModeOption: (mode) => {
-      if (mode === 'claude') return 'AI: Claude';
-      if (mode === 'codex') return 'AI: Codex';
-      return 'AI: Off';
-    },
-    aiModeSelectLabel: 'Live Tab AI suggestion CLI',
-    aiModeToggleTitle: 'Explicitly opt in to live Tab AI suggestions (sends draft + up to 4 built-in pattern titles; independent of Deep Polish CLI)',
-    aiModeChanged: (label) => `Switched composer mode to ${label}`,
-    aiEnableDetected: (cli) => `Enable ${cli === 'codex' ? 'Codex' : 'Claude'}`,
-    aiEnableDetectedTitle: (cli) => `Opt in to ${cli === 'codex' ? 'Codex' : 'Claude'} CLI for live Tab suggestions (sends draft + up to 4 built-in pattern titles)`,
+    aiSuggestOffHint: 'Configure Optional live Tab AI suggestions CLI in Settings → Prompt Atlas (independent of Deep Polish CLI).',
+    aiSuggestActiveHint: (cli) => `Live Tab AI suggestions active via ${cli} (read-only). Change or disable in Settings → Prompt Atlas.`,
     ghostCycle: 'Alt+]',
     ghostCycleTitle: 'Cycle suggestions (Alt+])',
     ghostDismiss: 'Esc',
@@ -177,9 +169,6 @@ export const UI_STRINGS = {
     errCapacity: 'Custom prompt capacity limit reached (500).',
     errStorageRead: 'Storage read failed — mutation aborted to protect your data.',
     errStorageWrite: 'Storage write failed — no changes were reported saved.',
-    errSettingsWriteFailed: 'Could not save AI mode setting — reverted to previous selection.',
-    errSettingsUnavailable: 'Settings write API unavailable — AI mode was not changed.',
-    errSupersededByOptOut: 'AI opt-out took precedence; keeping AI off.',
     errTargetKindUnverified: 'Could not verify whether this target is an agent or shell. Please refresh and try again.',
     errPackChangedRetry: 'External prompt pack kept changing during reload. Kept previous list — please retry.',
     errProviderMismatch: 'Selected AI provider changed in another window or Settings — synced to latest setting.',
@@ -288,16 +277,8 @@ export const UI_STRINGS = {
       if (mode === 'codex') return 'AI：Codex';
       return 'AI：关闭';
     },
-    aiModeOption: (mode) => {
-      if (mode === 'claude') return 'AI：Claude';
-      if (mode === 'codex') return 'AI：Codex';
-      return 'AI：关闭';
-    },
-    aiModeSelectLabel: '实时 Tab AI 联想 CLI',
-    aiModeToggleTitle: '显式开启输入时的实时 AI 联想（发送草稿及最多 4 条内置范式标题，与深度润色 CLI 独立）',
-    aiModeChanged: (label) => `已切换撰写引擎为 ${label}`,
-    aiEnableDetected: (cli) => `启用 ${cli === 'codex' ? 'Codex' : 'Claude'}`,
-    aiEnableDetectedTitle: (cli) => `点击启用本地 ${cli === 'codex' ? 'Codex' : 'Claude'} CLI 实时 Tab 联想（将发送草稿及最多 4 条内置范式标题）`,
+    aiSuggestOffHint: '请在 设置 → Prompt Atlas → Optional live Tab AI suggestions CLI 中开启实时 Tab AI 联想（与深度润色 CLI 独立）。',
+    aiSuggestActiveHint: (cli) => `已启用 ${cli} 实时 Tab AI 联想（只读）。可在 设置 → Prompt Atlas 中切换或关闭。`,
     ghostCycle: 'Alt+]',
     ghostCycleTitle: '切换候选建议 (Alt+])',
     ghostDismiss: 'Esc',
@@ -420,9 +401,6 @@ export const UI_STRINGS = {
     errCapacity: '已达自定义提示词容量上限（500 条）。',
     errStorageRead: '读取存储失败，已中止变更以防覆盖旧数据。',
     errStorageWrite: '写入存储失败，未保存任何更改。',
-    errSettingsWriteFailed: '无法保存 AI 模式设置，已恢复原选项。',
-    errSettingsUnavailable: '当前环境不支持写入设置，AI 模式未变更。',
-    errSupersededByOptOut: '已优先响应关闭请求，AI 保持关闭。',
     errTargetKindUnverified: '无法确认目标终端当前是 Agent 还是 Shell，请刷新后重试。',
     errPackChangedRetry: '外部词包在刷新期间持续变动，已保留原列表，请稍后重试。',
     errProviderMismatch: 'AI 引擎已在其他窗口或设置页变更，已同步为最新配置。',
