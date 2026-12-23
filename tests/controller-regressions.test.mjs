@@ -944,7 +944,7 @@ test('Gate 6 Cycle 3 UI: pending Off blocks sends, delayed bootstrap cannot reve
     mode: 'tab',
     handler: async (name, input) => {
       if (name === 'atlas.bootstrap') return bootPromise;
-      if (name === 'atlas.setAiMode') return new Promise((r) => { releaseOff = () => r({ ok: true, aiSuggestCli: 'off', aiPolishCli: 'off', settings: { language: 'en', theme: 'auto', defaultStyle: 'claude-xml', pasteMode: 'auto', aiSuggestCli: 'off', aiPolishCli: 'off' }, settingsGen: 2 }); });
+      if (name === 'atlas.setAiMode') return new Promise((r) => { releaseOff = () => r({ ok: true, aiSuggestCli: 'off', aiPolishCli: 'off', settings: { language: 'en', theme: 'auto', defaultStyle: 'claude-xml', pasteMode: 'auto', aiSuggestCli: 'off', aiPolishCli: 'off' }, settingsGen: 4 }); });
       if (name === 'atlas.aiSuggest') {
         suggestCalls.push(input);
         return { ok: true, cli: 'claude', suggestions: [{ id: 'ai-0', label: 'AI Tip', suffix: ' OLD_AI_TIP.', isAi: true, isStarter: false, lang: 'en' }] };
@@ -1026,8 +1026,12 @@ test('Gate 6 Cycle 3 UI: pending Off blocks sends, delayed bootstrap cannot reve
     assert.equal(suggestCalls.length, 1, 'pending Off must block new provider sends');
     releaseOff();
     await ctx.flush();
+    await new Promise((r) => realSetTimeout(r, 620));
+    await ctx.flush();
+    assert.equal(ctx.document.getElementById('ai-mode-select').value, 'off');
+    assert.equal(suggestCalls.length, 1, 'completed Off must not fire post-write suggest');
 
-    // P2 #7: null workspace disables + Terminal and prevents IPC createTerminal calls.
+    // P2 #7: null workspace disables + Terminal, prevents IPC createTerminal calls, and Push toast omits + Terminal action.
     ctx.emitPlugin('atlas.targetsChanged', { workspace: null, targets: [], seq: 3 });
     const createBtn = ctx.document.querySelector('[data-action="create-terminal"]');
     assert.ok(createBtn);
@@ -1035,6 +1039,100 @@ test('Gate 6 Cycle 3 UI: pending Off blocks sends, delayed bootstrap cannot reve
     createBtn.click();
     await ctx.flush();
     assert.equal(createCalls.length, 0);
+    ctx.click('[data-action="push-draft"]');
+    await ctx.flush();
+    assert.equal(ctx.document.getElementById('toast-action-btn'), null);
+  } finally {
+    ctx.cleanup();
+  }
+});
+
+test('Gate 6 Cycle 4 UI: failed/equal bootstrap cannot revert settingsGen, mismatch clears old AI ghost in Library, and changing aiSuggestCli preserves completed Deep Polish', async () => {
+  const realSetTimeout = globalThis.setTimeout;
+  let releaseBoot;
+  const bootPromise = new Promise((r) => { releaseBoot = r; });
+  const ctx = await mountController({
+    mode: 'tab',
+    handler: async (name, input) => {
+      if (name === 'atlas.bootstrap') return bootPromise;
+      if (name === 'atlas.aiSuggest') {
+        return { ok: true, cli: 'codex', suggestions: [{ id: 'ai-0', label: 'CodexTip', suffix: ' OLD_CODEX_SUFFIX', isAi: true, isStarter: false, lang: 'en' }] };
+      }
+      if (name === 'atlas.aiPolish') {
+        if (input.draft === 'mismatch trigger') {
+          return {
+            ok: false,
+            error: 'provider_mismatch',
+            settings: { language: 'en', theme: 'auto', defaultStyle: 'claude-xml', pasteMode: 'auto', aiSuggestCli: 'off', aiPolishCli: 'codex' },
+            settingsGen: 3,
+          };
+        }
+        return { ok: true, cli: 'claude', optimizedText: '<goal>KEEP_POLISH_RESULT</goal>' };
+      }
+      if (name === 'atlas.setAiMode') {
+        return {
+          ok: true,
+          aiSuggestCli: input.mode,
+          aiPolishCli: 'claude',
+          settings: { language: 'en', theme: 'auto', defaultStyle: 'claude-xml', pasteMode: 'auto', aiSuggestCli: input.mode, aiPolishCli: 'claude' },
+          settingsGen: 2,
+        };
+      }
+      return { ok: true };
+    },
+  });
+  try {
+    // P2 #2: settingsChanged codex@gen=1 wins over failed bootstrap off@gen=-1 (and equal gen=1).
+    ctx.emitPlugin('atlas.settingsChanged', {
+      settings: { language: 'en', theme: 'auto', defaultStyle: 'claude-xml', pasteMode: 'auto', aiSuggestCli: 'codex', aiPolishCli: 'claude' },
+      settingsGen: 1,
+      detectedAiCli: 'claude',
+    });
+    const badBoot = makeBootstrap();
+    badBoot.settings.aiSuggestCli = 'off';
+    badBoot.settings.aiPolishCli = 'off';
+    badBoot.settingsGen = -1;
+    releaseBoot(badBoot);
+    await ctx.flush();
+    assert.equal(ctx.document.getElementById('ai-mode-select').value, 'codex');
+
+    // P2 #4: completed Deep Polish result survives changing ONLY aiSuggestCli.
+    ctx.input('#studio-draft', 'Polish me');
+    ctx.click('[data-action="ai-polish"]');
+    await ctx.flush();
+    assert.match(ctx.document.getElementById('optimizer-panel').textContent, /KEEP_POLISH_RESULT/);
+    const sel = ctx.document.getElementById('ai-mode-select');
+    sel.value = 'off';
+    sel.dispatchEvent(new Event('change', { bubbles: true }));
+    await ctx.flush();
+    assert.match(ctx.document.getElementById('optimizer-panel').textContent, /KEEP_POLISH_RESULT/);
+
+    // P2 #3: Codex suggestion -> Deep Polish provider_mismatch(aiSuggestCli='off') in Library -> return to Studio clears old AI suffix.
+    ctx.emitPlugin('atlas.settingsChanged', {
+      settings: { language: 'en', theme: 'auto', defaultStyle: 'claude-xml', pasteMode: 'auto', aiSuggestCli: 'codex', aiPolishCli: 'claude' },
+      settingsGen: 2,
+      detectedAiCli: 'claude',
+    });
+    ctx.input('#studio-draft', 'mismatch trigger');
+    await new Promise((r) => realSetTimeout(r, 620));
+    await ctx.flush();
+    assert.match(ctx.document.getElementById('ghost-backdrop').textContent, /OLD_CODEX_SUFFIX/);
+
+    ctx.click('[data-action="ai-polish"]');
+    ctx.click('[data-tab="library"]');
+    await ctx.flush();
+    ctx.emitPlugin('atlas.settingsChanged', {
+      settings: { language: 'en', theme: 'auto', defaultStyle: 'claude-xml', pasteMode: 'auto', aiSuggestCli: 'off', aiPolishCli: 'codex' },
+      settingsGen: 3,
+      detectedAiCli: 'claude',
+    });
+    ctx.click('[data-tab="studio"]');
+    assert.equal(ctx.document.getElementById('ai-mode-select').value, 'off');
+    assert.equal(ctx.document.getElementById('ghost-backdrop').textContent.includes('OLD_CODEX_SUFFIX'), false);
+    const beforeTab = ctx.document.getElementById('studio-draft').value;
+    ctx.keydown('#studio-draft', 'Tab');
+    assert.equal(ctx.document.getElementById('studio-draft').value.includes('OLD_CODEX_SUFFIX'), false);
+    assert.notEqual(beforeTab, '');
   } finally {
     ctx.cleanup();
   }

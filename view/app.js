@@ -338,12 +338,16 @@ function aiModeChipLabel() {
   return tr().aiModeLabel(normalizeAiMode(state.settings.aiSuggestCli), state.detectedAiCli);
 }
 
-function applyIncomingSettings(nextSettings, detectedAiCli, incomingGen) {
+function syncSettingsAndInvalidate(nextSettings, detectedAiCli, incomingGen, { isBootstrap = false } = {}) {
   if (!nextSettings || typeof nextSettings !== 'object') return false;
-  if (Number.isFinite(incomingGen)) {
-    if (incomingGen < state.settingsGen) return false;
+  if (incomingGen === -1) {
+    if (state.settingsGen >= 0) return false;
+  } else if (Number.isFinite(incomingGen) && incomingGen >= 0) {
+    if (incomingGen < state.settingsGen || (isBootstrap && incomingGen <= state.settingsGen)) return false;
     state.settingsGen = incomingGen;
   }
+  const prevSuggest = normalizeAiMode(state.settings.aiSuggestCli);
+  const prevPolish = normalizeAiMode(state.settings.aiPolishCli);
   const normalized = {
     ...state.settings,
     ...nextSettings,
@@ -353,6 +357,8 @@ function applyIncomingSettings(nextSettings, detectedAiCli, incomingGen) {
   state.settings = normalized;
   state.lastConfirmedAiSuggestCli = normalized.aiSuggestCli;
   if (detectedAiCli !== undefined) state.detectedAiCli = detectedAiCli;
+  if (prevSuggest !== normalized.aiSuggestCli) invalidateAiSuggest();
+  if (prevPolish !== normalized.aiPolishCli) invalidateAiPolish();
   return true;
 }
 
@@ -365,6 +371,14 @@ function clearAiSuggestTimer() {
   state.aiSuggestPending = false;
 }
 
+function invalidateAiSuggest() {
+  clearAiSuggestTimer();
+  state.aiSuggestError = '';
+  state.aiSuggestCliUsed = '';
+  state.aiSuggestSource = state.ghost.draft.trim() ? 'local' : 'starter';
+  state.ghost = updateGhostDraft(state.ghost, state.ghost.draft, []);
+}
+
 function invalidateAiPolish() {
   state.aiRequestSeq++;
   state.aiPolishing = false;
@@ -373,12 +387,8 @@ function invalidateAiPolish() {
 }
 
 function invalidateAllAi() {
-  clearAiSuggestTimer();
+  invalidateAiSuggest();
   invalidateAiPolish();
-  state.aiSuggestError = '';
-  state.aiSuggestCliUsed = '';
-  state.aiSuggestSource = state.ghost.draft.trim() ? 'local' : 'starter';
-  state.ghost = updateGhostDraft(state.ghost, state.ghost.draft, []);
 }
 
 function bumpDraftRevision() {
@@ -679,18 +689,23 @@ async function pushPrompt(text, { enter = false, promptId = '', title = '' } = {
       if (promptId) {
         callWorker('atlas.recordUsage', { id: promptId, title: title || payload.slice(0, 64), action: 'copy' }).catch(() => {});
       }
-      const canCreate = state.capabilities.canCreateTerminal !== false;
+      const hasWs = Boolean(state.workspace?.id);
+      const canCreate = hasWs && state.capabilities.canCreateTerminal !== false;
+      const canLaunch = hasWs && state.capabilities.canLaunchAgent !== false;
+      const toastOpts = (canCreate || canLaunch)
+        ? {
+            actionLabel: canCreate ? t.btnCreateTerminalShort : t.launchClaude,
+            onAction: () => {
+              if (canCreate) createAndSelectTerminal();
+              else launchAgentWithPrompt(payload, 'claude', promptId, title);
+            },
+            ms: 5600,
+          }
+        : { ms: 5600 };
       showToast(
         enter ? t.toastNativeChatSubmitCopied : t.toastNativeChatCopied,
         'neutral',
-        {
-          actionLabel: canCreate ? t.btnCreateTerminalShort : t.launchClaude,
-          onAction: () => {
-            if (canCreate) createAndSelectTerminal();
-            else launchAgentWithPrompt(payload, 'claude', promptId, title);
-          },
-          ms: 5600,
-        }
+        toastOpts
       );
     } else {
       showToast(t.toastCopyFailed, 'error');
@@ -884,7 +899,7 @@ function syncAiModeControl() {
 
 async function applyAiModeSelection(requestedMode) {
   const nextMode = normalizeAiMode(requestedMode);
-  invalidateAllAi();
+  invalidateAiSuggest();
   if (state.aiModeWriting) {
     // Queue latest selection so overlapping writes serialize cleanly against confirmed server state.
     state.pendingAiMode = nextMode;
@@ -909,8 +924,9 @@ async function applyAiModeSelection(requestedMode) {
           updateStudioDerivedPanels();
           showToast(translateWorkerError(res).msg, 'error');
         } else {
+          let applied = true;
           if (res.settings) {
-            applyIncomingSettings(res.settings, res.detectedAiCli, res.settingsGen);
+            applied = syncSettingsAndInvalidate(res.settings, res.detectedAiCli, res.settingsGen);
           } else {
             const confirmed = normalizeAiMode(res.aiSuggestCli ?? targetMode);
             state.settings.aiSuggestCli = confirmed;
@@ -919,7 +935,7 @@ async function applyAiModeSelection(requestedMode) {
           }
           syncAiModeControl();
           updateStudioDerivedPanels();
-          if (state.pendingAiMode === null) {
+          if (applied && state.pendingAiMode === null) {
             shouldScheduleAfter = state.ghost.draft.trim().length >= 4 && isAiSuggestEnabled() && !isPreviewMode;
             shouldShowToast = true;
           }
@@ -1012,7 +1028,7 @@ function scheduleAiSuggest({ immediate = false, force = false } = {}) {
       }
       state.aiSuggestPending = false;
       if (res?.error === 'provider_mismatch' && res.settings) {
-        applyIncomingSettings(res.settings, undefined, res.settingsGen);
+        syncSettingsAndInvalidate(res.settings, undefined, res.settingsGen);
         syncAiModeControl();
         refreshGhostSuggestions();
         updateStudioDerivedPanels();
@@ -2481,7 +2497,7 @@ async function bootstrap() {
     const data = await callWorker('atlas.bootstrap', {});
     if (!data) throw new Error('empty_bootstrap');
     if (data.settings) {
-      const appliedSettings = applyIncomingSettings(data.settings, data.detectedAiCli, data.settingsGen);
+      const appliedSettings = syncSettingsAndInvalidate(data.settings, data.detectedAiCli, data.settingsGen, { isBootstrap: true });
       if (appliedSettings) {
         state.optimizerStyle = state.settings.defaultStyle || 'claude-xml';
       }
@@ -3090,8 +3106,10 @@ document.addEventListener('click', async (ev) => {
         return;
       }
       if (res?.error === 'provider_mismatch' && res.settings) {
-        applyIncomingSettings(res.settings, undefined, res.settingsGen);
+        syncSettingsAndInvalidate(res.settings, undefined, res.settingsGen);
         syncAiModeControl();
+        if (state.tab === 'studio' && !state.aiSuggestPending) refreshGhostSuggestions();
+        updateStudioDerivedPanels();
         showToast(tr().errProviderMismatch, 'neutral');
       } else if (res?.ok && res.optimizedText) {
         state.aiPolishText = res.optimizedText;
@@ -3647,13 +3665,8 @@ if (api?.plugin?.on) {
 
   const settingsDisp = api.plugin.on('atlas.settingsChanged', (payload) => {
     if (!payload?.settings || typeof payload.settings !== 'object') return;
-    const prevSuggest = normalizeAiMode(state.settings.aiSuggestCli);
-    const prevPolish = normalizeAiMode(state.settings.aiPolishCli);
-    const applied = applyIncomingSettings(payload.settings, payload.detectedAiCli, payload.settingsGen);
+    const applied = syncSettingsAndInvalidate(payload.settings, payload.detectedAiCli, payload.settingsGen);
     if (!applied) return;
-    if (prevSuggest !== state.settings.aiSuggestCli || prevPolish !== state.settings.aiPolishCli) {
-      invalidateAllAi();
-    }
     syncAiModeControl();
     if (state.tab === 'studio') {
       if (!state.aiSuggestPending) refreshGhostSuggestions();

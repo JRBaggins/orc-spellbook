@@ -1778,6 +1778,98 @@ test('Gate 6 Cycle 2: separate aiSuggestCli, settingsGen, onDidChange sync, expe
   }
 });
 
+test('Gate 6 Cycle 4: explicit failure envelope fails closed, delayed setAiMode ack never overwrites external change, failed bootstrap uses settingsGen -1, and polish changes do not abort suggest', async () => {
+  // P1 #1: { ok: false, error: 'unavailable', settings: { ... } } fails closed with 0 provider calls.
+  let providerCalls = 0;
+  let hostGetImpl = null;
+  let hostSetImpl = null;
+  let onChangeListeners = [];
+  const mock = createMockOrca();
+  mock.orca.settings = {
+    onDidChange(fn) {
+      onChangeListeners.push(fn);
+      return { dispose() { onChangeListeners = onChangeListeners.filter((f) => f !== fn); } };
+    },
+  };
+  const origCall = mock.orca.host.call.bind(mock.orca.host);
+  mock.orca.host.call = async (method, params) => {
+    if (method === 'settings.get') return hostGetImpl();
+    if (method === 'settings.set') return hostSetImpl(params);
+    return origCall(method, params);
+  };
+  let releaseSuggest = null;
+  let suggestStarted = null;
+  const startedPromise = new Promise((r) => { suggestStarted = r; });
+  const worker = await startWorker(mock.orca, {
+    detectCliFn: () => 'claude',
+    aiSuggestFn: async (_draft, { signal }) => {
+      providerCalls++;
+      suggestStarted();
+      return new Promise((resolve) => {
+        const onAbort = () => resolve({ ok: false, error: 'aborted' });
+        if (signal?.aborted) return onAbort();
+        signal?.addEventListener('abort', onAbort, { once: true });
+        releaseSuggest = () => resolve({ ok: true, cli: 'codex', suggestions: [{ id: 'ai-0', label: 'Keep', suffix: ' intact.', isAi: true, isStarter: false, lang: 'en' }] });
+      });
+    },
+    aiPolishFn: async () => {
+      providerCalls++;
+      return { ok: true, cli: 'claude', text: 'polished' };
+    },
+  });
+  try {
+    hostGetImpl = async () => ({
+      ok: false,
+      error: 'unavailable',
+      settings: { aiSuggestCli: 'codex', aiPolishCli: 'claude' },
+    });
+    const sugFail = await mock.handlers.get('atlas.aiSuggest')({ draft: 'should block', expectedCli: 'codex' });
+    const polFail = await mock.handlers.get('atlas.aiPolish')({ draft: 'should block', expectedCli: 'claude' });
+    assert.equal(sugFail.ok, false);
+    assert.equal(sugFail.error, 'settings_read_failed');
+    assert.equal(polFail.ok, false);
+    assert.equal(polFail.error, 'settings_read_failed');
+    assert.equal(providerCalls, 0);
+
+    // Failed bootstrap reports settingsGen: -1 so UI never treats fallback Off as a live sequence.
+    const badBoot = await mock.handlers.get('atlas.bootstrap')({ forceSettings: true });
+    assert.equal(badBoot.settingsGen, -1);
+
+    // P2 #4: changing ONLY aiPolishCli during an active aiSuggest MUST NOT abort the active suggestion.
+    const store = { aiSuggestCli: 'codex', aiPolishCli: 'off' };
+    hostGetImpl = async () => ({ settings: { ...store } });
+    hostSetImpl = async ({ key, value }) => { store[key] = value; return { ok: true }; };
+    const activeSug = mock.handlers.get('atlas.aiSuggest')({ draft: 'active codex suggest', expectedCli: 'codex' });
+    await startedPromise;
+    await mock.handlers.get('atlas.setAiMode')({ mode: 'claude', target: 'polish' });
+    store.aiPolishCli = 'claude';
+    for (const fn of onChangeListeners) fn({ key: 'aiPolishCli' });
+    await Promise.resolve();
+    releaseSuggest();
+    const sugRes = await activeSug;
+    assert.equal(sugRes.ok, true);
+    assert.equal(sugRes.cli, 'codex');
+
+    // P2 #2: delayed settings.set({ mode: 'claude' }) ack resolving AFTER external Off change broadcasts Off (never Claude).
+    let releaseSetAck = null;
+    hostSetImpl = async () => new Promise((r) => { releaseSetAck = () => r({ ok: true }); });
+    const postsBefore = mock.posts.length;
+    const delayedSet = mock.handlers.get('atlas.setAiMode')({ mode: 'claude', target: 'suggest' });
+    await Promise.resolve();
+    store.aiSuggestCli = 'off';
+    for (const fn of onChangeListeners) fn({ key: 'aiSuggestCli' });
+    await new Promise((r) => setTimeout(r, 20));
+    releaseSetAck();
+    const ackRes = await delayedSet;
+    assert.equal(ackRes.aiSuggestCli, 'off');
+    const settingsPosts = mock.posts.slice(postsBefore).filter((p) => p.event === 'atlas.settingsChanged');
+    assert.ok(settingsPosts.length >= 1);
+    assert.equal(settingsPosts.every((p) => p.payload.settings.aiSuggestCli === 'off'), true);
+  } finally {
+    await worker.stop();
+  }
+});
+
 test('parseGhostSuggestionsJson preserves embedded fences, fixes English sentence spacing, and resolveCliBinary rejects directories & relative PATH', async () => {
   const raw = '```json\n{"suggestions":[{"label":"Add profiling","suffix":"make this faster by profiling CPU hotspots first."},{"label":"Add profiling","suffix":"make this faster by profiling CPU hotspots first."}]}\n```';
   const parsed = parseGhostSuggestionsJson(raw, 'make this faster', 'en');
