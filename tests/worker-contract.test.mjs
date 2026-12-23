@@ -2717,6 +2717,107 @@ test('Gate 6 Cycle 8: optOut hold barrier, truncated workspace rejection, cancel
   }
 });
 
+test('Gate 6 Cycle 9: owner-scoped opt-out holds, workspace cache generation guard, and bootstrap packRevision', async () => {
+  const pause = () => new Promise((r) => setImmediate(r));
+
+  // P1 #1: holdOptOut ownership prevents cross-panel collision & release.
+  {
+    const store = { aiSuggestCli: 'claude', aiPolishCli: 'off' };
+    let dispatched = 0;
+    const mock = createMockOrca({ settings: store });
+    const w = await startWorker(mock.orca, {
+      detectCliFn: () => 'claude',
+      aiSuggestFn: async () => { dispatched++; return { ok: true, cli: 'claude', suggestions: [{ id: 'ai-0', label: 'X', suffix: ' x.', isAi: true, isStarter: false, lang: 'en' }] }; },
+    });
+    try {
+      const hA = await mock.handlers.get('atlas.holdOptOut')({ target: 'suggest', holdId: 'shared-1', ownerId: 'panel-A' });
+      assert.equal(hA.ok, true);
+      const conflict = await mock.handlers.get('atlas.holdOptOut')({ target: 'suggest', holdId: 'shared-1', ownerId: 'panel-B' });
+      assert.equal(conflict.ok, false);
+      assert.equal(conflict.error, 'hold_conflict');
+      const badRel = await mock.handlers.get('atlas.releaseOptOut')({ target: 'suggest', holdId: 'shared-1', ownerId: 'panel-B' });
+      assert.equal(badRel.ok, false);
+      assert.equal(badRel.error, 'hold_owner_mismatch');
+      const stillBlocked = await mock.handlers.get('atlas.aiSuggest')({ draft: 'must stay blocked', expectedCli: 'claude' });
+      assert.equal(stillBlocked.ok, false);
+      assert.equal(stillBlocked.error, 'cli_disabled');
+      assert.equal(dispatched, 0);
+
+      // Panel B acquiring and releasing its own unique hold never releases Panel A's hold.
+      assert.equal((await mock.handlers.get('atlas.holdOptOut')({ target: 'suggest', holdId: 'panel-B:1', ownerId: 'panel-B' })).ok, true);
+      assert.equal((await mock.handlers.get('atlas.releaseOptOut')({ target: 'suggest', holdId: 'panel-B:1', ownerId: 'panel-B' })).ok, true);
+      assert.equal((await mock.handlers.get('atlas.aiSuggest')({ draft: 'still blocked', expectedCli: 'claude' })).error, 'cli_disabled');
+      assert.equal((await mock.handlers.get('atlas.releaseOptOut')({ target: 'suggest', holdId: 'shared-1', ownerId: 'panel-A' })).ok, true);
+      assert.equal((await mock.handlers.get('atlas.aiSuggest')({ draft: 'allowed now', expectedCli: 'claude' })).ok, true);
+    } finally {
+      await w.stop();
+    }
+  }
+
+  // P1 #5: delayed workspace.list completing after workspace.changed cannot repopulate workspacesCache.
+  {
+    const mock = createMockOrca();
+    const orig = mock.orca.host.call.bind(mock.orca.host);
+    let listCalls = 0;
+    let releaseFirstList;
+    let ctxMode = 'with-id';
+    mock.orca.host.call = (k, p) => {
+      if (k === 'workspace.readContext') {
+        if (ctxMode === 'no-id') {
+          return { displayName: 'repo', branch: 'main', terminals: [{ id: 'term-A', title: 'zsh' }] };
+        }
+        return { workspaceId: 'A', displayName: 'repo', branch: 'main', terminals: [{ id: 'term-A', title: 'zsh' }] };
+      }
+      if (k === 'workspace.list') {
+        listCalls++;
+        if (listCalls === 1) {
+          return new Promise((r) => {
+            releaseFirstList = () => r({ workspaces: [{ id: 'A', name: 'repo', branch: 'main', path: '/a' }], truncated: false });
+          });
+        }
+        return Promise.resolve({ workspaces: [{ id: 'A', name: 'repo', branch: 'main', path: '/a' }], truncated: true });
+      }
+      return orig(k, p);
+    };
+    const w = await startWorker(mock.orca, { notifyMs: 500 });
+    try {
+      const firstTargets = mock.handlers.get('atlas.targets')();
+      await pause();
+      ctxMode = 'no-id';
+      mock.events.get('workspace.changed')({ context: { displayName: 'repo', branch: 'main', terminals: [{ id: 'term-A', title: 'zsh' }] } });
+      releaseFirstList();
+      const staleRes = await firstTargets;
+      assert.equal(staleRes.stale, true);
+
+      const launchRes = await mock.handlers.get('atlas.launchAgent')({ text: 'draft after change' });
+      assert.equal(launchRes.ok, false);
+      assert.equal(launchRes.error, 'no_workspace');
+      assert.equal(listCalls, 2);
+      assert.equal(mock.calls.filter((c) => c.method === 'agent.launch').length, 0);
+    } finally {
+      await w.stop();
+    }
+  }
+
+  // P2 #9: bootstrap packRevision matches listPromptsPage({ source: 'pack' }).revision.
+  {
+    const dir = await mkdtemp(join(tmpdir(), 'atlas-pack-rev-'));
+    const packFile = join(dir, 'pack.json');
+    await writeFile(packFile, JSON.stringify([{ id: 'rev-a', title: 'Rev A', prompt: 'Body A' }, { id: 'rev-b', title: 'Rev B', prompt: 'Body B' }]), 'utf8');
+    const mock = createMockOrca({ settings: { customPackPath: packFile } });
+    const w = await startWorker(mock.orca);
+    try {
+      const boot = await mock.handlers.get('atlas.bootstrap')({ forceSettings: true });
+      const page = await mock.handlers.get('atlas.listPromptsPage')({ source: 'pack', offset: 0, limit: 20 });
+      assert.ok(boot.packRevision);
+      assert.equal(boot.packRevision, page.revision);
+    } finally {
+      await w.stop();
+      await rm(dir, { recursive: true, force: true });
+    }
+  }
+});
+
 test('parseGhostSuggestionsJson preserves embedded fences, fixes English sentence spacing, and resolveCliBinary rejects directories & relative PATH', async () => {
   const raw = '```json\n{"suggestions":[{"label":"Add profiling","suffix":"make this faster by profiling CPU hotspots first."},{"label":"Add profiling","suffix":"make this faster by profiling CPU hotspots first."}]}\n```';
   const parsed = parseGhostSuggestionsJson(raw, 'make this faster', 'en');

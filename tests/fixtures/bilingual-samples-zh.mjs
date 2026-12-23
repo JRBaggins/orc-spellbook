@@ -56,6 +56,8 @@ export const ZH_SAMPLES = {
   emailParserZh: '实现邮件解析器',
   emailSenderProgramZh: '编写邮件发送程序',
   articleIntroGeneratorZh: '写一篇文章介绍生成器的用法',
+  zhGenWeeklyProgram: '写一个生成周报的程序',
+  zhEmailSender: '写一个邮件发送器',
   aiThinkingZh: 'AI 联想中',
   aiSuggestDraftZh: '帮我排查Go服务内存泄漏',
   aiSuggestLabelZh: '补充监控',

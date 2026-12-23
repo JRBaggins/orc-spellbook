@@ -535,7 +535,8 @@ async function invokeCliText({
   let workDir = '';
 
   try {
-    workDir = await mkdtemp(join(tmpdir(), 'prompt-atlas-ai-'));
+    const tmpBase = typeof env?.TMPDIR === 'string' && isAbsolute(env.TMPDIR) ? env.TMPDIR : tmpdir();
+    workDir = await mkdtemp(join(tmpBase, 'prompt-atlas-ai-'));
   } catch (err) {
     return { ok: false, error: err?.code || 'tmpdir_failed' };
   }

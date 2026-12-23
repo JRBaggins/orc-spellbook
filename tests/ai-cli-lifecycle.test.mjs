@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, readdirSync, readFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -49,12 +49,14 @@ async function waitForPidDead(pid, timeoutMs = 4_000) {
   return false;
 }
 
-test('ai-polish CLI lifecycle: normal output, timeout, abort, stdout/file overflow, process termination, and tmpdir cleanup', async () => {
+test('ai-polish CLI lifecycle: normal output, timeout, abort, stdout/file overflow, process termination, and isolated TMPDIR cleanup', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'atlas-cli-lifecycle-'));
+  const isolatedTmp = join(dir, 'tmp');
+  mkdirSync(isolatedTmp, { recursive: true });
   const readyFile = join(dir, 'ready.txt');
-  const env = { PATH: dir };
+  const env = { PATH: dir, TMPDIR: isolatedTmp };
   try {
-    // 1. Valid JSON suggest cleans up its temporary workDir.
+    // 1. Valid JSON suggest cleans up its isolated temporary workDir.
     await rm(readyFile, { force: true });
     await makeFakeCli(
       dir,
@@ -66,18 +68,18 @@ test('ai-polish CLI lifecycle: normal output, timeout, abort, stdout/file overfl
     assert.equal(okRes.cli, 'claude');
     assert.equal(okRes.suggestions.length, 1);
     const okInfo = await waitForReadyFile(readyFile);
-    assert.match(okInfo.cwd, /prompt-atlas-ai-/);
+    assert.ok(okInfo.cwd.startsWith(realpathSync(isolatedTmp)));
     assert.equal(existsSync(okInfo.cwd), false);
+    assert.deepEqual(readdirSync(isolatedTmp), []);
 
-    // 2. Timeout terminates subprocess and leaves no new prompt-atlas-ai-* workDir (without assuming fast startup).
+    // 2. Timeout terminates subprocess and leaves isolated TMPDIR completely empty.
     await rm(readyFile, { force: true });
     await makeFakeCli(
       dir,
       'claude',
       `const fs=require('node:fs');fs.writeFileSync(${JSON.stringify(readyFile)},process.pid+'\\n'+process.cwd()+'\\n');setTimeout(()=>console.log('late'),15000);`
     );
-    const dirsBefore = new Set(readdirSync(tmpdir()).filter((name) => name.startsWith('prompt-atlas-ai-')));
-    const timeoutRes = await runAiDeepPolish('fix auth middleware', { cli: 'claude', env, home: dir, timeoutMs: 1_200 });
+    const timeoutRes = await runAiDeepPolish('fix auth middleware', { cli: 'claude', env, home: dir, timeoutMs: 1_500 });
     assert.equal(timeoutRes.ok, false);
     assert.equal(timeoutRes.error, 'timeout');
     const timeoutInfo = readReady(readyFile);
@@ -85,10 +87,9 @@ test('ai-polish CLI lifecycle: normal output, timeout, abort, stdout/file overfl
       assert.equal(await waitForPidDead(timeoutInfo.pid), true, 'timed-out child process must exit');
       assert.equal(existsSync(timeoutInfo.cwd), false);
     }
-    const leakedDirs = readdirSync(tmpdir()).filter((name) => name.startsWith('prompt-atlas-ai-') && !dirsBefore.has(name));
-    assert.deepEqual(leakedDirs, []);
+    assert.deepEqual(readdirSync(isolatedTmp), []);
 
-    // 3. AbortSignal synchronized with child startup cancels subprocess, kills PID, and removes temp workDir.
+    // 3. AbortSignal synchronized with child startup cancels subprocess, kills PID, and empties isolated TMPDIR.
     await rm(readyFile, { force: true });
     const ac = new AbortController();
     const abortPromise = runAiDeepPolish('fix auth middleware', {
@@ -105,8 +106,9 @@ test('ai-polish CLI lifecycle: normal output, timeout, abort, stdout/file overfl
     assert.equal(abortRes.error, 'aborted');
     assert.equal(await waitForPidDead(abortInfo.pid), true, 'aborted child process must exit');
     assert.equal(existsSync(abortInfo.cwd), false);
+    assert.deepEqual(readdirSync(isolatedTmp), []);
 
-    // 4. Claude stdout overflow (>256 KiB) returns output_too_large and removes temp workDir.
+    // 4. Claude stdout overflow (>256 KiB) returns output_too_large and empties isolated TMPDIR.
     await rm(readyFile, { force: true });
     await makeFakeCli(
       dir,
@@ -119,8 +121,9 @@ test('ai-polish CLI lifecycle: normal output, timeout, abort, stdout/file overfl
     const overflowInfo = await waitForReadyFile(readyFile);
     assert.equal(await waitForPidDead(overflowInfo.pid), true, 'overflowed child process must exit');
     assert.equal(existsSync(overflowInfo.cwd), false);
+    assert.deepEqual(readdirSync(isolatedTmp), []);
 
-    // 5. Codex output-file overflow (>256 KiB) returns output_too_large and removes temp workDir.
+    // 5. Codex output-file overflow (>256 KiB) returns output_too_large and empties isolated TMPDIR.
     await rm(readyFile, { force: true });
     await makeFakeCli(
       dir,
@@ -132,6 +135,7 @@ test('ai-polish CLI lifecycle: normal output, timeout, abort, stdout/file overfl
     assert.equal(codexOverflow.error, 'output_too_large');
     const codexInfo = await waitForReadyFile(readyFile);
     assert.equal(existsSync(codexInfo.cwd), false);
+    assert.deepEqual(readdirSync(isolatedTmp), []);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

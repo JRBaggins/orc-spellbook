@@ -224,6 +224,7 @@ export async function startWorker(
   let externalSuggestDirty = false;
   let externalPolishDirty = false;
   let workspacesCache = { at: -Infinity, rows: [], truncated: false };
+  let workspacesCacheGen = 0;
   let context = null;
   let activeWorkspaceId = null;
   let lastTargets = [];
@@ -328,9 +329,12 @@ export async function startWorker(
     return () => {};
   }
 
-  function claimOptOutHold(holdId) {
+  function claimOptOutHold(holdId, expectedOwnerId = '', expectedKey = '') {
     if (!holdId || !optOutHolds.has(holdId)) return null;
     const entry = optOutHolds.get(holdId);
+    if ((entry.ownerId && entry.ownerId !== expectedOwnerId) || (expectedKey && entry.key !== expectedKey)) {
+      return null;
+    }
     optOutHolds.delete(holdId);
     clearTimeout(entry.timer);
     return entry.release;
@@ -1032,14 +1036,18 @@ export async function startWorker(
     return { ok: true, recents: next };
   }
 
-  async function listWorkspaces() {
-    if (now() - workspacesCache.at < WORKSPACES_TTL_MS) {
+  async function listWorkspaces({ force = false } = {}) {
+    if (!force && now() - workspacesCache.at < WORKSPACES_TTL_MS) {
       return { rows: workspacesCache.rows, truncated: workspacesCache.truncated };
     }
+    const gen = workspacesCacheGen;
     const res = await call('workspace.list');
     const rows = Array.isArray(res?.workspaces) ? res.workspaces.filter((r) => r && typeof r.id === 'string') : [];
     const truncated = !res || res.truncated === true;
-    workspacesCache = { at: now(), rows, truncated };
+    // Discard obsolete enumerations that started before workspace.changed invalidated the cache.
+    if (gen === workspacesCacheGen && !stopped) {
+      workspacesCache = { at: now(), rows, truncated };
+    }
     return { rows, truncated };
   }
 
@@ -1099,7 +1107,8 @@ export async function startWorker(
   async function refreshTargets() {
     const seq = ++targetRefreshSeq;
     const ctx = has('workspace.readContext') ? await call('workspace.readContext') : context;
-    const { rows, truncated } = await listWorkspaces();
+    const hasCtxWsId = Boolean(typeof ctx?.workspaceId === 'string' && ctx.workspaceId.trim());
+    const { rows, truncated } = await listWorkspaces({ force: !hasCtxWsId });
     const activeRow = findFocusedWorkspace(rows, ctx, { truncated });
     const nextWorkspace = activeRow
       ? clipWorkspaceForIpc({
@@ -1252,6 +1261,7 @@ export async function startWorker(
     const customPrompts = customRes.ok ? customRes.value : [];
     const customIds = new Set(customPrompts.map((p) => p.id));
     const filteredPack = (packResult.prompts || []).filter((p) => !customIds.has(p.id) && !RESERVED_BUILTIN_IDS.has(p.id));
+    const packRevision = createHash('sha256').update(JSON.stringify(filteredPack)).digest('hex').slice(0, 24);
     const customTotal = customPrompts.length;
     const packTotal = filteredPack.length;
 
@@ -1278,6 +1288,7 @@ export async function startWorker(
       customStorageUnavailable: !customRes.ok,
       packPrompts: filteredPack,
       packTotal,
+      packRevision,
       packWarnings: [...migrationWarnings, ...(packResult.warnings || []), ...storageWarnings],
       packMeta: packResult.meta || null,
       favorites: favRes.ok ? favRes.value : [],
@@ -2474,26 +2485,44 @@ export async function startWorker(
     const arrivalEpoch = workspaceEpoch;
     return enqueue(() => handleCreateTerminal(input, arrivalEpoch, ctx?.signal), 'createTerminal');
   }));
-  register(() => orca.panels?.handle('atlas.holdOptOut', (input) => {
+  register(() => orca.panels?.handle('atlas.holdOptOut', (input, ctx) => {
     const clean = asObj(input);
-    const holdId = typeof clean.holdId === 'string' ? clean.holdId.trim().slice(0, 96) : '';
+    const holdId = typeof clean.holdId === 'string' ? clean.holdId.trim().slice(0, 160) : '';
     if (!holdId) return { ok: false, error: 'invalid_hold_id' };
-    if (stopped || optOutHolds.has(holdId)) return { ok: true };
+    if (stopped) return { ok: true };
     const key = clean.target === 'polish' ? 'aiPolishCli' : 'aiSuggestCli';
+    const ownerId =
+      (typeof ctx?.panelId === 'string' && ctx.panelId.trim()) ||
+      (typeof clean.ownerId === 'string' && clean.ownerId.trim()) ||
+      '';
+    if (optOutHolds.has(holdId)) {
+      const existing = optOutHolds.get(holdId);
+      if (existing.ownerId === ownerId && existing.key === key) return { ok: true };
+      return { ok: false, error: 'hold_conflict' };
+    }
     const release = beginPendingOffBarrier(key, 'off');
     const timer = setTimeout(() => {
-      const claimed = claimOptOutHold(holdId);
+      const claimed = claimOptOutHold(holdId, ownerId, key);
       if (claimed) claimed();
     }, 30_000);
     timer.unref?.();
-    optOutHolds.set(holdId, { key, release, timer });
+    optOutHolds.set(holdId, { key, ownerId, release, timer });
     return { ok: true };
   }));
-  register(() => orca.panels?.handle('atlas.releaseOptOut', (input) => {
+  register(() => orca.panels?.handle('atlas.releaseOptOut', (input, ctx) => {
     const clean = asObj(input);
     const holdId = typeof clean.holdId === 'string' ? clean.holdId.trim() : '';
-    const claimed = claimOptOutHold(holdId);
-    if (claimed) claimed();
+    if (!holdId) return { ok: true };
+    const key = clean.target === 'polish' ? 'aiPolishCli' : (clean.target === 'suggest' ? 'aiSuggestCli' : '');
+    const ownerId =
+      (typeof ctx?.panelId === 'string' && ctx.panelId.trim()) ||
+      (typeof clean.ownerId === 'string' && clean.ownerId.trim()) ||
+      '';
+    const entry = optOutHolds.get(holdId);
+    if (!entry) return { ok: true };
+    const claimed = claimOptOutHold(holdId, ownerId, key);
+    if (!claimed) return { ok: false, error: 'hold_owner_mismatch' };
+    claimed();
     return { ok: true };
   }));
   register(() => orca.panels?.handle('atlas.setAiMode', (input, ctx) => {
@@ -2501,7 +2530,11 @@ export async function startWorker(
     const mode = typeof clean.mode === 'string' ? clean.mode.trim() : '';
     const key = clean.target === 'polish' ? 'aiPolishCli' : 'aiSuggestCli';
     const holdId = typeof clean.holdId === 'string' ? clean.holdId.trim() : '';
-    const claimed = mode === 'off' && holdId ? claimOptOutHold(holdId) : null;
+    const ownerId =
+      (typeof ctx?.panelId === 'string' && ctx.panelId.trim()) ||
+      (typeof clean.ownerId === 'string' && clean.ownerId.trim()) ||
+      '';
+    const claimed = mode === 'off' && holdId ? claimOptOutHold(holdId, ownerId, key) : null;
     const releaseOff = claimed || (VALID_AI_MODES.has(mode) && has('settings.set')
       ? beginPendingOffBarrier(key, mode)
       : () => {});
@@ -2554,6 +2587,7 @@ export async function startWorker(
       : null;
     const isSameWorkspace = Boolean(activeWorkspaceId && incomingWsId && incomingWsId === activeWorkspaceId);
     context = payload?.context ?? null;
+    workspacesCacheGen++;
     workspacesCache.at = -Infinity;
     if (!isSameWorkspace) {
       workspaceEpoch++;

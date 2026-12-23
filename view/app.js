@@ -51,8 +51,10 @@ const ICON_THEME_DARK = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1
 
 const AI_SUGGEST_DEBOUNCE_MS = 550;
 const VALID_AI_MODES = ['off', 'claude', 'codex'];
+const PANEL_INSTANCE_ID = globalThis.crypto?.randomUUID?.() || `p-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 
 const state = {
+  disposed: false,
   tab: 'studio', // 'studio' | 'library'
   langOverride: null,
   themeOverride: null,
@@ -70,10 +72,12 @@ const state = {
   settingsGen: -1,
   lastConfirmedAiSuggestCli: 'off',
   aiModeWriting: false,
+  inFlightAiMode: null,
   pendingAiMode: null,
   activeOptOutHoldId: '',
   optOutHoldSeq: 0,
   optimizerStyleUserChosen: false,
+  packRevision: '',
   capabilities: {
     canSendTerminal: true,
     canFocusTerminal: true,
@@ -350,21 +354,22 @@ function aiModeChipLabel() {
 
 function syncSettingsAndInvalidate(nextSettings, detectedAiCli, incomingGen, { isBootstrap = false } = {}) {
   if (!nextSettings || typeof nextSettings !== 'object') {
-    return { applied: false, suggestChanged: false, polishChanged: false, langChanged: false, packPathChanged: false, styleChanged: false };
+    return { applied: false, suggestChanged: false, polishChanged: false, langChanged: false, packPathChanged: false, styleChanged: false, effectiveStyleChanged: false };
   }
   if (incomingGen === -1) {
     if (state.settingsGen >= 0) {
-      return { applied: false, suggestChanged: false, polishChanged: false, langChanged: false, packPathChanged: false, styleChanged: false };
+      return { applied: false, suggestChanged: false, polishChanged: false, langChanged: false, packPathChanged: false, styleChanged: false, effectiveStyleChanged: false };
     }
   } else if (Number.isFinite(incomingGen) && incomingGen >= 0) {
     if (incomingGen < state.settingsGen || (isBootstrap && incomingGen <= state.settingsGen)) {
-      return { applied: false, suggestChanged: false, polishChanged: false, langChanged: false, packPathChanged: false, styleChanged: false };
+      return { applied: false, suggestChanged: false, polishChanged: false, langChanged: false, packPathChanged: false, styleChanged: false, effectiveStyleChanged: false };
     }
     state.settingsGen = incomingGen;
   }
   const prevSuggest = normalizeAiMode(state.settings.aiSuggestCli);
   const prevPolish = normalizeAiMode(state.settings.aiPolishCli);
   const prevDefaultStyle = state.settings.defaultStyle || 'claude-xml';
+  const prevEffectiveStyle = state.optimizerStyle;
   const prevEffectiveLang = currentLang();
   const prevPackPath = String(state.settings.customPackPath || '');
   const normalized = {
@@ -386,9 +391,39 @@ function syncSettingsAndInvalidate(nextSettings, detectedAiCli, incomingGen, { i
   const langChanged = prevEffectiveLang !== nextEffectiveLang;
   const packPathChanged = prevPackPath !== nextPackPath;
   const styleChanged = prevDefaultStyle !== (normalized.defaultStyle || 'claude-xml');
-  if (suggestChanged || langChanged) invalidateAiSuggest();
-  if (polishChanged || langChanged) invalidateAiPolish();
-  return { applied: true, suggestChanged, polishChanged, langChanged, packPathChanged, styleChanged };
+  const effectiveStyleChanged = prevEffectiveStyle !== state.optimizerStyle;
+  if (suggestChanged || langChanged || effectiveStyleChanged) invalidateAiSuggest();
+  if (polishChanged || langChanged || effectiveStyleChanged) invalidateAiPolish();
+  return { applied: true, suggestChanged, polishChanged, langChanged, packPathChanged, styleChanged, effectiveStyleChanged };
+}
+
+function applySettingsSnapshot(nextSettings, detectedAiCli, incomingGen, { isBootstrap = false } = {}) {
+  const sync = syncSettingsAndInvalidate(nextSettings, detectedAiCli, incomingGen, { isBootstrap });
+  if (!sync.applied || isBootstrap || state.disposed || typeof document === 'undefined') {
+    return sync;
+  }
+  if (sync.packPathChanged) {
+    state.packReloadSeq++;
+    state.packPrompts = [];
+    state.packTotal = 0;
+    state.packWarnings = [];
+    state.packRevision = '';
+    if (state.settings.customPackPath) {
+      reloadExternalPackFromWorker(String(state.settings.customPackPath));
+    }
+    reconcileOpenInspectorAndPalette();
+    if (state.tab !== 'library') updateStudioDerivedPanels();
+  }
+  syncAiModeControl();
+  if (sync.langChanged && !state.langOverride) {
+    renderApp({ preserveOverlays: false });
+  } else if (state.tab === 'studio') {
+    if ((sync.suggestChanged || sync.langChanged || sync.effectiveStyleChanged) && !state.aiSuggestPending) {
+      refreshGhostSuggestions();
+    }
+    updateStudioDerivedPanels();
+  }
+  return sync;
 }
 
 function clearAiSuggestTimer() {
@@ -467,8 +502,8 @@ function applyIncomingTargets(workspace, targets, seq, { fromBootstrap = false }
       state.selectedTerminalIsAgent = null;
       state.targetNeedsReselect = true;
     } else if (matched) {
-      if (state.selectedTerminalIsAgent === true && !matched.isAgent) {
-        // Agent exited and shell inherited the same terminalId: require explicit reselection before sending.
+      if (typeof state.selectedTerminalIsAgent === 'boolean' && Boolean(matched.isAgent) !== state.selectedTerminalIsAgent) {
+        // Target kind changed in either direction (agent <-> shell) under the same terminalId: require explicit reselection.
         state.selectedTerminalId = '';
         state.selectedTerminalIsAgent = null;
         state.targetNeedsReselect = true;
@@ -962,10 +997,17 @@ function refreshGhostSuggestions() {
   state.ghost = updateGhostDraft(state.ghost, state.ghost.draft, list);
 }
 
+function displayedAiSuggestMode() {
+  if (state.pendingAiMode !== null) return state.pendingAiMode;
+  if (state.aiModeWriting && state.inFlightAiMode !== null) return state.inFlightAiMode;
+  return normalizeAiMode(state.settings.aiSuggestCli);
+}
+
 function syncAiModeControl() {
+  if (state.disposed || typeof document === 'undefined') return;
   const sel = document.getElementById('ai-mode-select');
   if (!sel) return;
-  const mode = normalizeAiMode(state.settings.aiSuggestCli);
+  const mode = displayedAiSuggestMode();
   sel.value = mode;
   sel.classList.toggle('active', mode !== 'off');
 }
@@ -976,14 +1018,15 @@ async function applyAiModeSelection(requestedMode) {
   if (state.aiModeWriting) {
     // Queue latest selection while notifying worker immediately on opt-out so other panels cannot dispatch.
     state.pendingAiMode = nextMode;
+    syncAiModeControl();
     if (nextMode === 'off' && !state.activeOptOutHoldId && !isPreviewMode) {
-      const holdId = `optout-${++state.optOutHoldSeq}`;
+      const holdId = `${PANEL_INSTANCE_ID}:${++state.optOutHoldSeq}`;
       state.activeOptOutHoldId = holdId;
-      callWorker('atlas.holdOptOut', { target: 'suggest', holdId }).catch(() => {});
+      callWorker('atlas.holdOptOut', { target: 'suggest', holdId, ownerId: PANEL_INSTANCE_ID }).catch(() => {});
     } else if (nextMode !== 'off' && state.activeOptOutHoldId) {
       const rel = state.activeOptOutHoldId;
       state.activeOptOutHoldId = '';
-      callWorker('atlas.releaseOptOut', { holdId: rel }).catch(() => {});
+      callWorker('atlas.releaseOptOut', { target: 'suggest', holdId: rel, ownerId: PANEL_INSTANCE_ID }).catch(() => {});
     }
     return;
   }
@@ -994,27 +1037,35 @@ async function applyAiModeSelection(requestedMode) {
   let shouldShowToast = false;
   try {
     while (targetMode !== null) {
+      if (state.disposed) break;
       const t = tr();
       shouldScheduleAfter = false;
       shouldShowToast = false;
+      state.inFlightAiMode = targetMode;
+      syncAiModeControl();
       const holdId = targetMode === 'off' && state.activeOptOutHoldId ? state.activeOptOutHoldId : '';
       if (holdId) state.activeOptOutHoldId = '';
       try {
         const res = await callWorker('atlas.setAiMode', {
           mode: targetMode,
           target: 'suggest',
+          ownerId: PANEL_INSTANCE_ID,
           ...(holdId ? { holdId } : {}),
         });
+        if (state.disposed) break;
         if (!res?.ok) {
           state.settings.aiSuggestCli = state.lastConfirmedAiSuggestCli;
-          if (state.pendingAiMode === null) syncAiModeControl();
+          if (state.pendingAiMode === null) {
+            state.inFlightAiMode = null;
+            syncAiModeControl();
+          }
           refreshGhostSuggestions();
           updateStudioDerivedPanels();
           showToast(translateWorkerError(res).msg, 'error');
         } else {
           let applied = true;
           if (res.settings) {
-            applied = syncSettingsAndInvalidate(res.settings, res.detectedAiCli, res.settingsGen).applied;
+            applied = applySettingsSnapshot(res.settings, res.detectedAiCli, res.settingsGen).applied;
             if (!applied && res.settingsGen === -1) {
               if (targetMode === 'off') {
                 // Fail closed locally even when post-write settings reconciliation failed.
@@ -1032,7 +1083,10 @@ async function applyAiModeSelection(requestedMode) {
             state.lastConfirmedAiSuggestCli = confirmed;
             if (res.detectedAiCli !== undefined) state.detectedAiCli = res.detectedAiCli;
           }
-          if (state.pendingAiMode === null) syncAiModeControl();
+          if (state.pendingAiMode === null) {
+            state.inFlightAiMode = null;
+            syncAiModeControl();
+          }
           updateStudioDerivedPanels();
           if (applied && state.pendingAiMode === null) {
             shouldScheduleAfter = state.ghost.draft.trim().length >= 4 && isAiSuggestEnabled() && !isPreviewMode;
@@ -1040,8 +1094,12 @@ async function applyAiModeSelection(requestedMode) {
           }
         }
       } catch (err) {
+        if (state.disposed) break;
         state.settings.aiSuggestCli = state.lastConfirmedAiSuggestCli;
-        if (state.pendingAiMode === null) syncAiModeControl();
+        if (state.pendingAiMode === null) {
+          state.inFlightAiMode = null;
+          syncAiModeControl();
+        }
         refreshGhostSuggestions();
         updateStudioDerivedPanels();
         showToast(t.errGeneric(err?.code || err?.message), 'error');
@@ -1050,14 +1108,15 @@ async function applyAiModeSelection(requestedMode) {
       state.pendingAiMode = null;
     }
   } finally {
+    state.inFlightAiMode = null;
     state.aiModeWriting = false;
-    if (state.activeOptOutHoldId && !isPreviewMode) {
+    if (!state.disposed && state.activeOptOutHoldId && !isPreviewMode) {
       const rel = state.activeOptOutHoldId;
       state.activeOptOutHoldId = '';
-      callWorker('atlas.releaseOptOut', { holdId: rel }).catch(() => {});
+      callWorker('atlas.releaseOptOut', { target: 'suggest', holdId: rel, ownerId: PANEL_INSTANCE_ID }).catch(() => {});
     }
   }
-  if (shouldShowToast) {
+  if (!state.disposed && shouldShowToast) {
     if (shouldScheduleAfter) {
       scheduleAiSuggest({ immediate: true });
     } else {
@@ -1138,10 +1197,7 @@ function scheduleAiSuggest({ immediate = false, force = false } = {}) {
       }
       state.aiSuggestPending = false;
       if ((res?.error === 'provider_mismatch' || res?.error === 'cli_disabled') && res.settings) {
-        const sync = syncSettingsAndInvalidate(res.settings, undefined, res.settingsGen);
-        syncAiModeControl();
-        if (sync.suggestChanged && !state.aiSuggestPending) refreshGhostSuggestions();
-        updateStudioDerivedPanels();
+        const sync = applySettingsSnapshot(res.settings, undefined, res.settingsGen);
         if (res.error === 'provider_mismatch') {
           showToast(tr().errProviderMismatch, 'neutral');
           return;
@@ -1360,7 +1416,7 @@ function renderRelatedInner() {
               </div>
               <h3 class="card-title" style="font-size:12.5px;">${esc(p.title)}</h3>
               <p class="card-summary">${esc(p.summary || p.whenToUse)}</p>
-              <div class="btn-row" style="margin-top:2px;">
+              <div class="btn-row" style="margin-top:2px;" data-rendered-fp="${esc(promptCacheFingerprint(p))}" data-rendered-lang="${esc(currentLang())}">
                 <button type="button" class="btn btn-card-push btn-sm" data-apply-prompt="${esc(p.id)}">${esc(t.btnApplyDraft)}</button>
                 <button type="button" class="btn btn-ghost btn-sm" data-open-prompt="${esc(p.id)}">${esc(t.btnLearn)}</button>
                 <button type="button" class="btn btn-ghost btn-sm" data-push-prompt="${esc(p.id)}">${esc(t.btnPushInput)}</button>
@@ -1543,8 +1599,8 @@ function renderStudioViewHtml() {
               <p id="studio-composer-hint" class="section-sub">${esc(t.studioComposerHint)}</p>
             </div>
             <div class="composer-head-actions">
-              <select id="ai-mode-select" class="ai-mode-select ${isAiSuggestEnabled() ? 'active' : ''}" data-ai-mode-select="true" aria-label="${esc(t.aiModeSelectLabel)}" title="${esc(t.aiModeToggleTitle)}">
-                ${VALID_AI_MODES.map((m) => `<option value="${esc(m)}" ${normalizeAiMode(state.settings.aiSuggestCli) === m ? 'selected' : ''}>${esc(t.aiModeOption(m, state.detectedAiCli))}</option>`).join('')}
+              <select id="ai-mode-select" class="ai-mode-select ${displayedAiSuggestMode() !== 'off' ? 'active' : ''}" data-ai-mode-select="true" aria-label="${esc(t.aiModeSelectLabel)}" title="${esc(t.aiModeToggleTitle)}">
+                ${VALID_AI_MODES.map((m) => `<option value="${esc(m)}" ${displayedAiSuggestMode() === m ? 'selected' : ''}>${esc(t.aiModeOption(m, state.detectedAiCli))}</option>`).join('')}
               </select>
               <button type="button" class="btn btn-sm btn-ghost" data-action="clear-draft">${esc(t.btnClear)}</button>
             </div>
@@ -1746,7 +1802,7 @@ function renderLibraryResultsInner(filtered) {
               <button type="button" class="prompt-card-title-btn" data-open-prompt="${esc(p.id)}" aria-label="${esc(t.btnOpenPromptDetails(p.title))}">${highlightQuery(p.title, state.search)}</button>
               <p class="card-summary">${highlightQuery(p.summary, state.search)}</p>
               ${p.whenToUse ? `<p class="card-when">${esc(p.whenToUse)}</p>` : ''}
-              <div class="card-actions">
+              <div class="card-actions" data-rendered-fp="${esc(promptCacheFingerprint(p))}" data-rendered-lang="${esc(currentLang())}">
                 <button type="button" class="btn btn-card-push btn-sm" data-push-prompt="${esc(p.id)}">${esc(t.btnPushInput)}</button>
                 <button type="button" class="btn btn-ghost btn-sm" data-copy-prompt="${esc(p.id)}">${esc(state.copiedKey === `card:${p.id}` ? t.btnCopied : t.btnCopy)}</button>
                 <button type="button" class="btn btn-ghost btn-sm" data-open-prompt="${esc(p.id)}">${esc(t.btnLearn)}</button>
@@ -2023,6 +2079,15 @@ function renderLayer(layer) {
         </div>`
       : '';
   } else if (layer === 'pack') {
+    const prevImportEl = state.packModalOpen ? document.getElementById('pack-import-json') : null;
+    const savedImport = prevImportEl
+      ? {
+          value: prevImportEl.value,
+          focused: document.activeElement === prevImportEl,
+          start: prevImportEl.selectionStart ?? prevImportEl.value.length,
+          end: prevImportEl.selectionEnd ?? prevImportEl.value.length,
+        }
+      : null;
     const warningsBox = state.packModalWarnings.length > 0
       ? `<div class="pack-warnings-box">${state.packModalWarnings.slice(0, 4).map((w) => `<div>${esc(w)}</div>`).join('')}</div>`
       : '';
@@ -2055,10 +2120,36 @@ function renderLayer(layer) {
           </div>
         </div>`
       : '';
+    if (savedImport) {
+      const nextImportEl = document.getElementById('pack-import-json');
+      if (nextImportEl) {
+        nextImportEl.value = savedImport.value;
+        if (nextImportEl.setSelectionRange) {
+          const maxLen = savedImport.value.length;
+          nextImportEl.setSelectionRange(Math.min(maxLen, savedImport.start), Math.min(maxLen, savedImport.end));
+        }
+        if (savedImport.focused) nextImportEl.focus();
+      }
+    }
   } else if (layer === 'editor') {
     if (!state.editorModal) {
       slot.innerHTML = '';
     } else {
+      const edFieldIds = ['ed-title', 'ed-id', 'ed-cat', 'ed-summary', 'ed-when', 'ed-avoid', 'ed-tags', 'ed-prompt'];
+      const prevForm = document.getElementById('custom-prompt-form');
+      const savedEditor = prevForm
+        ? {
+            values: Object.fromEntries(
+              edFieldIds.map((id) => {
+                const el = document.getElementById(id);
+                return [id, el ? el.value : null];
+              })
+            ),
+            focusedId: edFieldIds.find((id) => document.activeElement?.id === id) || '',
+            start: document.activeElement?.selectionStart ?? null,
+            end: document.activeElement?.selectionEnd ?? null,
+          }
+        : null;
       const ed = state.editorModal;
       const p = ed.prompt || {};
       const cat = getLocalizedData();
@@ -2117,6 +2208,23 @@ function renderLayer(layer) {
           </div>
         </form>
       </div>`;
+      if (savedEditor) {
+        for (const id of edFieldIds) {
+          const val = savedEditor.values[id];
+          const el = document.getElementById(id);
+          if (el && val !== null) el.value = val;
+        }
+        if (savedEditor.focusedId) {
+          const focusEl = document.getElementById(savedEditor.focusedId);
+          if (focusEl) {
+            if (focusEl.setSelectionRange && typeof savedEditor.start === 'number' && typeof savedEditor.end === 'number') {
+              const maxLen = focusEl.value.length;
+              focusEl.setSelectionRange(Math.min(maxLen, savedEditor.start), Math.min(maxLen, savedEditor.end));
+            }
+            focusEl.focus();
+          }
+        }
+      }
     }
   } else if (layer === 'palette') {
     slot.innerHTML = state.paletteOpen
@@ -2631,6 +2739,7 @@ async function handleImportPackFromText(rawText) {
 }
 
 function reconcileOpenInspectorAndPalette() {
+  if (state.disposed || typeof document === 'undefined') return;
   if (state.drawerOpen) {
     if (state.selectedPromptId && getPromptById(state.selectedPromptId)) {
       renderLayer('drawer');
@@ -2638,8 +2747,8 @@ function reconcileOpenInspectorAndPalette() {
       closeLayer('drawer');
     }
   }
-  if (viewMode === 'tab' && state.tab === 'library') {
-    if (state.pinnedDockedPromptId && !getPromptById(state.pinnedDockedPromptId)) {
+  if (state.tab === 'library') {
+    if (viewMode === 'tab' && state.pinnedDockedPromptId && !getPromptById(state.pinnedDockedPromptId)) {
       state.pinnedDockedPromptId = null;
     }
     patchLibraryResults();
@@ -2651,14 +2760,17 @@ async function reloadExternalPackFromWorker(expectedPackPath) {
   const seq = ++state.packReloadSeq;
   try {
     const res = await callWorker('atlas.listPromptsPage', { source: 'pack', offset: 0, limit: 20 });
+    if (state.disposed || typeof document === 'undefined') return;
     if (seq !== state.packReloadSeq || String(state.settings.customPackPath || '') !== expectedPackPath) return;
     if (res?.ok) {
       state.packPrompts = Array.isArray(res.items) ? res.items : [];
       state.packTotal = Number.isFinite(res.total) ? res.total : state.packPrompts.length;
+      state.packRevision = typeof res.revision === 'string' ? res.revision : '';
       state.packWarnings = Array.isArray(res.warnings) ? res.warnings : [];
     } else if (res?.error === 'pack_read_failed') {
       state.packPrompts = [];
       state.packTotal = 0;
+      state.packRevision = '';
       state.packWarnings = Array.isArray(res.warnings) ? res.warnings : ['External pack could not be read.'];
     }
     reconcileOpenInspectorAndPalette();
@@ -2701,11 +2813,13 @@ async function bootstrap() {
       state.packReloadSeq++;
       state.packPrompts = [];
       state.packTotal = 0;
+      state.packRevision = '';
       state.packWarnings = [];
     } else if (shouldApplyPack) {
       state.packReloadSeq++;
       state.packPrompts = Array.isArray(data.packPrompts) ? data.packPrompts : [];
       state.packTotal = Number.isFinite(data.packTotal) ? data.packTotal : state.packPrompts.length;
+      state.packRevision = typeof data.packRevision === 'string' ? data.packRevision : '';
       state.packWarnings = Array.isArray(data.packWarnings) ? data.packWarnings : [];
     }
     state.truncatedForIpc = Boolean(data.truncatedForIpc);
@@ -2836,11 +2950,26 @@ document.addEventListener('click', async (ev) => {
     return;
   }
 
+  const isCardActionStale = (btn, prompt) => {
+    const box = btn.closest('[data-rendered-fp]');
+    if (!box) return false;
+    const fp = box.dataset.renderedFp;
+    const lg = box.dataset.renderedLang;
+    return Boolean((fp && fp !== promptCacheFingerprint(prompt)) || (lg && lg !== currentLang()));
+  };
+
   const pushCardBtn = target.closest('[data-push-prompt]');
   if (pushCardBtn) {
     ev.stopPropagation();
     const p = getPromptById(pushCardBtn.dataset.pushPrompt);
-    if (p) await pushPrompt(getRenderedPrompt(p).text, { enter: false, promptId: p.id, title: p.title });
+    if (!p) return;
+    if (isCardActionStale(pushCardBtn, p)) {
+      if (state.tab === 'library') patchLibraryResults();
+      else updateStudioDerivedPanels();
+      showToast(tr().errTargetsStale, 'error');
+      return;
+    }
+    await pushPrompt(getRenderedPrompt(p).text, { enter: false, promptId: p.id, title: p.title });
     return;
   }
 
@@ -2848,7 +2977,14 @@ document.addEventListener('click', async (ev) => {
   if (copyCardBtn) {
     ev.stopPropagation();
     const p = getPromptById(copyCardBtn.dataset.copyPrompt);
-    if (p) await copyPrompt(getRenderedPrompt(p).text, p.id, p.title, `card:${p.id}`);
+    if (!p) return;
+    if (isCardActionStale(copyCardBtn, p)) {
+      if (state.tab === 'library') patchLibraryResults();
+      else updateStudioDerivedPanels();
+      showToast(tr().errTargetsStale, 'error');
+      return;
+    }
+    await copyPrompt(getRenderedPrompt(p).text, p.id, p.title, `card:${p.id}`);
     return;
   }
 
@@ -2856,19 +2992,24 @@ document.addEventListener('click', async (ev) => {
   if (applyBtn) {
     ev.stopPropagation();
     const p = getPromptById(applyBtn.dataset.applyPrompt);
-    if (p) {
-      const next = state.ghost.draft.trim() ? `${state.ghost.draft.trim()}\n\n${p.prompt}` : p.prompt;
-      bumpDraftRevision();
-      state.ghost = clearGhostUndo(updateGhostDraft(state.ghost, next, computeGhostSuggestions(next, { lang: currentLang() })));
-      const ta = document.getElementById('studio-draft');
-      if (ta) {
-        ta.value = next;
-        ta.focus();
-      }
-      updateStudioDerivedPanels();
-      scheduleAiSuggest();
-      showToast(tr().toastDraftLoaded, 'neutral');
+    if (!p) return;
+    if (isCardActionStale(applyBtn, p)) {
+      if (state.tab === 'library') patchLibraryResults();
+      else updateStudioDerivedPanels();
+      showToast(tr().errTargetsStale, 'error');
+      return;
     }
+    const next = state.ghost.draft.trim() ? `${state.ghost.draft.trim()}\n\n${p.prompt}` : p.prompt;
+    bumpDraftRevision();
+    state.ghost = clearGhostUndo(updateGhostDraft(state.ghost, next, computeGhostSuggestions(next, { lang: currentLang() })));
+    const ta = document.getElementById('studio-draft');
+    if (ta) {
+      ta.value = next;
+      ta.focus();
+    }
+    updateStudioDerivedPanels();
+    scheduleAiSuggest();
+    showToast(tr().toastDraftLoaded, 'neutral');
     return;
   }
 
@@ -2905,47 +3046,69 @@ document.addEventListener('click', async (ev) => {
         if (res?.ok && Array.isArray(res.items)) {
           const seen = new Set(state.packPrompts.map((x) => x.id));
           const added = res.items.filter((x) => x?.id && !seen.has(x.id));
-          if (added.length > 0) {
+          const revDrift = Boolean(state.packRevision && res.revision && res.revision !== state.packRevision);
+          if (!revDrift && added.length > 0) {
             state.packPrompts = [...state.packPrompts, ...added];
             state.packTotal = res.total;
-          } else if (state.packPrompts.length < res.total) {
-            // Contiguous gap recovery when an external pack reorders between requests.
-            const missing = [];
-            let offset = 0;
+            if (typeof res.revision === 'string') state.packRevision = res.revision;
+            if (Array.isArray(res.warnings)) state.packWarnings = res.warnings;
+          } else if (revDrift || state.packPrompts.length < res.total) {
+            // Full-snapshot replacement on revision drift or reorder so deleted/stale items never stay mixed with new pages.
+            let freshItems = [];
+            let snapRevision = '';
+            let snapWarnings = null;
             let total = res.total;
             let scanFailed = false;
             let lastScanErr = null;
-            for (let guard = 0; guard < 100; guard++) {
-              const scan = await callWorker('atlas.listPromptsPage', { source: 'pack', offset, limit: 50 });
-              if (isPackStale()) return;
-              if (!scan?.ok || !Array.isArray(scan.items)) {
-                scanFailed = true;
-                lastScanErr = scan;
-                break;
-              }
-              if (Number.isFinite(scan.total)) total = scan.total;
-              if (scan.items.length === 0) break;
-              for (const item of scan.items) {
-                if (item?.id && !seen.has(item.id)) {
-                  seen.add(item.id);
-                  missing.push(item);
+            for (let snapRetry = 0; snapRetry < 2; snapRetry++) {
+              freshItems = [];
+              const freshSeen = new Set();
+              snapRevision = '';
+              snapWarnings = null;
+              let offset = 0;
+              let driftedMidScan = false;
+              scanFailed = false;
+              lastScanErr = null;
+              for (let guard = 0; guard < 100; guard++) {
+                const scan = await callWorker('atlas.listPromptsPage', { source: 'pack', offset, limit: 50 });
+                if (isPackStale()) return;
+                if (!scan?.ok || !Array.isArray(scan.items)) {
+                  scanFailed = true;
+                  lastScanErr = scan;
+                  break;
                 }
+                if (!snapRevision && typeof scan.revision === 'string') snapRevision = scan.revision;
+                else if (snapRevision && scan.revision && scan.revision !== snapRevision) {
+                  driftedMidScan = true;
+                  break;
+                }
+                if (Array.isArray(scan.warnings)) snapWarnings = scan.warnings;
+                if (Number.isFinite(scan.total)) total = scan.total;
+                if (scan.items.length === 0) break;
+                for (const item of scan.items) {
+                  if (item?.id && !freshSeen.has(item.id)) {
+                    freshSeen.add(item.id);
+                    freshItems.push(item);
+                  }
+                }
+                offset += scan.items.length;
+                if (!scan.hasMore || offset >= total) break;
               }
-              offset += scan.items.length;
-              if (!scan.hasMore || offset >= total) break;
+              if (!driftedMidScan || scanFailed) break;
             }
             if (isPackStale()) return;
-            if (missing.length > 0) {
-              state.packPrompts = [...state.packPrompts, ...missing];
-              state.packTotal = Math.max(total, state.packPrompts.length);
-            } else if (!scanFailed) {
-              state.packTotal = state.packPrompts.length;
-            }
-            if (scanFailed) {
+            if (!scanFailed) {
+              state.packPrompts = freshItems;
+              state.packTotal = Math.max(total, freshItems.length);
+              if (snapRevision) state.packRevision = snapRevision;
+              if (Array.isArray(snapWarnings)) state.packWarnings = snapWarnings;
+            } else {
               showToast(translateWorkerError(lastScanErr).msg, 'error');
             }
           } else {
             state.packTotal = Math.min(state.packTotal, state.packPrompts.length);
+            if (typeof res.revision === 'string') state.packRevision = res.revision;
+            if (Array.isArray(res.warnings)) state.packWarnings = res.warnings;
           }
           if (isPackStale()) return;
           state.libraryVisibleLimit = Math.max(state.libraryVisibleLimit, state.customPrompts.length + state.packPrompts.length + 40);
@@ -3317,10 +3480,7 @@ document.addEventListener('click', async (ev) => {
         return;
       }
       if ((res?.error === 'provider_mismatch' || res?.error === 'cli_disabled') && res.settings) {
-        const sync = syncSettingsAndInvalidate(res.settings, undefined, res.settingsGen);
-        syncAiModeControl();
-        if (sync.suggestChanged && state.tab === 'studio' && !state.aiSuggestPending) refreshGhostSuggestions();
-        updateStudioDerivedPanels();
+        applySettingsSnapshot(res.settings, undefined, res.settingsGen);
         showToast(res.error === 'provider_mismatch' ? tr().errProviderMismatch : tr().aiPolishFallback('cli_disabled'), 'neutral');
       } else if (res?.ok && res.optimizedText) {
         state.aiPolishText = res.optimizedText;
@@ -3846,13 +4006,25 @@ document.addEventListener('focusin', (ev) => {
 });
 
 function cleanupHostListeners() {
+  state.disposed = true;
   clearAiSuggestTimer();
   clearTimeout(state.toastTimer);
   clearTimeout(state.copiedTimer);
-  if (state.activeOptOutHoldId && !isPreviewMode) {
+  if (state.pendingAiMode === 'off' && !isPreviewMode) {
+    // Hand off pending opt-out directly to the worker so teardown never drops an outstanding Off request.
+    const holdId = state.activeOptOutHoldId;
+    state.activeOptOutHoldId = '';
+    state.pendingAiMode = null;
+    callWorker('atlas.setAiMode', {
+      mode: 'off',
+      target: 'suggest',
+      ownerId: PANEL_INSTANCE_ID,
+      ...(holdId ? { holdId } : {}),
+    }).catch(() => {});
+  } else if (state.activeOptOutHoldId && !isPreviewMode) {
     const rel = state.activeOptOutHoldId;
     state.activeOptOutHoldId = '';
-    callWorker('atlas.releaseOptOut', { holdId: rel }).catch(() => {});
+    callWorker('atlas.releaseOptOut', { target: 'suggest', holdId: rel, ownerId: PANEL_INSTANCE_ID }).catch(() => {});
   }
   for (const d of hostDisposers) {
     try {
@@ -3883,26 +4055,7 @@ if (api?.plugin?.on) {
 
   const settingsDisp = api.plugin.on('atlas.settingsChanged', (payload) => {
     if (!payload?.settings || typeof payload.settings !== 'object') return;
-    const sync = syncSettingsAndInvalidate(payload.settings, payload.detectedAiCli, payload.settingsGen);
-    if (!sync.applied) return;
-    if (sync.packPathChanged) {
-      state.packReloadSeq++;
-      state.packPrompts = [];
-      state.packTotal = 0;
-      state.packWarnings = [];
-      if (state.settings.customPackPath) {
-        reloadExternalPackFromWorker(String(state.settings.customPackPath));
-      }
-      reconcileOpenInspectorAndPalette();
-      if (state.tab !== 'library') updateStudioDerivedPanels();
-    }
-    syncAiModeControl();
-    if (sync.langChanged && !state.langOverride) {
-      renderApp({ preserveOverlays: false });
-    } else if (state.tab === 'studio') {
-      if ((sync.suggestChanged || sync.langChanged) && !state.aiSuggestPending) refreshGhostSuggestions();
-      updateStudioDerivedPanels();
-    }
+    applySettingsSnapshot(payload.settings, payload.detectedAiCli, payload.settingsGen);
   });
   if (settingsDisp) hostDisposers.push(settingsDisp);
 }

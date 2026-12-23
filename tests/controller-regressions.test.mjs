@@ -1723,3 +1723,289 @@ test('Gate 6 Cycle 8 UI: overlapping Off hold blocks second panel, drawer refres
     }
   }
 });
+
+test('Gate 6 Cycle 9 UI: pagehide preserves pending Off, sidebar card swap stays fresh, ack reconciles pack, shell->agent forces reselect, forms survive lang change, defaultStyle invalidates AI, and revision drift replaces pack cleanly', async () => {
+  const realSetTimeout = globalThis.setTimeout;
+  const pause = () => new Promise((r) => setImmediate(r));
+
+  // P1 #2 + P3 #11: real panels.post wired; Off stays displayed during intermediate codex broadcast and persists after pagehide.
+  {
+    const store = { language: 'en', theme: 'auto', defaultStyle: 'claude-xml', pasteMode: 'auto', aiSuggestCli: 'claude', aiPolishCli: 'off', customPackPath: '' };
+    const handlers = new Map();
+    const sent = [];
+    let releaseFirstSet;
+    let ctx;
+    const orca = {
+      api: { major: 1, minor: 10 },
+      log: () => {},
+      panels: {
+        handle: (k, h) => handlers.set(k, h),
+        post: (ev, payload) => { if (ctx) ctx.emitPlugin(ev, payload); },
+      },
+      events: { on: () => ({ dispose() {} }) },
+      commands: { register: () => ({ dispose() {} }) },
+      storage: { get: async () => null, set: async () => {}, delete: async () => {} },
+      settings: { onDidChange: () => ({ dispose() {} }) },
+      host: {
+        has: () => true,
+        call: async (m, p) => {
+          if (m === 'settings.get') return { settings: { ...store } };
+          if (m === 'settings.set') {
+            if (!releaseFirstSet) {
+              return new Promise((r) => {
+                releaseFirstSet = () => { store[p.key] = p.value; r({ ok: true }); };
+              });
+            }
+            store[p.key] = p.value;
+            return { ok: true };
+          }
+          if (m === 'workspace.readContext') return { workspaceId: 'ws-1', displayName: 'demo', branch: 'main', terminals: [] };
+          if (m === 'workspace.list') return { workspaces: [{ id: 'ws-1', name: 'demo', branch: 'main', path: '' }] };
+          if (m === 'agents.list') return { agents: [] };
+          if (m === 'terminal.list') return { terminals: [] };
+          return {};
+        },
+      },
+    };
+    const w = await startWorker(orca, {
+      detectCliFn: () => 'claude',
+      aiSuggestFn: async (_d, o) => { sent.push(o.cli); return { ok: true, cli: o.cli, suggestions: [{ id: 'ai-0', label: 'X', suffix: ' x.', isAi: true, isStarter: false, lang: 'en' }] }; },
+    });
+    ctx = await mountController({
+      mode: 'tab',
+      handler: (name, input) => handlers.get(name)(input),
+    });
+    try {
+      await ctx.flush();
+      const sel = ctx.document.getElementById('ai-mode-select');
+      sel.value = 'codex';
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+      await pause();
+      sel.value = 'off';
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+      await pause();
+      assert.equal(sel.value, 'off');
+
+      // Fire pagehide while codex write is still stalled: Off handoff must keep blocking Panel B and persist Off!
+      ctx.window.dispatchEvent(new Event('pagehide'));
+      await pause();
+      const duringRes = await handlers.get('atlas.aiSuggest')({ draft: 'panel b after pagehide', expectedCli: 'claude' });
+      assert.equal(duringRes.ok, false);
+      assert.equal(duringRes.error, 'cli_disabled');
+      assert.equal(sent.length, 0);
+
+      // Release initial codex write -> queued Off write handed to worker persists 'off'.
+      releaseFirstSet();
+      await pause();
+      await new Promise((r) => realSetTimeout(r, 20));
+      assert.equal(store.aiSuggestCli, 'off');
+      assert.equal(sent.length, 0);
+    } finally {
+      ctx.cleanup();
+      await w.stop();
+    }
+  }
+
+  // P1 #3: sidebar pack card refreshes on pack swap (reused ID) and pushes matching BODY_B.
+  {
+    const pushCalls = [];
+    const packA = { id: 'pack--x', title: 'Original Red', summary: 'first', whenToUse: 'a', category: 'build-code', sourceId: 'custom', tags: [], prompt: 'BODY_A', origin: 'pack' };
+    const packB = { id: 'pack--x', title: 'Replacement Blue', summary: 'second', whenToUse: 'b', category: 'build-code', sourceId: 'custom', tags: [], prompt: 'BODY_B', origin: 'pack' };
+    const boot = makeBootstrap({
+      workspace: { id: 'ws-1', name: 'demo' },
+      targets: [{ terminalId: 'term-1', label: 'zsh', agent: null, state: 'terminal', isAgent: false, supportsBracketedPaste: false }],
+    });
+    boot.settings.customPackPath = '/a.json';
+    boot.settingsGen = 1;
+    boot.packPrompts = [packA];
+    boot.packTotal = 1;
+    const ctx = await mountController({
+      mode: 'panel',
+      handler: async (name, input) => {
+        if (name === 'atlas.bootstrap') return boot;
+        if (name === 'atlas.listPromptsPage') return { ok: true, source: 'pack', offset: 0, total: 1, revision: 'rb', items: [packB], hasMore: false, warnings: [] };
+        if (name === 'atlas.push') { pushCalls.push(input); return { ok: true, targetLabel: 'zsh', mode: 'single-line' }; }
+        return { ok: true };
+      },
+    });
+    try {
+      await ctx.flush();
+      ctx.click('[data-tab="library"]');
+      ctx.input('#library-search', 'Original Red');
+      assert.ok(ctx.document.querySelector('[data-push-prompt="pack--x"]'));
+      ctx.emitPlugin('atlas.settingsChanged', {
+        settings: { ...boot.settings, customPackPath: '/b.json' },
+        settingsGen: 2,
+      });
+      await ctx.flush();
+      ctx.input('#library-search', 'Replacement Blue');
+      assert.equal(ctx.document.body.textContent.includes('Original Red'), false);
+      ctx.click('[data-push-prompt="pack--x"]');
+      await ctx.flush();
+      assert.equal(pushCalls.length, 1);
+      assert.equal(pushCalls[0].text, 'BODY_B');
+    } finally {
+      ctx.cleanup();
+    }
+  }
+
+  // P1 #4: setAiMode ack carrying pack path B reconciles pack & closes stale BODY_A drawer even before settingsChanged arrives.
+  {
+    const pushCalls = [];
+    const packA = { id: 'pack--x', title: 'Original Red', summary: 'first', whenToUse: 'a', category: 'build-code', sourceId: 'custom', tags: [], prompt: 'BODY_A', origin: 'pack' };
+    const packB = { id: 'pack--x', title: 'Replacement Blue', summary: 'second', whenToUse: 'b', category: 'build-code', sourceId: 'custom', tags: [], prompt: 'BODY_B', origin: 'pack' };
+    const boot = makeBootstrap({
+      workspace: { id: 'ws-1', name: 'demo' },
+      targets: [{ terminalId: 'term-1', label: 'zsh', agent: null, state: 'terminal', isAgent: false, supportsBracketedPaste: false }],
+    });
+    boot.settings.customPackPath = '/a.json';
+    boot.settings.aiSuggestCli = 'claude';
+    boot.settingsGen = 1;
+    boot.packPrompts = [packA];
+    boot.packTotal = 1;
+    const ctx = await mountController({
+      mode: 'panel',
+      handler: async (name, input) => {
+        if (name === 'atlas.bootstrap') return boot;
+        if (name === 'atlas.setAiMode') {
+          return {
+            ok: true,
+            aiSuggestCli: 'codex',
+            aiPolishCli: 'off',
+            settings: { ...boot.settings, aiSuggestCli: 'codex', customPackPath: '/b.json' },
+            settingsGen: 2,
+          };
+        }
+        if (name === 'atlas.listPromptsPage') return { ok: true, source: 'pack', offset: 0, total: 1, revision: 'rb', items: [packB], hasMore: false, warnings: [] };
+        if (name === 'atlas.push') { pushCalls.push(input); return { ok: true, targetLabel: 'zsh', mode: 'single-line' }; }
+        return { ok: true };
+      },
+    });
+    try {
+      await ctx.flush();
+      const sel = ctx.document.getElementById('ai-mode-select');
+      ctx.click('[data-tab="library"]');
+      ctx.input('#library-search', 'Original Red');
+      ctx.click('[data-open-prompt="pack--x"]');
+      assert.equal(ctx.document.getElementById('inspector-prompt-preview').textContent.includes('BODY_A'), true);
+      ctx.click('[data-tab="studio"]');
+      sel.value = 'codex';
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+      await ctx.flush();
+      // Drawer closed immediately upon ack-delivered packPathChanged; matching event cannot skip reload.
+      assert.equal(ctx.document.getElementById('inspector-prompt-preview'), null);
+      ctx.emitPlugin('atlas.settingsChanged', {
+        settings: { ...boot.settings, aiSuggestCli: 'codex', customPackPath: '/b.json' },
+        settingsGen: 2,
+      });
+      await ctx.flush();
+      ctx.click('[data-tab="library"]');
+      ctx.input('#library-search', 'Replacement Blue');
+      ctx.click('[data-open-prompt="pack--x"]');
+      assert.equal(ctx.document.getElementById('inspector-prompt-preview').textContent.includes('BODY_B'), true);
+      ctx.click('[data-drawer-action="submit"]');
+      await ctx.flush();
+      assert.equal(pushCalls.length, 1);
+      assert.equal(pushCalls[0].text, 'BODY_B');
+    } finally {
+      ctx.cleanup();
+    }
+  }
+
+  // P2 #6 + P2 #7 + P2 #8 + P2 #9
+  {
+    const pushCalls = [];
+    const mkPack = (id) =>
+      validatePrompt({ id: `pack--${id}`, title: `Title ${id}`, prompt: `Body ${id}`, category: 'build-code' }, { origin: 'pack' }).prompt;
+    const updatedPack = [mkPack('new'), mkPack('b'), mkPack('c')];
+    const boot = makeBootstrap({
+      workspace: { id: 'ws-1', name: 'demo' },
+      targets: [{ terminalId: 'term-1', label: 'zsh', agent: null, state: 'terminal', isAgent: false, supportsBracketedPaste: false }],
+    });
+    boot.settings.aiPolishCli = 'claude';
+    boot.settings.defaultStyle = 'claude-xml';
+    boot.settings.customPackPath = '/pack.json';
+    boot.settingsGen = 1;
+    boot.packPrompts = [mkPack('a'), mkPack('b')];
+    boot.packTotal = 3;
+    boot.packRevision = 'rev-old';
+    const ctx = await mountController({
+      mode: 'tab',
+      handler: async (name, input) => {
+        if (name === 'atlas.bootstrap') return boot;
+        if (name === 'atlas.push') { pushCalls.push(input); return { ok: true, targetLabel: 'Claude', mode: 'bracketed' }; }
+        if (name === 'atlas.aiPolish') return { ok: true, cli: 'claude', optimizedText: 'OLD_STYLE_POLISH' };
+        if (name === 'atlas.listPromptsPage') {
+          return {
+            ok: true,
+            source: 'pack',
+            offset: input.offset,
+            total: 3,
+            revision: 'rev-new',
+            warnings: ['REV_UPDATED_WARN'],
+            items: updatedPack.slice(input.offset, input.offset + input.limit),
+            hasMore: input.offset + input.limit < 3,
+          };
+        }
+        return { ok: true };
+      },
+    });
+    try {
+      await ctx.flush();
+      // P2 #6: shell -> agent transition clears selection & blocks submit until reselected.
+      ctx.emitPlugin('atlas.targetsChanged', {
+        workspace: { id: 'ws-1', name: 'demo' },
+        targets: [{ terminalId: 'term-1', label: 'Claude', agent: 'claude', state: 'waiting', isAgent: true, supportsBracketedPaste: true }],
+        seq: 2,
+      });
+      assert.equal(ctx.document.getElementById('target-select').value, '');
+      ctx.input('#studio-draft', 'do not send');
+      ctx.click('[data-action="submit-draft"]');
+      await ctx.flush();
+      assert.equal(pushCalls.length, 0);
+
+      // P2 #8: external defaultStyle change invalidates completed Deep Polish output.
+      ctx.click('[data-action="ai-polish"]');
+      await ctx.flush();
+      assert.match(ctx.document.getElementById('optimizer-panel').textContent, /OLD_STYLE_POLISH/);
+      ctx.emitPlugin('atlas.settingsChanged', {
+        settings: { ...boot.settings, defaultStyle: 'matt-grill' },
+        settingsGen: 2,
+      });
+      assert.equal(ctx.document.getElementById('optimizer-panel').textContent.includes('OLD_STYLE_POLISH'), false);
+
+      // P2 #7: external language change preserves unsaved editor and pack import values.
+      ctx.click('[data-tab="library"]');
+      ctx.click('[data-action="new-prompt"]');
+      ctx.input('#ed-prompt', 'UNSAVED_EDITOR_TEXT');
+      ctx.emitPlugin('atlas.settingsChanged', {
+        settings: { ...boot.settings, defaultStyle: 'matt-grill', language: 'zh-CN' },
+        settingsGen: 3,
+      });
+      assert.equal(ctx.document.getElementById('ed-prompt').value, 'UNSAVED_EDITOR_TEXT');
+      ctx.click('[data-action="close-editor"]');
+
+      ctx.click('[data-action="open-packs"]');
+      ctx.input('#pack-import-json', 'UNSAVED_PACK_JSON');
+      ctx.emitPlugin('atlas.settingsChanged', {
+        settings: { ...boot.settings, defaultStyle: 'matt-grill', language: 'en' },
+        settingsGen: 4,
+      });
+      assert.equal(ctx.document.getElementById('pack-import-json').value, 'UNSAVED_PACK_JSON');
+      ctx.click('[data-action="close-packs"]');
+
+      // P2 #9: same-path pack revision drift on Load More replaces stale A with NEW and applies updated warnings.
+      ctx.click('[data-tab="library"]');
+      ctx.click('[data-load-more="pack"]');
+      await ctx.flush();
+      assert.equal(ctx.document.querySelector('#library-results [data-card-id="pack--a"]'), null);
+      assert.ok(ctx.document.querySelector('#library-results [data-card-id="pack--new"]'));
+      assert.ok(ctx.document.querySelector('#library-results [data-card-id="pack--b"]'));
+      assert.ok(ctx.document.querySelector('#library-results [data-card-id="pack--c"]'));
+      assert.equal(ctx.document.querySelector('[data-load-more="pack"]'), null);
+      assert.equal(ctx.document.body.textContent.includes('REV_UPDATED_WARN'), true);
+    } finally {
+      ctx.cleanup();
+    }
+  }
+});
