@@ -636,22 +636,34 @@ test('Push auto-copies cleanly with + Terminal action when targets are empty (na
   }
 });
 
-test('AI Deep Polish supports Diff view and real AI ghost-text ignores stale responses', async () => {
+test('AI Deep Polish supports Diff view, explicit opt-in reverts on write failure, filters custom titles, and clears stale AI state', async () => {
   const realSetTimeout = globalThis.setTimeout;
   let resolveSuggest1;
   let resolveSuggest2;
-  let suggestCount = 0;
-  const boot = makeBootstrap();
-  boot.settings.aiPolishCli = 'auto';
+  let rejectSuggest3;
+  let resolveSuggest4;
+  const suggestInputs = [];
+  let setAiModeFails = true;
+  const boot = makeBootstrap({
+    customPrompts: [makeCustom('custom-go-secret', 'Optimize Go API secret internal runbook', 'SECRET_CUSTOM_GO_TITLE')],
+    customTotal: 1,
+  });
+  boot.settings.aiPolishCli = 'off';
   boot.detectedAiCli = 'claude';
   const ctx = await mountController({
     mode: 'tab',
     handler: async (name, input) => {
       if (name === 'atlas.bootstrap') return boot;
+      if (name === 'atlas.setAiMode') {
+        if (setAiModeFails) return { ok: false, error: 'settings_write_failed' };
+        return { ok: true, aiPolishCli: input.mode, detectedAiCli: 'claude' };
+      }
       if (name === 'atlas.aiSuggest') {
-        suggestCount++;
-        if (suggestCount === 1) return new Promise((r) => { resolveSuggest1 = r; });
-        return new Promise((r) => { resolveSuggest2 = r; });
+        suggestInputs.push(input);
+        if (suggestInputs.length === 1) return new Promise((r) => { resolveSuggest1 = r; });
+        if (suggestInputs.length === 2) return new Promise((r) => { resolveSuggest2 = r; });
+        if (suggestInputs.length === 3) return new Promise((_r, rej) => { rejectSuggest3 = rej; });
+        return new Promise((r) => { resolveSuggest4 = r; });
       }
       if (name === 'atlas.aiPolish') {
         return { ok: true, cli: 'claude', optimizedText: '<goal>\n' + input.draft + '\n</goal>\n<verify>Run npm test.</verify>' };
@@ -660,18 +672,35 @@ test('AI Deep Polish supports Diff view and real AI ghost-text ignores stale res
     },
   });
   try {
-    assert.match(ctx.document.querySelector('[data-action="cycle-ai-mode"]').textContent, /AI: Auto \(Claude\)/);
+    // Starts explicitly Off with a 1-click opt-in pill when a local CLI is detected.
+    const sel = ctx.document.getElementById('ai-mode-select');
+    assert.ok(sel);
+    assert.equal(sel.value, 'off');
+    assert.match(ctx.document.querySelector('[data-action="enable-detected-ai"]').textContent, /Enable Claude/);
+
+    // Failed persistence reverts select back to off and shows error toast.
+    ctx.click('[data-action="enable-detected-ai"]');
+    await ctx.flush();
+    assert.equal(ctx.document.getElementById('ai-mode-select').value, 'off');
+    assert.ok(ctx.document.querySelector('#toast-root .toast.error'));
+
+    // Succeeding opt-in enables Claude cleanly.
+    setAiModeFails = false;
+    ctx.click('[data-action="enable-detected-ai"]');
+    await ctx.flush();
+    assert.equal(ctx.document.getElementById('ai-mode-select').value, 'claude');
+
     ctx.input('#studio-draft', 'Optimize Go API');
-    // Immediately shows AI thinking state while debouncing.
     assert.match(ctx.document.getElementById('ghost-hint-bar').textContent, /AI thinking/);
     await new Promise((r) => realSetTimeout(r, 620));
     await ctx.flush();
-    assert.equal(suggestCount, 1);
+    assert.equal(suggestInputs.length, 1);
+    assert.equal(suggestInputs[0].relatedTitles.includes('SECRET_CUSTOM_GO_TITLE'), false, 'custom prompt title must never be sent');
 
     ctx.input('#studio-draft', 'Optimize Go API latency');
     await new Promise((r) => realSetTimeout(r, 620));
     await ctx.flush();
-    assert.equal(suggestCount, 2);
+    assert.equal(suggestInputs.length, 2);
 
     // Resolve stale #1 after #2 started -> must be ignored.
     resolveSuggest1({
@@ -692,6 +721,43 @@ test('AI Deep Polish supports Diff view and real AI ghost-text ignores stale res
     assert.match(ctx.document.getElementById('ghost-backdrop').textContent, /pprof CPU profile baseline/);
     assert.match(ctx.document.getElementById('ghost-hint-bar').textContent, /AI · Tab accept · Add pprof/);
 
+    // Accepting ghost then immediately undoing cancels the accepted-draft request and reschedules for the restored draft.
+    ctx.click('[data-action="ghost-accept"]');
+    assert.match(ctx.document.getElementById('ghost-hint-bar').textContent, /AI thinking/);
+    ctx.click('[data-action="ghost-undo"]');
+    assert.match(ctx.document.getElementById('ghost-hint-bar').textContent, /AI thinking/);
+    await new Promise((r) => realSetTimeout(r, 620));
+    await ctx.flush();
+    assert.equal(suggestInputs.length, 3);
+    assert.equal(suggestInputs[2].draft, 'Optimize Go API latency');
+
+    // Changing style clears previous-style AI state and ignores stale catch errors.
+    ctx.click('[data-opt-style="openai-structured"]');
+    assert.equal(ctx.document.getElementById('ghost-backdrop').textContent.includes('pprof CPU profile baseline'), false);
+    rejectSuggest3(new Error('late_network_err'));
+    await ctx.flush();
+    assert.equal(ctx.document.getElementById('ghost-hint-bar').textContent.includes('late_network_err'), false);
+
+    // Wait for style-change suggest #4 to settle so Refresh button appears, then assert force: true.
+    await new Promise((r) => realSetTimeout(r, 620));
+    await ctx.flush();
+    assert.equal(suggestInputs.length, 4);
+    resolveSuggest4({
+      ok: true,
+      cli: 'claude',
+      suggestions: [{ id: 'ai-0', label: 'Add SLO', suffix: ' with p99 latency SLO.', isStarter: false, isAi: true, lang: 'en' }],
+    });
+    await ctx.flush();
+    ctx.click('[data-action="refresh-ai-suggest"]');
+    await ctx.flush();
+    assert.equal(suggestInputs.length, 5);
+    assert.equal(suggestInputs[4].force, true);
+
+    // Clearing draft immediately cancels AI thinking indicator.
+    ctx.click('[data-action="clear-draft"]');
+    assert.equal(ctx.document.getElementById('ghost-hint-bar').textContent.includes('AI thinking'), false);
+    ctx.input('#studio-draft', 'Optimize Go API latency');
+
     // AI Deep Polish enables Diff view against the user's draft.
     ctx.click('[data-action="ai-polish"]');
     await ctx.flush();
@@ -699,6 +765,59 @@ test('AI Deep Polish supports Diff view and real AI ghost-text ignores stale res
     assert.equal(diffBtn.disabled, false);
     ctx.click('[data-opt-view="diff"]');
     assert.ok(ctx.document.querySelector('.diff-line.added'));
+  } finally {
+    ctx.cleanup();
+  }
+});
+
+test('P1 #4/#5: intermediate empty targets preserve reselect guard and createTerminal rejects stale or mismatched responses', async () => {
+  const pushCalls = [];
+  let createResp = null;
+  const ctx = await mountController({
+    mode: 'panel',
+    handler: async (name, input) => {
+      if (name === 'atlas.bootstrap') {
+        return makeBootstrap({
+          workspace: { id: 'ws-1', name: 'demo' },
+          targets: [{ terminalId: 'term-1', label: 'Shell 1', state: 'terminal', isAgent: false, supportsBracketedPaste: false }],
+          seq: 1,
+        });
+      }
+      if (name === 'atlas.push') {
+        pushCalls.push(input);
+        return { ok: true, terminalId: input.terminalId, targetLabel: 'Shell', mode: 'single-line' };
+      }
+      if (name === 'atlas.createTerminal') return createResp;
+      return { ok: true };
+    },
+  });
+  try {
+    // Targets transition term-1 -> [] -> term-2: reselect guard MUST survive empty intermediate list.
+    ctx.emitPlugin('atlas.targetsChanged', { workspace: { id: 'ws-1', name: 'demo' }, targets: [], seq: 2 });
+    ctx.emitPlugin('atlas.targetsChanged', {
+      workspace: { id: 'ws-1', name: 'demo' },
+      targets: [{ terminalId: 'term-2', label: 'Shell 2', state: 'terminal', isAgent: false, supportsBracketedPaste: false }],
+      seq: 3,
+    });
+    assert.equal(ctx.document.getElementById('target-select').value, '');
+    ctx.input('#studio-draft', 'Run unit tests');
+    ctx.click('[data-action="push-draft"]');
+    await ctx.flush();
+    assert.equal(pushCalls.length, 0);
+
+    // Emit empty targets so + Terminal button renders, then test stale/mismatched createTerminal response.
+    ctx.emitPlugin('atlas.targetsChanged', { workspace: { id: 'ws-1', name: 'demo' }, targets: [], seq: 4 });
+    createResp = {
+      ok: true,
+      terminalId: 'term-wrong-ws',
+      workspace: { id: 'ws-2', name: 'other' },
+      targets: [{ terminalId: 'term-wrong-ws', label: 'Other', state: 'terminal', isAgent: false, supportsBracketedPaste: false }],
+      seq: 0,
+    };
+    ctx.click('[data-action="create-terminal"]');
+    await ctx.flush();
+    assert.notEqual(ctx.document.getElementById('target-select')?.value, 'term-wrong-ws');
+    assert.ok(ctx.document.querySelector('#toast-root .toast.error'));
   } finally {
     ctx.cleanup();
   }

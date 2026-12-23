@@ -879,34 +879,30 @@ export const MATT_ZH = {
     originNote: '改编自 Matt Pocock (@mattpocockuk) 在 X 与 AI Hero 普及的 AFK / Ralph 自主循环工作流。',
   },
   'matt-shumer-x-self-critique-reflection': {
-    title: 'Matt Shumer <thinking> + <reflection> 自我纠错',
-    summary: '在单轮回复内强制分离初步推理、苛刻自我挑刺与洁净终稿，显著减少疏漏与想当然。',
+    title: 'Matt Shumer 内置校验 + 自我挑刺纠错',
+    summary: '先在内部完成推演与反证，再将精炼的假设核查账本与洁净终稿分离输出，避免冗长草稿污染结果。',
     whenToUse: '复杂技术权衡、重要邮件/方案、逻辑数学推理或高风险决策时。',
     avoidWhen: '简单事实查询，额外反思只会拖慢响应。',
-    prompt: `用严格的三段标签自检法解决 **{{problem}}**：
+    prompt: `用“内部校验 + 两段洁净输出”解决 **{{problem}}**（不要倾倒冗长的逐字草稿推理）：
 
-<thinking>
-逐步推演问题，写明前提假设、竞争方案并得出初稿结论。
-</thinking>
+1. 在内部完成推演、形成候选方案，并切换为苛刻怀疑派评审逐条反证。
+2. 仅输出以下两块：
 
-<reflection>
-切换成**苛刻的怀疑派评审**，死盯 \`<thinking>\` 里的初稿：
-- 哪条假设最脆弱或缺乏支撑？
-- 什么边界情况、反例或隐藏成本会击穿当前结论？
-- 是否存在更简单、锋利或准确的路径？
-明确列出真实缺陷与修正办法（严禁敷衍说“看起来没问题”）。
-</reflection>
+<assumptions_and_checks>
+- 列出核心前提假设与权衡过的竞争方案。
+- 指出发现的最薄弱假设、反例、边界条件或隐藏成本，以及具体修正办法（严禁敷衍说“看起来没问题”）。
+</assumptions_and_checks>
 
 <output>
-只输出吸纳全部 \`<reflection>\` 修正后的清爽终稿，零废话。
+只输出吸纳全部 \`<assumptions_and_checks>\` 修正后的清爽终稿，零废话。
 </output>`,
     variables: [
       { name: 'problem', label: '待分析的问题或决策', placeholder: '本地优先同步工具（5 万行数据）在 SQLite WAL 和 Postgres 间如何选型？' },
     ],
     anatomy: [
-      { label: '同轮角色切换', explanation: '逼模型在锁定终稿前主动攻击自己刚写下的草稿。' },
+      { label: '内部校验 + 精炼账本', explanation: '用隐式推理加紧凑风险清单替代强制输出冗长思维链。' },
       { label: '禁止敷衍自夸', explanation: '杜绝毫无价值的“检查无误”式走过场。' },
-      { label: '终稿纯净隔离', explanation: '草稿与挑刺过程不污染可直接复制的最终答案。' },
+      { label: '终稿纯净隔离', explanation: '前提核查与可直接复制的最终答案清晰分离。' },
     ],
     tags: ['Matt', '自我反思', 'XML标签', '推理纠错', 'X爆款'],
     originNote: '改编自 Matt Shumer (@mattshumer_) 在 X 广为传播的 reflection 自我纠错提示词模式。',

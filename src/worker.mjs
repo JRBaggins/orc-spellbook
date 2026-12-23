@@ -141,8 +141,19 @@ function compactPromptListForIpc(list, maxItems) {
 
 const asObj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
 
-const VALID_AI_MODES = new Set(['auto', 'claude', 'codex', 'off']);
+const VALID_AI_MODES = new Set(['off', 'claude', 'codex']);
 const SUGGEST_CACHE_LIMIT = 40;
+
+function linkSignal(extSignal, ac) {
+  if (!extSignal || typeof extSignal.addEventListener !== 'function') return () => {};
+  if (extSignal.aborted) {
+    ac.abort(extSignal.reason);
+    return () => {};
+  }
+  const onExtAbort = () => ac.abort(extSignal.reason);
+  extSignal.addEventListener('abort', onExtAbort, { once: true });
+  return () => extSignal.removeEventListener('abort', onExtAbort);
+}
 
 export async function startWorker(
   orca,
@@ -164,11 +175,14 @@ export async function startWorker(
     theme: 'auto',
     defaultStyle: 'claude-xml',
     pasteMode: 'auto',
-    aiPolishCli: 'auto',
+    aiPolishCli: 'off',
     customPackPath: '',
   };
+  let settingsLoadedOnce = false;
+  let lastKnownSafeSettings = { ...settingsCache };
   let workspacesCache = { at: -Infinity, rows: [] };
   let context = null;
+  let activeWorkspaceId = null;
   let lastTargets = [];
   let lastWorkspace = null;
   let targetRefreshSeq = 0;
@@ -210,27 +224,39 @@ export async function startWorker(
   };
 
   async function readSettings(force = false) {
-    if (!force && now() - settingsCache.at < SETTINGS_TTL_MS) return settingsCache;
-    const raw = (await call('settings.get'))?.settings ?? {};
-    settingsCache = {
-      at: now(),
-      language: ['auto', 'zh-CN', 'en'].includes(raw.language) ? raw.language : 'auto',
-      theme: ['auto', 'light', 'dark'].includes(raw.theme) ? raw.theme : 'auto',
-      defaultStyle: [
-        'claude-xml',
-        'openai-structured',
-        'karpathy-surgical',
-        'poteto-evidence',
-        'matt-grill',
-        'lijigang-lisp',
-      ].includes(raw.defaultStyle)
-        ? raw.defaultStyle
-        : 'claude-xml',
-      pasteMode: ['auto', 'bracketed', 'single-line'].includes(raw.pasteMode) ? raw.pasteMode : 'auto',
-      aiPolishCli: VALID_AI_MODES.has(raw.aiPolishCli) ? raw.aiPolishCli : 'auto',
-      customPackPath: typeof raw.customPackPath === 'string' ? raw.customPackPath.trim() : '',
-    };
-    return settingsCache;
+    if (!force && settingsLoadedOnce && now() - settingsCache.at < SETTINGS_TTL_MS) return settingsCache;
+    if (!has('settings.get')) {
+      return settingsLoadedOnce ? lastKnownSafeSettings : { ...settingsCache, aiPolishCli: 'off' };
+    }
+    try {
+      const res = await orca.host.call('settings.get');
+      if (!res || typeof res !== 'object') throw new Error('empty_settings');
+      const raw = res.settings && typeof res.settings === 'object' ? res.settings : {};
+      settingsCache = {
+        at: now(),
+        language: ['auto', 'zh-CN', 'en'].includes(raw.language) ? raw.language : 'auto',
+        theme: ['auto', 'light', 'dark'].includes(raw.theme) ? raw.theme : 'auto',
+        defaultStyle: [
+          'claude-xml',
+          'openai-structured',
+          'karpathy-surgical',
+          'poteto-evidence',
+          'matt-grill',
+          'lijigang-lisp',
+        ].includes(raw.defaultStyle)
+          ? raw.defaultStyle
+          : 'claude-xml',
+        pasteMode: ['auto', 'bracketed', 'single-line'].includes(raw.pasteMode) ? raw.pasteMode : 'auto',
+        aiPolishCli: VALID_AI_MODES.has(raw.aiPolishCli) ? raw.aiPolishCli : 'off',
+        customPackPath: typeof raw.customPackPath === 'string' ? raw.customPackPath.trim() : '',
+      };
+      lastKnownSafeSettings = { ...settingsCache };
+      settingsLoadedOnce = true;
+      return settingsCache;
+    } catch (err) {
+      log(`settings.get failed: ${err?.code ?? ''} ${err?.message ?? err}`);
+      return settingsLoadedOnce ? lastKnownSafeSettings : { ...settingsCache, aiPolishCli: 'off' };
+    }
   }
 
   /**
@@ -839,6 +865,7 @@ export async function startWorker(
       });
     }
 
+    activeWorkspaceId = nextWorkspace?.id || null;
     lastWorkspace = nextWorkspace;
     lastTargets = [...targetsById.values()].sort(
       (a, b) => a.priority - b.priority || a.label.localeCompare(b.label)
@@ -1215,14 +1242,25 @@ export async function startWorker(
     if (!created?.terminalId) {
       return { ok: false, error: 'create_failed' };
     }
-    if (has('terminal.focus')) {
-      await call('terminal.focus', { terminalId: created.terminalId });
-    }
     const after = await refreshTargets();
     if (workspaceEpoch !== arrivalEpoch) {
       return { ok: false, error: 'workspace_changed' };
     }
-    const targets = Array.isArray(after?.targets) ? [...after.targets] : [];
+    if (after?.stale) {
+      return { ok: false, error: 'targets_stale' };
+    }
+    if (!after?.workspace?.id || after.workspace.id !== activeWsId) {
+      return { ok: false, error: 'workspace_changed' };
+    }
+    if (has('terminal.focus')) {
+      await call('terminal.focus', { terminalId: created.terminalId });
+      if (workspaceEpoch !== arrivalEpoch) {
+        return { ok: false, error: 'workspace_changed' };
+      }
+    }
+    const targets = (Array.isArray(after.targets) ? after.targets : []).filter(
+      (t) => !t.workspaceId || t.workspaceId === activeWsId
+    );
     if (!targets.some((t) => t.terminalId === created.terminalId)) {
       targets.push({
         terminalId: created.terminalId,
@@ -1238,9 +1276,9 @@ export async function startWorker(
     return {
       ok: true,
       terminalId: created.terminalId,
-      workspace: after?.workspace || fresh.workspace,
+      workspace: after.workspace,
       targets,
-      seq: after?.seq ?? fresh.seq,
+      seq: after.seq,
     };
   }
 
@@ -1250,13 +1288,32 @@ export async function startWorker(
     if (!VALID_AI_MODES.has(mode)) {
       return { ok: false, error: 'invalid_mode' };
     }
+    if (!has('settings.set')) {
+      return { ok: false, error: 'settings_set_unavailable' };
+    }
+    try {
+      const res = await orca.host.call('settings.set', { key: 'aiPolishCli', value: mode });
+      if (res?.ok !== true) {
+        return { ok: false, error: 'settings_write_failed' };
+      }
+    } catch (err) {
+      log(`settings.set failed: ${err?.code ?? ''} ${err?.message ?? err}`);
+      return { ok: false, error: 'settings_write_failed' };
+    }
     settingsCache = {
       ...settingsCache,
       aiPolishCli: mode,
-      at: now(),
+      at: settingsLoadedOnce ? now() : -Infinity,
     };
-    if (has('settings.set')) {
-      await call('settings.set', { key: 'aiPolishCli', value: mode });
+    lastKnownSafeSettings = {
+      ...lastKnownSafeSettings,
+      aiPolishCli: mode,
+    };
+    if (mode === 'off') {
+      suggestGen++;
+      suggestCache.clear();
+      for (const ac of [...activeSuggestControllers]) ac.abort('cli_disabled');
+      for (const ac of [...activePolishControllers]) ac.abort('cli_disabled');
     }
     return { ok: true, aiPolishCli: mode, detectedAiCli: detectCliFn() };
   }
@@ -1602,8 +1659,9 @@ export async function startWorker(
 
   const activePolishControllers = new Set();
   const activePolishPromises = new Set();
+  const activeSuggestControllers = new Set();
   const activeSuggestPromises = new Set();
-  let activeSuggestController = null;
+  let suggestGen = 0;
   const suggestCache = new Map();
 
   function rememberSuggestCache(key, value) {
@@ -1616,58 +1674,82 @@ export async function startWorker(
     }
   }
 
-  async function handleAiSuggest(rawInput = {}) {
+  function abortReasonError(ac) {
+    if (stopped) return 'worker_stopped';
+    if (ac.signal.reason === 'cli_disabled') return 'cli_disabled';
+    return 'aborted';
+  }
+
+  function abortSupersededSuggests() {
+    for (const prev of [...activeSuggestControllers]) {
+      prev.abort('superseded');
+    }
+  }
+
+  async function handleAiSuggest(rawInput = {}, panelCtx = null) {
     const input = asObj(rawInput);
     if (stopped) {
       return { ok: false, error: 'worker_stopped' };
     }
-    const cfg = await readSettings();
-    if (stopped) {
-      return { ok: false, error: 'worker_stopped' };
-    }
-    if (cfg.aiPolishCli === 'off') {
-      return { ok: false, error: 'cli_disabled' };
-    }
+
+    const gen = ++suggestGen;
+    abortSupersededSuggests();
 
     const draft = typeof input.draft === 'string' ? input.draft : '';
     const trimmed = draft.trim();
     if (!trimmed) return { ok: false, error: 'empty_draft' };
     if (trimmed.length < 4) return { ok: false, error: 'draft_too_short' };
-    if (trimmed.length > MAX_SUGGEST_DRAFT_CHARS) {
+    if (draft.length > MAX_SUGGEST_DRAFT_CHARS) {
       return { ok: false, error: 'draft_too_long', limit: MAX_SUGGEST_DRAFT_CHARS };
     }
 
-    const style = typeof input.style === 'string' && input.style ? input.style : cfg.defaultStyle;
-    const lang = typeof input.lang === 'string' && input.lang ? input.lang : 'en';
-    const relatedTitles = Array.isArray(input.relatedTitles)
-      ? input.relatedTitles.filter((t) => typeof t === 'string' && t.trim()).slice(0, 4)
-      : [];
-    const cacheKey = `${cfg.aiPolishCli}\0${style}\0${lang}\0${draft}`;
-    if (suggestCache.has(cacheKey)) {
-      const cached = suggestCache.get(cacheKey);
-      rememberSuggestCache(cacheKey, cached);
-      return { ok: true, cli: cached.cli, suggestions: cached.suggestions, cached: true };
-    }
-
-    if (activeSuggestController) {
-      activeSuggestController.abort();
-      activeSuggestController = null;
-    }
     const ac = new AbortController();
-    activeSuggestController = ac;
+    const unlinkExt = linkSignal(panelCtx?.signal, ac);
+    activeSuggestControllers.add(ac);
 
     let onAbort = null;
     const work = (async () => {
       try {
         const abortPromise = new Promise((resolve) => {
-          onAbort = () => resolve({ ok: false, error: stopped ? 'worker_stopped' : 'aborted' });
+          onAbort = () => resolve({ ok: false, error: abortReasonError(ac) });
           if (ac.signal.aborted) onAbort();
           else ac.signal.addEventListener('abort', onAbort, { once: true });
         });
+
+        const cfg = await Promise.race([
+          readSettings().then((s) => ({ ok: true, cfg: s })),
+          abortPromise,
+        ]);
+        if (!cfg?.ok) return { ok: false, error: cfg?.error || abortReasonError(ac) };
+        if (stopped) return { ok: false, error: 'worker_stopped' };
+        if (ac.signal.aborted || gen !== suggestGen) return { ok: false, error: abortReasonError(ac) };
+
+        const settings = cfg.cfg;
+        if (settings.aiPolishCli === 'off') {
+          return { ok: false, error: 'cli_disabled' };
+        }
+
+        const style = typeof input.style === 'string' && input.style ? input.style : settings.defaultStyle;
+        const lang = typeof input.lang === 'string' && input.lang ? input.lang : 'en';
+        const relatedTitles = Array.isArray(input.relatedTitles)
+          ? input.relatedTitles
+              .filter((t) => typeof t === 'string' && t.trim())
+              .slice(0, 4)
+              .map((t) => t.trim().slice(0, 80))
+          : [];
+        const force = input.force === true;
+        const cacheKey = `${settings.aiPolishCli}\0${style}\0${lang}\0${JSON.stringify(relatedTitles)}\0${draft}`;
+
+        if (!force && suggestCache.has(cacheKey)) {
+          const cached = suggestCache.get(cacheKey);
+          rememberSuggestCache(cacheKey, cached);
+          return { ok: true, cli: cached.cli, suggestions: cached.suggestions, cached: true };
+        }
+
         const suggestPromise = Promise.resolve()
           .then(() =>
             aiSuggestFn(draft, {
-              cli: cfg.aiPolishCli,
+              cli: settings.aiPolishCli,
               style,
               lang,
               relatedTitles,
@@ -1675,17 +1757,17 @@ export async function startWorker(
             })
           )
           .catch((err) => {
-            if (stopped || ac.signal.aborted) return { ok: false, error: stopped ? 'worker_stopped' : 'aborted' };
+            if (stopped || ac.signal.aborted) return { ok: false, error: abortReasonError(ac) };
             log(`aiSuggest threw: ${err?.message ?? err}`);
             return { ok: false, error: 'cli_exception' };
           });
         const res = await Promise.race([suggestPromise, abortPromise]);
         if (stopped) return { ok: false, error: 'worker_stopped' };
-        if (ac.signal.aborted) return { ok: false, error: 'aborted' };
+        if (ac.signal.aborted || gen !== suggestGen) return { ok: false, error: abortReasonError(ac) };
         if (!res?.ok || !Array.isArray(res.suggestions) || res.suggestions.length === 0) {
           return { ok: false, error: res?.error || 'suggest_failed' };
         }
-        const usedCli = res.cli || cfg.aiPolishCli;
+        const usedCli = res.cli || settings.aiPolishCli;
         const payload = { ok: true, cli: usedCli, suggestions: res.suggestions, cached: false };
         if (exceedsIpcBudget(payload)) {
           return { ok: false, error: 'output_too_large' };
@@ -1694,7 +1776,8 @@ export async function startWorker(
         return payload;
       } finally {
         if (onAbort) ac.signal.removeEventListener('abort', onAbort);
-        if (activeSuggestController === ac) activeSuggestController = null;
+        unlinkExt();
+        activeSuggestControllers.delete(ac);
         activeSuggestPromises.delete(work);
       }
     })();
@@ -1703,53 +1786,61 @@ export async function startWorker(
     return work;
   }
 
-  async function handleAiPolish(rawInput = {}) {
+  async function handleAiPolish(rawInput = {}, panelCtx = null) {
     const input = asObj(rawInput);
     if (stopped) {
       return { ok: false, error: 'worker_stopped' };
     }
-    const cfg = await readSettings(true);
-    if (stopped) {
-      return { ok: false, error: 'worker_stopped' };
-    }
     const draft = typeof input?.draft === 'string' ? input.draft.trim() : '';
-    const style = typeof input?.style === 'string' ? input.style : cfg.defaultStyle;
-    const lang = typeof input?.lang === 'string' ? input.lang : 'en';
     if (!draft) return { ok: false, error: 'empty_draft' };
 
-    const safeFallback = () => {
-      const local = optimizePrompt(draft, { style, lang });
-      if (exceedsIpcBudget(local)) {
-        return { ...local, diffLines: local.diffLines.slice(0, 120) };
-      }
-      return local;
-    };
-
-    if (cfg.aiPolishCli === 'off') {
-      return { ok: false, error: 'cli_disabled', fallback: safeFallback() };
-    }
-
     const ac = new AbortController();
+    const unlinkExt = linkSignal(panelCtx?.signal, ac);
     activePolishControllers.add(ac);
 
     let onAbort = null;
     const work = (async () => {
       try {
         const abortPromise = new Promise((resolve) => {
-          onAbort = () => resolve({ ok: false, error: 'worker_stopped' });
+          onAbort = () => resolve({ ok: false, error: abortReasonError(ac) });
           if (ac.signal.aborted) onAbort();
           else ac.signal.addEventListener('abort', onAbort, { once: true });
         });
+
+        const cfgRes = await Promise.race([
+          readSettings(true).then((s) => ({ ok: true, cfg: s })),
+          abortPromise,
+        ]);
+        if (!cfgRes?.ok) return { ok: false, error: cfgRes?.error || abortReasonError(ac) };
+        if (stopped || ac.signal.aborted) {
+          return { ok: false, error: abortReasonError(ac) };
+        }
+        const cfg = cfgRes.cfg;
+        const style = typeof input?.style === 'string' && input.style ? input.style : cfg.defaultStyle;
+        const lang = typeof input?.lang === 'string' && input.lang ? input.lang : 'en';
+
+        const safeFallback = () => {
+          const local = optimizePrompt(draft, { style, lang });
+          if (exceedsIpcBudget(local)) {
+            return { ...local, diffLines: local.diffLines.slice(0, 120) };
+          }
+          return local;
+        };
+
+        if (cfg.aiPolishCli === 'off') {
+          return { ok: false, error: 'cli_disabled', fallback: safeFallback() };
+        }
+
         const polishPromise = Promise.resolve()
           .then(() => aiPolishFn(draft, { cli: cfg.aiPolishCli, style, lang, signal: ac.signal }))
           .catch((err) => {
-            if (stopped || ac.signal.aborted) return { ok: false, error: 'worker_stopped' };
+            if (stopped || ac.signal.aborted) return { ok: false, error: abortReasonError(ac) };
             log(`aiPolish threw: ${err?.message ?? err}`);
             return { ok: false, error: 'cli_exception', thrown: true };
           });
         const res = await Promise.race([polishPromise, abortPromise]);
         if (stopped || ac.signal.aborted) {
-          return { ok: false, error: 'worker_stopped' };
+          return { ok: false, error: abortReasonError(ac) };
         }
         if (res?.thrown) {
           return { ok: false, error: 'cli_exception' };
@@ -1764,6 +1855,7 @@ export async function startWorker(
         return out;
       } finally {
         if (onAbort) ac.signal.removeEventListener('abort', onAbort);
+        unlinkExt();
         activePolishControllers.delete(ac);
         activePolishPromises.delete(work);
       }
@@ -1833,8 +1925,8 @@ export async function startWorker(
   register(() => orca.panels?.handle('atlas.toggleFavorite', (input) => enqueue(() => handleToggleFavorite(input), 'toggleFavorite')));
   register(() => orca.panels?.handle('atlas.importPack', (input) => enqueue(() => handleImportPack(input), 'importPack')));
   register(() => orca.panels?.handle('atlas.recordUsage', (input) => enqueue(() => handleRecordUsage(input), 'recordUsage')));
-  register(() => orca.panels?.handle('atlas.aiPolish', (input) => handleAiPolish(input)));
-  register(() => orca.panels?.handle('atlas.aiSuggest', (input) => handleAiSuggest(input)));
+  register(() => orca.panels?.handle('atlas.aiPolish', (input, ctx) => handleAiPolish(input, ctx)));
+  register(() => orca.panels?.handle('atlas.aiSuggest', (input, ctx) => handleAiSuggest(input, ctx)));
 
   register(() => orca.commands?.register('promptAtlas.summary', () => enqueue(async () => {
     const customRes = await readCustomPromptsStrict();
@@ -1850,21 +1942,28 @@ export async function startWorker(
   }, 'summary')));
 
   register(() => orca.events?.on('agent.status.changed', (payload) => {
-    // Ignore status ticks from unrelated workspaces so background agents never churn target refreshes.
-    const activeWsId = lastWorkspace?.id;
-    if (activeWsId && payload && typeof payload === 'object') {
-      const evtWs = payload.workspaceListId || payload.workspaceId || '';
-      if (evtWs && evtWs !== activeWsId) return;
-    }
+    // Skip refresh only when both active workspace ID and event workspaceListId are non-empty strings and unequal.
+    const activeWsId = typeof lastWorkspace?.id === 'string' && lastWorkspace.id ? lastWorkspace.id : '';
+    const evtWsListId = payload && typeof payload === 'object' && typeof payload.workspaceListId === 'string'
+      ? payload.workspaceListId.trim()
+      : '';
+    if (activeWsId && evtWsListId && evtWsListId !== activeWsId) return;
     scheduleTargetsNotify();
   }));
   register(() => orca.events?.on('workspace.changed', (payload) => {
-    workspaceEpoch++;
     targetRefreshSeq++;
+    const incomingWsId = typeof payload?.context?.workspaceId === 'string' && payload.context.workspaceId
+      ? payload.context.workspaceId
+      : null;
+    const isSameWorkspace = Boolean(activeWorkspaceId && incomingWsId && incomingWsId === activeWorkspaceId);
     context = payload?.context ?? null;
     workspacesCache.at = -Infinity;
-    lastWorkspace = null;
-    lastTargets = [];
+    if (!isSameWorkspace) {
+      workspaceEpoch++;
+      activeWorkspaceId = incomingWsId;
+      lastWorkspace = null;
+      lastTargets = [];
+    }
     scheduleTargetsNotify();
   }));
 
@@ -1888,13 +1987,13 @@ export async function startWorker(
     aiSuggest: handleAiSuggest,
     async stop() {
       stopped = true;
+      suggestGen++;
       clearTimeout(notifyTimer);
-      if (activeSuggestController) {
-        activeSuggestController.abort();
-        activeSuggestController = null;
+      for (const ac of [...activeSuggestControllers]) {
+        ac.abort('worker_stopped');
       }
       for (const ac of [...activePolishControllers]) {
-        ac.abort();
+        ac.abort('worker_stopped');
       }
       for (const d of disposables) {
         try {

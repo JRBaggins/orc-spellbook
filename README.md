@@ -2,7 +2,7 @@
 
 **Prompt Atlas** is a local-first Orca plugin for learning, organizing, composing, and pushing battle-tested prompts directly into coding agents and terminals.
 
-It ships with **552 curated prompts** across **14 source groups** and **7 scenarios** (combining direct documentation and pinned GitHub repository adaptations from Anthropic cookbooks/courses/official plugins, OpenAI cookbooks/skills, Codex, Fabric, Superpowers, clearly labeled third-party reverse-engineered references, retrospectives, and community syntheses including X shares from Poteto, Karpathy, Thariq, Tibo, Matt, and Addy, with full English and Simplified Chinese parity), a **live AI inline `Tab` ghost-text optimizer** (with instant local fallback), **semantic pattern matching**, a **6-style deterministic rewriter**, **continuous prompt pack updates**, and a **quiet, macOS-craft Magpie-inspired UI** that works seamlessly in both the 420px right sidebar panel and a full-tab `.promptatlas` studio.
+It ships with **552 curated prompts** across **14 source groups** and **7 scenarios** (combining direct documentation and pinned GitHub repository adaptations from Anthropic cookbooks/courses/official plugins, OpenAI cookbooks/skills, Codex, Fabric, Superpowers, clearly labeled third-party reverse-engineered references, retrospectives, and community syntheses including X shares from Poteto, Karpathy, Thariq, Tibo, Matt, and Addy, with full English and Simplified Chinese parity), an **opt-in live AI inline `Tab` ghost-text optimizer** (defaults to `off` with instant local suggestions and zero network calls until enabled), **semantic pattern matching**, a **6-style deterministic rewriter**, **continuous prompt pack updates**, and a **quiet, macOS-craft Magpie-inspired UI** that works seamlessly in both the 420px right sidebar panel and a full-tab `.promptatlas` studio.
 
 ---
 
@@ -60,19 +60,20 @@ A bilingual BM25 + concept-boost matcher (`src/core/matcher.mjs`) surfaces match
 - **Push & Submit** strictly sends `enter: true` only when explicitly clicked.
 - **Launch Agent** opens a new Claude Code or Codex CLI agent session seeded with the active prompt (enforcing Orca's 4,096-character limit).
 
-### 5. Live Read-Only AI Ghost-Text & AI Deep Polish
+### 5. Opt-In Read-Only AI Ghost-Text & AI Deep Polish
 
-When `aiPolishCli` is set to `auto` (default), `claude`, or `codex`, Prompt Atlas auto-detects installed local CLIs (even under minimal Electron worker `PATH`), runs debounced read-only AI completions for inline `Tab` ghost text, and powers **AI Deep Polish** with Clean & Diff views:
-- strict style allowlist and explicit persona/greeting override so user `CLAUDE.md` style rules never bleed into raw prompt outputs,
-- zero tools, zero MCP servers, zero hooks (`--tools ''`, `--strict-mcp-config`, `--settings '{"disableAllHooks":true}'` for Claude; `--ignore-rules --sandbox read-only --ephemeral --no-subagents -c mcp_servers={}` for Codex),
-- minimal per-CLI environment allowlist (`OPENAI_*` / `CODEX_HOME` for Codex, `ANTHROPIC_*` / `CLAUDE_CONFIG_DIR` for Claude; never cross-leaking provider keys or reading credential files),
-- single-flight abort + LRU cache for ghost suggestions, explicit `12,000`-character polish draft rejection, and honest `AI` vs `Local` fallback badges.
+`aiPolishCli` defaults to **`off`** (zero drafts leave the machine, zero CLI subprocesses run). When you explicitly choose `claude` or `codex` from the Studio selector (or the 1-click opt-in pill when a local CLI is detected, or **Settings → Prompt Atlas**), Prompt Atlas sends your draft (and up to 4 **built-in** catalog pattern titles for ghost suggestions — never custom or external pack titles) to that explicitly selected local CLI with no cross-provider fallback:
+- strict style allowlist and explicit persona/greeting override so user memory style rules never bleed into raw prompt outputs;
+- static suggestion system prompt with draft and built-in titles isolated under `UNTRUSTED_INPUT_JSON` on stdin;
+- reduced-surface CLI flags: Claude runs with `--tools '' --strict-mcp-config --mcp-config '{"mcpServers":{}}' --setting-sources user --settings '{"disableAllHooks":true}' --disable-slash-commands --no-session-persistence` (note: organization-managed hooks can still execute if configured at the enterprise level); Codex runs with `--ignore-user-config --ignore-rules --sandbox read-only --skip-git-repo-check --ephemeral --no-subagents --disable hooks --disable apps --disable browser_use --disable computer_use --disable multi_agent_v2 -c mcp_servers={}` (read-only sandbox prevents writes, though OS read access depends on host sandbox policy);
+- minimal per-CLI environment allowlist (`OPENAI_*` / `CODEX_HOME` for Codex, `ANTHROPIC_*` / `CLAUDE_CONFIG_DIR` for Claude; never cross-leaking provider keys or reading credential files);
+- single-flight abort + LRU cache (keyed by CLI, style, lang, built-in titles, and draft; bypassed on manual Refresh), shared absolute deadlines across retries, local suggestions cleared while AI is pending and restored on fallback/error, and honest `AI` vs `Local` badges.
 
 ### 6. Dual-Mode Offline UI (Panel + Full-Tab Studio)
 
 - **Right Sidebar Panel (`atlas`)**: Compact 420px layout with single-line scrollable filter rails, unified hairline-divided prompt list, and slide-over learning drawer.
 - **Full-Tab Custom Editor (`atlas-tab`, `.promptatlas`)**: Isolated iframe studio with optically centered topbar switcher, 2-column compose + matching-patterns layout, and docked inspector.
-- **Quiet macOS Craft Aesthetic**: Platinum light (`#f4f4f6`) and calm charcoal dark (`#1a1a1e`) palettes, WCAG AA `>= 4.5:1` contrast, 6px semantic source indicator dots, tactile keycaps, thin scrollbars, and **zero external CDN dependencies** (100% offline).
+- **Quiet macOS Craft Aesthetic**: Platinum light (`#f4f4f6`) and calm charcoal dark (`#1a1a1e`) palettes, WCAG AA `>= 4.5:1` contrast, 6px semantic source indicator dots, tactile keycaps, thin scrollbars, and **zero external CDN dependencies** (offline UI; optional provider-backed AI features run only when explicitly opted into `claude` or `codex`).
 
 ---
 
@@ -132,7 +133,7 @@ Prompts can be expanded in three ways:
 | `theme` | `auto` | `auto`, `light`, `dark` | Color palette (`auto` follows system/Orca theme) |
 | `defaultStyle` | `claude-xml` | `claude-xml`, `openai-structured`, `karpathy-surgical`, `poteto-evidence`, `matt-grill`, `lijigang-lisp` | Default rewrite framework in Studio |
 | `pasteMode` | `auto` | `auto`, `bracketed`, `single-line` | Multi-line insertion mode for Push to Input |
-| `aiPolishCli` | `auto` | `auto`, `claude`, `codex`, `off` | Local read-only AI CLI for live Tab suggestions and AI Deep Polish |
+| `aiPolishCli` | `off` | `off`, `claude`, `codex` | Opt-in local read-only AI CLI for live Tab suggestions and AI Deep Polish (no cross-provider fallback) |
 | `customPackPath` | `""` | file path | Local JSON prompt pack merged into library |
 
 ---
@@ -145,7 +146,7 @@ Requested capabilities in `orca-plugin.json`:
 - `terminal:send` — Push sanitized prompts to selected inputs (strict `enter === true` for submission)
 - `agent:launch` — Launch a new agent seeded with the active prompt
 - `storage:own` — Persist partitioned custom prompts, favorites, and usage counters
-- `settings:own` — Read plugin configuration
+- `settings:own` — Read and update plugin configuration (including explicit `aiPolishCli` opt-in/opt-out)
 
 Hardening invariants:
 - `workspaceEpoch` + monotonic `targetRefreshSeq` prevent stale cross-workspace pushes.

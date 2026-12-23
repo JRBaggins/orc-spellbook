@@ -688,7 +688,7 @@ Inspect {{vault_path}} first and draft the concise \`CLAUDE.md\` / \`AGENTS.md\`
     ],
     tags: ['karpathy', 'llm-wiki', 'obsidian', 'knowledge-base', 'pkm', 'x-viral'],
     originNote: 'Adapted from Andrej Karpathy\'s April 2026 LLM Wiki GitHub Gist idea file.',
-    sourceUrl: 'https://gist.github.com/karpathy',
+    sourceUrl: 'https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f',
     version: '1.0',
     origin: 'builtin',
   },

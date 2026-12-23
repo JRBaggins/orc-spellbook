@@ -870,11 +870,16 @@ export async function mountController({
     return el;
   };
 
+  const pluginListeners = new Map();
   win.orca = {
     locale,
     on: () => ({ dispose() {} }),
     plugin: {
-      on: () => ({ dispose() {} }),
+      on(event, fn) {
+        if (!pluginListeners.has(event)) pluginListeners.set(event, new Set());
+        pluginListeners.get(event).add(fn);
+        return { dispose() { pluginListeners.get(event)?.delete(fn); } };
+      },
       async request(name, input) {
         requests.push({ name, input });
         return handler ? handler(name, input) : { ok: true };
@@ -991,7 +996,11 @@ export async function mountController({
     }
   };
 
-  return { window: win, document: doc, requests, saves, downloads, openedUrls, click, input, keydown, submit, flush: flushMicrotasks, cleanup };
+  const emitPlugin = (event, payload) => {
+    for (const fn of [...(pluginListeners.get(event) || [])]) fn(payload);
+  };
+
+  return { window: win, document: doc, requests, saves, downloads, openedUrls, click, input, keydown, submit, emitPlugin, flush: flushMicrotasks, cleanup };
 }
 
 export function makeBootstrap({

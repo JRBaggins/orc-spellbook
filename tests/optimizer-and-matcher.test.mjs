@@ -209,13 +209,16 @@ test('matchRelatedPrompts finds Li Jigang humanities and engineering prompts acc
   assert.ok(hitTitle[0].score > hitAuthor[0].score, `Expected title score (${hitTitle[0].score}) > author score (${hitAuthor[0].score})`);
 });
 
-test('writing scenario omits git-worktree boilerplate, buildLineDiff diffs AI text, and matcher hits Poteto 100x & Karpathy wiki', () => {
+test('writing scenario omits git-worktree boilerplate, buildLineDiff handles reordered/duplicate lines, and matcher hits Poteto 100x & Karpathy wiki', () => {
   assert.equal(detectScenario('Write a quarterly report memo for executives'), 'writing');
+  assert.equal(detectScenario('Write an article about frontend accessibility'), 'writing');
+  assert.equal(detectScenario('Write a postmortem for the incident'), 'writing');
   assert.equal(detectScenario(ZH_SAMPLES.writingDraftZh), 'writing');
   for (const style of OPTIMIZATION_STYLES) {
     const enOpt = optimizePrompt('Write a weekly summary memo for leadership', { style: style.id, lang: 'en' });
     assert.equal(enOpt.optimizedText.includes('dirty git worktree'), false, `${style.id} leaked worktree rule into writing`);
     assert.equal(enOpt.optimizedText.includes('Keep diffs surgical'), false, `${style.id} leaked surgical diff into writing`);
+    assert.equal(enOpt.optimizedText.includes('reading the repository'), false, `${style.id} leaked repo rule into writing`);
     const zhOpt = optimizePrompt(ZH_SAMPLES.writingDraftZh, { style: style.id, lang: 'zh-CN' });
     assert.equal(zhOpt.optimizedText.includes(ZH_SAMPLES.dirtyWorktree), false, `${style.id} leaked zh worktree rule into writing`);
   }
@@ -224,6 +227,12 @@ test('writing scenario omits git-worktree boilerplate, buildLineDiff diffs AI te
   assert.ok(diff.some((d) => d.type === 'removed' && d.text === 'line B'));
   assert.ok(diff.some((d) => d.type === 'added' && d.text === 'line C'));
   assert.ok(diff.some((d) => d.type === 'same' && d.text === 'line A'));
+
+  // P2 #12: duplicate and reordered lines must produce removed/added edits instead of set-based same matches
+  const dupDiff = buildLineDiff('A\nB\nB', 'B\nA');
+  assert.ok(dupDiff.some((d) => d.type === 'removed' && d.text === 'B'), 'expected duplicate B removal');
+  assert.ok(dupDiff.some((d) => d.type === 'removed' || d.type === 'added'), 'expected reorder edits');
+  assert.equal(dupDiff.filter((d) => d.type === 'same').length, 1);
 
   const catalog = getLocalizedCatalog('en').prompts;
   const zhCatalog = getLocalizedCatalog('zh-CN').prompts;

@@ -40,16 +40,21 @@ export const UI_STRINGS = {
     aiSuggestThinking: 'AI thinking…',
     aiSuggestRefresh: 'Refresh AI suggestion',
     aiSuggestFallbackNote: (reason) => `Local fallback (${reason})`,
-    aiModeLabel: (mode, detected) => {
-      if (mode === 'off') return 'AI: Off';
+    aiModeLabel: (mode) => {
       if (mode === 'claude') return 'AI: Claude';
       if (mode === 'codex') return 'AI: Codex';
-      if (detected === 'claude') return 'AI: Auto (Claude)';
-      if (detected === 'codex') return 'AI: Auto (Codex)';
-      return 'AI: Auto';
+      return 'AI: Off';
     },
-    aiModeToggleTitle: 'Switch live AI mode (Auto → Claude → Codex → Off)',
+    aiModeOption: (mode) => {
+      if (mode === 'claude') return 'AI: Claude';
+      if (mode === 'codex') return 'AI: Codex';
+      return 'AI: Off';
+    },
+    aiModeSelectLabel: 'AI suggestion CLI',
+    aiModeToggleTitle: 'Explicitly select opt-in local AI CLI (sends draft + up to 4 built-in pattern titles)',
     aiModeChanged: (label) => `Switched composer mode to ${label}`,
+    aiEnableDetected: (cli) => `Enable ${cli === 'codex' ? 'Codex' : 'Claude'}`,
+    aiEnableDetectedTitle: (cli) => `Opt in to ${cli === 'codex' ? 'Codex' : 'Claude'} CLI for live Tab suggestions (sends draft + up to 4 built-in pattern titles)`,
     ghostCycle: 'Alt+]',
     ghostCycleTitle: 'Cycle suggestions (Alt+])',
     ghostDismiss: 'Esc',
@@ -66,7 +71,7 @@ export const UI_STRINGS = {
     noExtraImprovements: 'Your draft already satisfies all 6 engineering dimensions.',
     aiPolishBtn: 'AI Deep Polish',
     aiPolishRunning: 'Polishing…',
-    aiPolishOffHint: 'Click the AI mode button above (or configure Settings → Prompt Atlas) to enable Claude or Codex CLI.',
+    aiPolishOffHint: 'Select Claude or Codex in the AI menu above (or Settings → Prompt Atlas) to opt in.',
     aiPolishApplied: (cli) => `Deep-polished via ${cli} (read-only).`,
     aiPolishFallback: (reason) => `AI polish unavailable (${reason}); showing instant local optimization.`,
     btnUseOptimized: 'Replace Draft',
@@ -172,6 +177,8 @@ export const UI_STRINGS = {
     errCapacity: 'Custom prompt capacity limit reached (500).',
     errStorageRead: 'Storage read failed — mutation aborted to protect your data.',
     errStorageWrite: 'Storage write failed — no changes were reported saved.',
+    errSettingsWriteFailed: 'Could not save AI mode setting — reverted to previous selection.',
+    errSettingsUnavailable: 'Settings write API unavailable — AI mode was not changed.',
     errGeneric: (code) => `Action failed (${code || 'unknown'}).`,
     packTruncatedNotice: 'Some external/custom prompts were omitted from initial load for IPC budget. Use Load more in Library.',
     recentBadge: 'Recent',
@@ -272,16 +279,21 @@ export const UI_STRINGS = {
     aiSuggestThinking: 'AI 联想中…',
     aiSuggestRefresh: '换一组 AI 联想',
     aiSuggestFallbackNote: (reason) => `本地回退（${reason}）`,
-    aiModeLabel: (mode, detected) => {
-      if (mode === 'off') return 'AI：关闭';
+    aiModeLabel: (mode) => {
       if (mode === 'claude') return 'AI：Claude';
       if (mode === 'codex') return 'AI：Codex';
-      if (detected === 'claude') return 'AI：自动 (Claude)';
-      if (detected === 'codex') return 'AI：自动 (Codex)';
-      return 'AI：自动';
+      return 'AI：关闭';
     },
-    aiModeToggleTitle: '切换实时 AI 引擎（自动 → Claude → Codex → 关闭）',
+    aiModeOption: (mode) => {
+      if (mode === 'claude') return 'AI：Claude';
+      if (mode === 'codex') return 'AI：Codex';
+      return 'AI：关闭';
+    },
+    aiModeSelectLabel: 'AI 联想 CLI',
+    aiModeToggleTitle: '显式选择启用的本地 AI CLI（将发送草稿及最多 4 条内置范式标题）',
     aiModeChanged: (label) => `已切换撰写引擎为 ${label}`,
+    aiEnableDetected: (cli) => `启用 ${cli === 'codex' ? 'Codex' : 'Claude'}`,
+    aiEnableDetectedTitle: (cli) => `点击启用本地 ${cli === 'codex' ? 'Codex' : 'Claude'} CLI 实时 Tab 联想（将发送草稿及最多 4 条内置范式标题）`,
     ghostCycle: 'Alt+]',
     ghostCycleTitle: '切换候选建议 (Alt+])',
     ghostDismiss: 'Esc',
@@ -298,7 +310,7 @@ export const UI_STRINGS = {
     noExtraImprovements: '当前草稿已满足全部 6 项核心维度。',
     aiPolishBtn: 'AI 深度润色',
     aiPolishRunning: '润色中…',
-    aiPolishOffHint: '点击上方 AI 模式按钮（或在 设置 → Prompt Atlas 中配置）即可开启 Claude 或 Codex CLI。',
+    aiPolishOffHint: '在上方 AI 下拉框中选择 Claude 或 Codex（或在 设置 → Prompt Atlas 中配置）即可显式开启。',
     aiPolishApplied: (cli) => `已通过 ${cli}（只读模式）完成深度润色。`,
     aiPolishFallback: (reason) => `AI 润色不可用（${reason}），已回退到本地即时优化。`,
     btnUseOptimized: '覆盖草稿',
@@ -404,6 +416,8 @@ export const UI_STRINGS = {
     errCapacity: '已达自定义提示词容量上限（500 条）。',
     errStorageRead: '读取存储失败，已中止变更以防覆盖旧数据。',
     errStorageWrite: '写入存储失败，未保存任何更改。',
+    errSettingsWriteFailed: '无法保存 AI 模式设置，已恢复原选项。',
+    errSettingsUnavailable: '当前环境不支持写入设置，AI 模式未变更。',
     errGeneric: (code) => `操作失败（${code || '未知错误'}）。`,
     packTruncatedNotice: '受 IPC 预算限制，初始仅加载了部分自定义/外部提示词，可在词库中点击「加载更多」。',
     recentBadge: '最近',

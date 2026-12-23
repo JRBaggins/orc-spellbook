@@ -215,6 +215,12 @@ const EN_META = {
     'Restate my thesis charitably first so we never argue against a straw man.',
     'Hold off on drafting the final card until aligned; end with a one-line essence, imagery notes, and boundary checklist.',
   ],
+  writingGrillSteps: [
+    'Confirm target audience, core takeaway, tone, and length cap first (2-3 crisp questions per turn).',
+    'Mark your recommended default for each question to reduce friction.',
+    'Flag any missing facts, metrics, or source evidence before drafting instead of inventing stats.',
+    'Align on an outline and key supporting points before writing the full piece.',
+  ],
 };
 
 function hasCjk(text) {
@@ -236,6 +242,7 @@ function getPack(lang) {
 // Prioritize explicit humanities/Lisp-DSL cues before engineering fallbacks so Li Jigang prompts classify accurately.
 const SCENARIO_PATTERNS = [
   { id: 'humanities', en: /\(defun\s|\b(?:lisp|metaphor|humanities|socratic|feynman|etymology|philosophy|essay|xinjie|lijigang|reinterpret-word|word-card)\b/i, zh: /(李继刚|汉语新解|问题之锤|说人话|费曼|方法论大师|人文|隐喻|苏格拉底|词根|词卡|微故事)/ },
+  { id: 'writing', en: /\b(?:write|draft|compose|author|edit|rewrite|polish)\b.{0,40}\b(?:blog|article|email|memo|report|postmortem|retrospective|summary|outline|pitch|proposal|prd|slides|deck|copywriting|tweet|thread|newsletter|weekly|quarterly)\b|\b(?:postmortem|retrospective|newsletter|copywriting)\b/i, zh: /(写|起草|撰写|润色|整理|总结).{0,12}(周报|月报|复盘|总结|汇报|演讲|邮件|文章|公众号|文案|提纲|调研|分析报告|产品方案|推文|小红书|简历)|(周报|月报|复盘|汇报|演讲稿|公众号|文案|小红书|简历)/ },
   { id: 'review', en: /\b(?:review|audit|critique|red[- ]team|redteam|findings|pr\s+diff)\b/i, zh: /(审查|评审|红队|审计)/ },
   { id: 'debug', en: /\b(?:debug|fix|bug|bugs|error|errors|crash|fail|failing|flaky|race|incident|stack\s+trace)\b/i, zh: /(报错|修复|调试|排障|崩溃|故障|偶发)/ },
   { id: 'refactor', en: /\b(?:refactor|cleanup|clean\s+up|simplify|slop|bloat|no-prose|purge|dead\s+code)\b/i, zh: /(重构|清理|简化|瘦身|冗余|小作文)/ },
@@ -452,33 +459,76 @@ export function computeGhostSuggestions(draft, { lang = 'en' } = {}) {
 }
 
 export function buildLineDiff(beforeText, afterText) {
-  const beforeLines = String(beforeText || '').split('\n').map((l) => l.trimEnd());
-  const afterLines = String(afterText || '').split('\n').map((l) => l.trimEnd());
-  const beforeSet = new Set(beforeLines.filter((l) => l.trim().length > 0));
-  const afterSet = new Set(afterLines.filter((l) => l.trim().length > 0));
+  const a = String(beforeText || '').split('\n').map((l) => l.trimEnd());
+  const b = String(afterText || '').split('\n').map((l) => l.trimEnd());
+  const pushLine = (out, type, text) => {
+    if (out.length >= MAX_DIFF_LINES) {
+      out.push({ type: 'truncated', text: '... (diff truncated)' });
+      return false;
+    }
+    out.push({ type, text });
+    return true;
+  };
+
+  let start = 0;
+  while (start < a.length && start < b.length && a[start] === b[start]) start++;
+  let endA = a.length;
+  let endB = b.length;
+  while (endA > start && endB > start && a[endA - 1] === b[endB - 1]) {
+    endA--;
+    endB--;
+  }
 
   const diff = [];
-  for (const line of beforeLines) {
-    if (line.trim() && !afterSet.has(line)) {
-      diff.push({ type: 'removed', text: line });
-      if (diff.length >= MAX_DIFF_LINES) {
-        diff.push({ type: 'truncated', text: '... (diff truncated)' });
-        return diff;
+  for (let i = 0; i < start; i++) {
+    if (!pushLine(diff, 'same', a[i])) return diff;
+  }
+
+  const midA = a.slice(start, endA);
+  const midB = b.slice(start, endB);
+  const m = midA.length;
+  const n = midB.length;
+
+  if (m * n <= 60_000) {
+    const dp = Array.from({ length: m + 1 }, () => new Uint32Array(n + 1));
+    for (let i = m - 1; i >= 0; i--) {
+      for (let j = n - 1; j >= 0; j--) {
+        if (midA[i] === midB[j]) dp[i][j] = dp[i + 1][j + 1] + 1;
+        else dp[i][j] = dp[i + 1][j] >= dp[i][j + 1] ? dp[i + 1][j] : dp[i][j + 1];
       }
     }
+    let i = 0;
+    let j = 0;
+    while (i < m && j < n) {
+      if (midA[i] === midB[j]) {
+        if (!pushLine(diff, 'same', midA[i])) return diff;
+        i++;
+        j++;
+      } else if (dp[i + 1][j] >= dp[i][j + 1]) {
+        if (!pushLine(diff, 'removed', midA[i])) return diff;
+        i++;
+      } else {
+        if (!pushLine(diff, 'added', midB[j])) return diff;
+        j++;
+      }
+    }
+    while (i < m) {
+      if (!pushLine(diff, 'removed', midA[i++])) return diff;
+    }
+    while (j < n) {
+      if (!pushLine(diff, 'added', midB[j++])) return diff;
+    }
+  } else {
+    for (let i = 0; i < m; i++) {
+      if (!pushLine(diff, 'removed', midA[i])) return diff;
+    }
+    for (let j = 0; j < n; j++) {
+      if (!pushLine(diff, 'added', midB[j])) return diff;
+    }
   }
-  for (const line of afterLines) {
-    if (!line.trim()) {
-      diff.push({ type: 'same', text: '' });
-    } else if (beforeSet.has(line)) {
-      diff.push({ type: 'same', text: line });
-    } else {
-      diff.push({ type: 'added', text: line });
-    }
-    if (diff.length >= MAX_DIFF_LINES) {
-      diff.push({ type: 'truncated', text: '... (diff truncated)' });
-      return diff;
-    }
+
+  for (let i = endA; i < a.length; i++) {
+    if (!pushLine(diff, 'same', a[i])) return diff;
   }
   return diff;
 }

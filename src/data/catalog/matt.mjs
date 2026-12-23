@@ -1214,40 +1214,36 @@ Stop rules: halt immediately on (a) all tickets done, (b) credential/destructive
   // 31. matt-shumer-x-self-critique-reflection
   {
     id: 'matt-shumer-x-self-critique-reflection',
-    title: 'Matt Shumer <thinking> + <reflection> Self-Correction',
+    title: 'Matt Shumer Verify-Then-Critique Self-Correction',
     sourceId: 'matt',
     author: 'Matt Shumer',
     authorHandle: '@mattshumer_',
     category: 'debug-verify',
     difficulty: 'starter',
     bestModels: ['Claude Opus 4.6', 'Claude Sonnet 4.6', 'GPT-6.3-Astra'],
-    summary: 'Separates initial reasoning, explicit adversarial self-critique, and clean polished output in one structured pass.',
+    summary: 'Separates concise assumption checks and adversarial self-critique from a crisp, polished final answer in one structured pass.',
     whenToUse: 'Complex technical analysis, high-stakes emails/specs, math/logic problems, or tricky trade-off decisions.',
     avoidWhen: 'Simple factual lookups where extra reflection adds latency without gain.',
-    prompt: `Solve **{{problem}}** using a strict three-tag self-correction pass:
+    prompt: `Solve **{{problem}}** using an internal verification pass followed by two clean output blocks (do not dump verbose scratchpad reasoning):
 
-<thinking>
-Work through the problem step by step. State assumptions, competing hypotheses, and derive a draft answer.
-</thinking>
+1. Silently work through the problem, derive a candidate answer, and stress-test it as a harsh skeptical reviewer.
+2. Then return ONLY:
 
-<reflection>
-Switch into a **harsh skeptical reviewer** inspecting your draft inside \`<thinking>\`:
-- Which assumption is weakest or unsupported?
-- What edge case, counterexample, or hidden cost would break this answer?
-- Is there a simpler, sharper, or more accurate path?
-List concrete flaws and how you will fix them (do NOT just say "looks good").
-</reflection>
+<assumptions_and_checks>
+- State the key assumptions and competing hypotheses considered.
+- Flag the weakest assumption, edge case, counterexample, or hidden cost you caught—and the exact fix applied (do NOT just say "looks good").
+</assumptions_and_checks>
 
 <output>
-Deliver ONLY the corrected, crisp, final answer incorporating every fix from \`<reflection>\`. Zero filler.
+Deliver ONLY the corrected, crisp, final answer incorporating every fix from \`<assumptions_and_checks>\`. Zero filler.
 </output>`,
     variables: [
       { name: 'problem', label: 'Problem or decision', placeholder: 'Choose between SQLite WAL and Postgres for a local-first sync tool with 50k rows.' },
     ],
     anatomy: [
-      { label: 'Role switch mid-turn', explanation: 'Forces the model to hunt flaws in its own draft before locking the final output.' },
-      { label: 'Anti-rubber-stamp rule', explanation: 'Bars generic "looks good" reflections that catch zero defects.' },
-      { label: 'Clean <output> isolation', explanation: 'Delivers a crisp copy-ready final answer separated from internal scratchpad.' },
+      { label: 'Internal verification + audit', explanation: 'Uses silent reasoning plus an explicit compact risk ledger instead of forcing raw chain-of-thought dumps.' },
+      { label: 'Anti-rubber-stamp rule', explanation: 'Bars generic "looks good" checks that catch zero defects.' },
+      { label: 'Clean <output> isolation', explanation: 'Delivers a crisp copy-ready final answer separated from assumption notes.' },
     ],
     tags: ['matt-shumer', 'reflection', 'self-critique', 'xml', 'reasoning', 'x-viral'],
     originNote: 'Adapted from Matt Shumer (@mattshumer_) viral reflection-prompting pattern shared on X.',
