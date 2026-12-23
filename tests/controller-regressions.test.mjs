@@ -1064,7 +1064,7 @@ test('Gate 6 Cycle 4 UI: failed/equal bootstrap cannot revert settingsGen, misma
             ok: false,
             error: 'provider_mismatch',
             settings: { language: 'en', theme: 'auto', defaultStyle: 'claude-xml', pasteMode: 'auto', aiSuggestCli: 'off', aiPolishCli: 'codex' },
-            settingsGen: 3,
+            settingsGen: 4,
           };
         }
         return { ok: true, cli: 'claude', optimizedText: '<goal>KEEP_POLISH_RESULT</goal>' };
@@ -1088,11 +1088,11 @@ test('Gate 6 Cycle 4 UI: failed/equal bootstrap cannot revert settingsGen, misma
       settingsGen: 1,
       detectedAiCli: 'claude',
     });
-    const badBoot = makeBootstrap();
-    badBoot.settings.aiSuggestCli = 'off';
-    badBoot.settings.aiPolishCli = 'off';
-    badBoot.settingsGen = -1;
-    releaseBoot(badBoot);
+    const eqBoot = makeBootstrap();
+    eqBoot.settings.aiSuggestCli = 'off';
+    eqBoot.settings.aiPolishCli = 'off';
+    eqBoot.settingsGen = 1;
+    releaseBoot(eqBoot);
     await ctx.flush();
     assert.equal(ctx.document.getElementById('ai-mode-select').value, 'codex');
 
@@ -1107,7 +1107,7 @@ test('Gate 6 Cycle 4 UI: failed/equal bootstrap cannot revert settingsGen, misma
     await ctx.flush();
     assert.match(ctx.document.getElementById('optimizer-panel').textContent, /KEEP_POLISH_RESULT/);
 
-    // P2 #3: Codex suggestion -> Deep Polish provider_mismatch(aiSuggestCli='off') in Library -> return to Studio clears old AI suffix.
+    // P2 #4 (reverse): polish-only settingsChanged preserves completed AI suggestion on screen.
     ctx.emitPlugin('atlas.settingsChanged', {
       settings: { language: 'en', theme: 'auto', defaultStyle: 'claude-xml', pasteMode: 'auto', aiSuggestCli: 'codex', aiPolishCli: 'claude' },
       settingsGen: 2,
@@ -1117,15 +1117,17 @@ test('Gate 6 Cycle 4 UI: failed/equal bootstrap cannot revert settingsGen, misma
     await new Promise((r) => realSetTimeout(r, 620));
     await ctx.flush();
     assert.match(ctx.document.getElementById('ghost-backdrop').textContent, /OLD_CODEX_SUFFIX/);
-
-    ctx.click('[data-action="ai-polish"]');
-    ctx.click('[data-tab="library"]');
-    await ctx.flush();
     ctx.emitPlugin('atlas.settingsChanged', {
-      settings: { language: 'en', theme: 'auto', defaultStyle: 'claude-xml', pasteMode: 'auto', aiSuggestCli: 'off', aiPolishCli: 'codex' },
+      settings: { language: 'en', theme: 'auto', defaultStyle: 'claude-xml', pasteMode: 'auto', aiSuggestCli: 'codex', aiPolishCli: 'codex' },
       settingsGen: 3,
       detectedAiCli: 'claude',
     });
+    assert.match(ctx.document.getElementById('ghost-backdrop').textContent, /OLD_CODEX_SUFFIX/);
+
+    // P2 #3: Deep Polish provider_mismatch(aiSuggestCli='off') in Library clears old AI suffix WITHOUT needing a subsequent settingsChanged.
+    ctx.click('[data-action="ai-polish"]');
+    ctx.click('[data-tab="library"]');
+    await ctx.flush();
     ctx.click('[data-tab="studio"]');
     assert.equal(ctx.document.getElementById('ai-mode-select').value, 'off');
     assert.equal(ctx.document.getElementById('ghost-backdrop').textContent.includes('OLD_CODEX_SUFFIX'), false);
@@ -1133,6 +1135,45 @@ test('Gate 6 Cycle 4 UI: failed/equal bootstrap cannot revert settingsGen, misma
     ctx.keydown('#studio-draft', 'Tab');
     assert.equal(ctx.document.getElementById('studio-draft').value.includes('OLD_CODEX_SUFFIX'), false);
     assert.notEqual(beforeTab, '');
+  } finally {
+    ctx.cleanup();
+  }
+});
+
+test('Gate 6 Cycle 5 UI: Launch toast binds to originating workspace and aborts if workspace changes', async () => {
+  const launches = [];
+  const boot = makeBootstrap({
+    workspace: { id: 'ws-a', name: 'repo-a' },
+    targets: [],
+  });
+  boot.capabilities.canCreateTerminal = false;
+  boot.capabilities.canLaunchAgent = true;
+  const ctx = await mountController({
+    mode: 'tab',
+    handler: async (name, input) => {
+      if (name === 'atlas.bootstrap') return boot;
+      if (name === 'atlas.copyFallback') return { ok: true };
+      if (name === 'atlas.launchAgent') {
+        launches.push(input);
+        return { ok: true };
+      }
+      return { ok: true };
+    },
+  });
+  try {
+    ctx.input('#studio-draft', 'Workspace A prompt');
+    ctx.click('[data-action="push-draft"]');
+    await ctx.flush();
+    assert.ok(ctx.document.getElementById('toast-action-btn'));
+
+    // Switching workspace dismisses stale Launch toast action immediately and never launches ws-a prompt into ws-b.
+    ctx.emitPlugin('atlas.targetsChanged', {
+      workspace: { id: 'ws-b', name: 'repo-b' },
+      targets: [],
+      seq: 2,
+    });
+    assert.equal(ctx.document.getElementById('toast-action-btn'), null);
+    assert.equal(launches.length, 0);
   } finally {
     ctx.cleanup();
   }

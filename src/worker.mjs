@@ -210,8 +210,16 @@ export async function startWorker(
   let settingsLoadedOnce = false;
   let lastKnownSafeSettings = { ...settingsCache };
   let settingsGen = 0;
+  let suggestSettingsGen = 0;
+  let polishSettingsGen = 0;
   let settingsSeq = 0;
+  let settingsReadSeq = 0;
+  let latestCommittedReadId = 0;
+  let latestCommittedSuggestReadId = 0;
+  let latestCommittedPolishReadId = 0;
   let externalSettingsDirty = false;
+  let externalSuggestDirty = false;
+  let externalPolishDirty = false;
   let workspacesCache = { at: -Infinity, rows: [] };
   let context = null;
   let activeWorkspaceId = null;
@@ -288,27 +296,30 @@ export async function startWorker(
     }
   };
 
-  function safeFallbackSettings({ failClosedAi = false } = {}) {
-    if (failClosedAi || externalSettingsDirty || !settingsLoadedOnce || stopped) {
-      return { ...lastKnownSafeSettings, aiPolishCli: 'off', aiSuggestCli: 'off', _readFailed: true };
+  function safeFallbackSettings({ failClosedAi = false, readFailed = false } = {}) {
+    if (readFailed || failClosedAi || externalSettingsDirty || !settingsLoadedOnce || stopped) {
+      return { ...lastKnownSafeSettings, aiPolishCli: 'off', aiSuggestCli: 'off', _readFailed: true, _seq: -1 };
     }
-    return lastKnownSafeSettings;
+    return { ...lastKnownSafeSettings, _seq: settingsSeq };
   }
 
-  async function readSettings(force = false, { failClosedAi = false } = {}) {
-    for (let attempt = 0; attempt < 2; attempt++) {
-      if (stopped) return safeFallbackSettings({ failClosedAi });
+  async function readSettings(force = false, { failClosedAi = false, scope = 'all' } = {}) {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      if (stopped) return safeFallbackSettings({ failClosedAi, readFailed: true });
       if (!force && attempt === 0 && settingsLoadedOnce && !externalSettingsDirty && now() - settingsCache.at < SETTINGS_TTL_MS) {
-        return settingsCache;
+        return { ...settingsCache, _seq: settingsSeq };
       }
       if (!has('settings.get')) {
-        return safeFallbackSettings({ failClosedAi });
+        return safeFallbackSettings({ failClosedAi, readFailed: true });
       }
       const startGen = settingsGen;
+      const startSuggestGen = suggestSettingsGen;
+      const startPolishGen = polishSettingsGen;
+      const readId = ++settingsReadSeq;
       try {
         const r = await raceHostCall(orca.host.call('settings.get'), null);
         if (r.stopped || stopped) {
-          return safeFallbackSettings({ failClosedAi });
+          return safeFallbackSettings({ failClosedAi, readFailed: true });
         }
         const res = r.value;
         const okFlag = isPlainObject(res) ? ownProp(res, 'ok') : undefined;
@@ -348,23 +359,49 @@ export async function startWorker(
           aiSuggestCli: VALID_AI_MODES.has(suggestVal) ? suggestVal : 'off',
           customPackPath: typeof packVal === 'string' ? packVal.trim() : '',
         };
-        if (startGen !== settingsGen) {
-          // A newer write or external settings change happened mid-read; never overwrite fresh state.
-          if (attempt === 0 && !stopped) continue;
-          return safeFallbackSettings({ failClosedAi });
+        const globalFresh = startGen === settingsGen && readId >= latestCommittedReadId;
+        if (globalFresh) {
+          latestCommittedReadId = readId;
+          latestCommittedSuggestReadId = Math.max(latestCommittedSuggestReadId, readId);
+          latestCommittedPolishReadId = Math.max(latestCommittedPolishReadId, readId);
+          settingsSeq++;
+          settingsCache = { ...parsed, _seq: settingsSeq };
+          lastKnownSafeSettings = { ...parsed, _seq: settingsSeq };
+          settingsLoadedOnce = true;
+          externalSettingsDirty = false;
+          externalSuggestDirty = false;
+          externalPolishDirty = false;
+          return { ...settingsCache, _seq: settingsSeq };
         }
-        settingsSeq++;
-        settingsCache = parsed;
-        lastKnownSafeSettings = { ...parsed };
-        settingsLoadedOnce = true;
-        externalSettingsDirty = false;
-        return settingsCache;
+        // Only an unrelated setting shifted (e.g. aiPolishCli changed during aiSuggest read):
+        // return the fresh scoped snapshot without overwriting unrelated fields in settingsCache.
+        if (
+          scope === 'suggest' &&
+          startSuggestGen === suggestSettingsGen &&
+          readId >= latestCommittedSuggestReadId &&
+          !externalSuggestDirty
+        ) {
+          latestCommittedSuggestReadId = readId;
+          return { ...parsed, _seq: settingsSeq };
+        }
+        if (
+          scope === 'polish' &&
+          startPolishGen === polishSettingsGen &&
+          readId >= latestCommittedPolishReadId &&
+          !externalPolishDirty
+        ) {
+          latestCommittedPolishReadId = readId;
+          return { ...parsed, _seq: settingsSeq };
+        }
+        // A newer read or same-scope change beat this response; retry to get authoritative state.
+        if (attempt < 2 && !stopped) continue;
+        return safeFallbackSettings({ failClosedAi, readFailed: true });
       } catch (err) {
         log(`settings.get failed: ${err?.code ?? ''} ${err?.message ?? err}`);
-        return safeFallbackSettings({ failClosedAi });
+        return safeFallbackSettings({ failClosedAi, readFailed: true });
       }
     }
-    return safeFallbackSettings({ failClosedAi });
+    return safeFallbackSettings({ failClosedAi, readFailed: true });
   }
 
   /**
@@ -1013,7 +1050,7 @@ export async function startWorker(
     const migRes = await ensureCustomIdMigration();
     const cfg = await readSettings(forceSettings);
     const bootSettingsGen = settingsGen;
-    const [customRes, favRes, recRes, packResult, targetState] = await Promise.all([
+    let [customRes, favRes, recRes, packResult, targetState] = await Promise.all([
       migRes.ok ? readCustomPromptsStrict() : Promise.resolve({ ok: false, error: migRes.error || 'migration_failed' }),
       readFavoritesStrict(),
       readRecentsStrict(),
@@ -1023,7 +1060,10 @@ export async function startWorker(
     const latestCfg = settingsGen !== bootSettingsGen || externalSettingsDirty
       ? await readSettings(true)
       : cfg;
-    const bootSettingsSeq = latestCfg._readFailed ? -1 : settingsSeq;
+    if (latestCfg.customPackPath !== cfg.customPackPath) {
+      packResult = await packLoader.load(latestCfg.customPackPath);
+    }
+    const bootSettingsSeq = latestCfg._readFailed ? -1 : latestCfg._seq;
 
     const storageWarnings = [];
     if (!customRes.ok) storageWarnings.push(`Custom prompts unavailable (${customRes.error}).`);
@@ -1408,11 +1448,11 @@ export async function startWorker(
   }
 
   function broadcastSettingsChanged(cfg) {
-    if (cfg?._readFailed) return;
+    if (cfg?._readFailed || !Number.isFinite(cfg?._seq) || cfg._seq < 0) return;
     try {
       orca.panels?.post?.('atlas.settingsChanged', {
         settings: publicSettings(cfg),
-        settingsGen: settingsSeq,
+        settingsGen: cfg._seq,
         detectedAiCli: detectCliFn(),
       });
     } catch {
@@ -1454,9 +1494,9 @@ export async function startWorker(
       for (const ac of [...activePolishControllers]) ac.abort(reason);
     }
 
-    // If an external change or concurrent write raced while settings.set was in flight,
-    // re-read the authoritative store instead of overwriting newer state with this delayed ack.
-    if (settingsGen !== writeStartGen) {
+    // If an external change or dirty cache exists, re-read the authoritative store instead of
+    // publishing a stale snapshot containing unrefreshed values for the other setting.
+    if (settingsGen !== writeStartGen || externalSettingsDirty || !settingsLoadedOnce) {
       const fresh = await readSettings(true);
       if (!fresh._readFailed) {
         broadcastSettingsChanged(fresh);
@@ -1466,22 +1506,29 @@ export async function startWorker(
         aiSuggestCli: fresh.aiSuggestCli,
         aiPolishCli: fresh.aiPolishCli,
         settings: publicSettings(fresh),
-        settingsGen: fresh._readFailed ? -1 : settingsSeq,
+        settingsGen: fresh._readFailed ? -1 : fresh._seq,
         detectedAiCli: detectCliFn(),
       };
     }
 
+    const writeReadId = ++settingsReadSeq;
+    latestCommittedReadId = writeReadId;
+    if (key === 'aiSuggestCli') {
+      suggestSettingsGen++;
+      latestCommittedSuggestReadId = writeReadId;
+    } else {
+      polishSettingsGen++;
+      latestCommittedPolishReadId = writeReadId;
+    }
     settingsGen++;
     settingsSeq++;
     settingsCache = {
       ...settingsCache,
       [key]: mode,
-      at: settingsLoadedOnce && !externalSettingsDirty ? now() : -Infinity,
+      at: now(),
+      _seq: settingsSeq,
     };
-    lastKnownSafeSettings = {
-      ...lastKnownSafeSettings,
-      [key]: mode,
-    };
+    lastKnownSafeSettings = { ...settingsCache };
     broadcastSettingsChanged(settingsCache);
     return {
       ok: true,
@@ -1893,7 +1940,7 @@ export async function startWorker(
         });
 
         const cfg = await Promise.race([
-          readSettings(true, { failClosedAi: true }).then((s) => ({ ok: true, cfg: s })),
+          readSettings(true, { failClosedAi: true, scope: 'suggest' }).then((s) => ({ ok: true, cfg: s })),
           abortPromise,
         ]);
         if (!cfg?.ok) return { ok: false, error: cfg?.error || abortReasonError(ac) };
@@ -1913,7 +1960,7 @@ export async function startWorker(
             error: 'provider_mismatch',
             actualCli: settings.aiSuggestCli,
             settings: publicSettings(settings),
-            settingsGen: settingsSeq,
+            settingsGen: settings._seq,
           };
         }
 
@@ -2002,7 +2049,7 @@ export async function startWorker(
         });
 
         const cfgRes = await Promise.race([
-          readSettings(true, { failClosedAi: true }).then((s) => ({ ok: true, cfg: s })),
+          readSettings(true, { failClosedAi: true, scope: 'polish' }).then((s) => ({ ok: true, cfg: s })),
           abortPromise,
         ]);
         if (!cfgRes?.ok) return { ok: false, error: cfgRes?.error || abortReasonError(ac) };
@@ -2034,7 +2081,7 @@ export async function startWorker(
             error: 'provider_mismatch',
             actualCli: polishCli,
             settings: publicSettings(cfg),
-            settingsGen: settingsSeq,
+            settingsGen: cfg._seq,
             fallback: safeFallback(),
           };
         }
@@ -2184,11 +2231,15 @@ export async function startWorker(
     const suggestTouched = !key || key === 'aiSuggestCli';
     const polishTouched = !key || key === 'aiPolishCli';
     if (suggestTouched) {
+      suggestSettingsGen++;
+      externalSuggestDirty = true;
       suggestGen++;
       suggestCache.clear();
       for (const ac of [...activeSuggestControllers]) ac.abort('settings_changed');
     }
     if (polishTouched) {
+      polishSettingsGen++;
+      externalPolishDirty = true;
       for (const ac of [...activePolishControllers]) ac.abort('settings_changed');
     }
     if (suggestTouched || polishTouched) {

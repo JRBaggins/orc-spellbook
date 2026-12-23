@@ -1870,6 +1870,118 @@ test('Gate 6 Cycle 4: explicit failure envelope fails closed, delayed setAiMode 
   }
 });
 
+test('Gate 6 Cycle 5: stale read cannot override newer Off commit, warm failed bootstrap returns -1, polish-only changes survive retry, and bootstrap reloads pack on path change', async () => {
+  let changeListeners = [];
+  let hostGet = null;
+  let hostSet = null;
+  let providerCalls = 0;
+  let wsRead = null;
+  const mock = createMockOrca();
+  mock.orca.settings = {
+    onDidChange(fn) {
+      changeListeners.push(fn);
+      return { dispose() { changeListeners = changeListeners.filter((f) => f !== fn); } };
+    },
+  };
+  const origCall = mock.orca.host.call.bind(mock.orca.host);
+  mock.orca.host.call = async (method, params) => {
+    if (method === 'settings.get') return hostGet();
+    if (method === 'settings.set') return hostSet(params);
+    if (method === 'workspace.readContext' && wsRead) return wsRead();
+    return origCall(method, params);
+  };
+  const worker = await startWorker(mock.orca, {
+    detectCliFn: () => 'codex',
+    aiSuggestFn: async () => {
+      providerCalls++;
+      return { ok: true, cli: 'codex', suggestions: [{ id: 'ai-0', label: 'Sent', suffix: ' sent.', isAi: true, isStarter: false, lang: 'en' }] };
+    },
+    aiPolishFn: async () => ({ ok: true, cli: 'claude', text: 'polished' }),
+  });
+  try {
+    // P1 #1: delayed aiSuggest read returning Codex MUST NOT commit or send after newer aiPolish read committed Off.
+    let releaseRead1;
+    let readRound = 0;
+    hostGet = async () => {
+      readRound++;
+      if (readRound === 1) return new Promise((r) => { releaseRead1 = () => r({ settings: { aiSuggestCli: 'codex', aiPolishCli: 'claude' } }); });
+      return { settings: { aiSuggestCli: 'off', aiPolishCli: 'claude' } };
+    };
+    const staleSug = mock.handlers.get('atlas.aiSuggest')({ draft: 'should not send', expectedCli: 'codex' });
+    await Promise.resolve();
+    const newerPolish = await mock.handlers.get('atlas.aiPolish')({ draft: 'polish read off', expectedCli: 'claude' });
+    assert.equal(newerPolish.ok, true);
+    releaseRead1();
+    const staleSugRes = await staleSug;
+    assert.equal(staleSugRes.ok, false);
+    assert.equal(staleSugRes.error, 'cli_disabled');
+    assert.equal(providerCalls, 0);
+
+    // P2 #2: after warm successful bootstrap, failed forced bootstrap MUST report settingsGen: -1.
+    const store = { aiSuggestCli: 'codex', aiPolishCli: 'claude', customPackPath: '' };
+    hostGet = async () => ({ settings: { ...store } });
+    hostSet = async ({ key, value }) => { store[key] = value; return { ok: true }; };
+    const warmBoot = await mock.handlers.get('atlas.bootstrap')({ forceSettings: true });
+    assert.ok(warmBoot.settingsGen >= 1);
+    hostGet = async () => ({ ok: false });
+    const failedWarmBoot = await mock.handlers.get('atlas.bootstrap')({ forceSettings: true });
+    assert.equal(failedWarmBoot.settingsGen, -1);
+
+    // P2 #3: after external Off + failed refresh, polish-only write MUST NOT broadcast stale aiSuggestCli='codex'.
+    store.aiSuggestCli = 'off';
+    for (const fn of changeListeners) fn({ key: 'aiSuggestCli' });
+    await new Promise((r) => setTimeout(r, 15));
+    const postsBefore = mock.posts.length;
+    const polWrite = await mock.handlers.get('atlas.setAiMode')({ target: 'polish', mode: 'codex' });
+    assert.equal(polWrite.settingsGen, -1);
+    assert.equal(mock.posts.slice(postsBefore).some((p) => p.event === 'atlas.settingsChanged' && p.payload.settings.aiSuggestCli === 'codex'), false);
+
+    // P2 #4: two polish-only onDidChange ticks during initial suggest settings read do NOT fail suggest.
+    store.aiSuggestCli = 'codex';
+    store.aiPolishCli = 'claude';
+    let r1;
+    let r2;
+    let prRound = 0;
+    hostGet = async () => {
+      prRound++;
+      if (prRound === 1) return new Promise((r) => { r1 = () => r({ settings: { ...store } }); });
+      if (prRound === 2) return new Promise((r) => { r2 = () => r({ settings: { ...store } }); });
+      return { settings: { ...store } };
+    };
+    const sugP = mock.handlers.get('atlas.aiSuggest')({ draft: 'survive polish churn', expectedCli: 'codex' });
+    await Promise.resolve();
+    store.aiPolishCli = 'off';
+    for (const fn of changeListeners) fn({ key: 'aiPolishCli' });
+    await Promise.resolve();
+    r1();
+    await Promise.resolve();
+    store.aiPolishCli = 'claude';
+    for (const fn of changeListeners) fn({ key: 'aiPolishCli' });
+    await Promise.resolve();
+    r2();
+    const sugAfterPolish = await sugP;
+    assert.equal(sugAfterPolish.ok, true);
+    assert.equal(sugAfterPolish.cli, 'codex');
+
+    // P2 #6: clearing customPackPath mid-bootstrap reloads empty pack warnings instead of retaining superseded pack warning.
+    store.customPackPath = new URL('../package.json', import.meta.url).pathname;
+    hostGet = async () => ({ settings: { ...store } });
+    let releaseWs;
+    wsRead = () => new Promise((r) => { releaseWs = () => r({ workspaceId: 'ws-1', displayName: 'demo-repo', branch: 'main', terminals: [] }); });
+    const bootP = mock.handlers.get('atlas.bootstrap')({ forceSettings: true });
+    await new Promise((r) => setTimeout(r, 20));
+    store.customPackPath = '';
+    for (const fn of changeListeners) fn({ key: 'customPackPath' });
+    releaseWs();
+    const finalBoot = await bootP;
+    wsRead = null;
+    assert.equal(finalBoot.settings.customPackPath, '');
+    assert.equal(finalBoot.packWarnings.length, 0);
+  } finally {
+    await worker.stop();
+  }
+});
+
 test('parseGhostSuggestionsJson preserves embedded fences, fixes English sentence spacing, and resolveCliBinary rejects directories & relative PATH', async () => {
   const raw = '```json\n{"suggestions":[{"label":"Add profiling","suffix":"make this faster by profiling CPU hotspots first."},{"label":"Add profiling","suffix":"make this faster by profiling CPU hotspots first."}]}\n```';
   const parsed = parseGhostSuggestionsJson(raw, 'make this faster', 'en');

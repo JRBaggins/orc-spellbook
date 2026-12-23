@@ -138,6 +138,7 @@ const state = {
   overlayStack: [],
   overlayFocusReturn: new Map(),
   toastTimer: null,
+  toastWorkspaceId: '',
   copiedTimer: null,
   copiedKey: '',
 };
@@ -276,20 +277,23 @@ function getActiveTarget() {
   return state.targets.find((x) => x.terminalId === state.selectedTerminalId) || null;
 }
 
-function showToast(message, kind = 'neutral', { actionLabel = '', onAction = null, ms = 3400 } = {}) {
+function showToast(message, kind = 'neutral', { actionLabel = '', onAction = null, ms = 3400, workspaceId = '' } = {}) {
   if (!toastRootEl) return;
   clearTimeout(state.toastTimer);
+  state.toastWorkspaceId = actionLabel && workspaceId ? workspaceId : '';
   const actionHtml = actionLabel
     ? `<button type="button" class="btn btn-sm" id="toast-action-btn">${esc(actionLabel)}</button>`
     : '';
   toastRootEl.innerHTML = `<div class="toast ${esc(kind)}"><span>${esc(message)}</span>${actionHtml}</div>`;
   if (actionLabel && onAction) {
     toastRootEl.querySelector('#toast-action-btn')?.addEventListener('click', () => {
+      state.toastWorkspaceId = '';
       toastRootEl.innerHTML = '';
       onAction();
     });
   }
   state.toastTimer = setTimeout(() => {
+    state.toastWorkspaceId = '';
     toastRootEl.innerHTML = '';
   }, ms);
 }
@@ -339,11 +343,13 @@ function aiModeChipLabel() {
 }
 
 function syncSettingsAndInvalidate(nextSettings, detectedAiCli, incomingGen, { isBootstrap = false } = {}) {
-  if (!nextSettings || typeof nextSettings !== 'object') return false;
+  if (!nextSettings || typeof nextSettings !== 'object') return { applied: false, suggestChanged: false, polishChanged: false };
   if (incomingGen === -1) {
-    if (state.settingsGen >= 0) return false;
+    if (state.settingsGen >= 0) return { applied: false, suggestChanged: false, polishChanged: false };
   } else if (Number.isFinite(incomingGen) && incomingGen >= 0) {
-    if (incomingGen < state.settingsGen || (isBootstrap && incomingGen <= state.settingsGen)) return false;
+    if (incomingGen < state.settingsGen || (isBootstrap && incomingGen <= state.settingsGen)) {
+      return { applied: false, suggestChanged: false, polishChanged: false };
+    }
     state.settingsGen = incomingGen;
   }
   const prevSuggest = normalizeAiMode(state.settings.aiSuggestCli);
@@ -357,9 +363,11 @@ function syncSettingsAndInvalidate(nextSettings, detectedAiCli, incomingGen, { i
   state.settings = normalized;
   state.lastConfirmedAiSuggestCli = normalized.aiSuggestCli;
   if (detectedAiCli !== undefined) state.detectedAiCli = detectedAiCli;
-  if (prevSuggest !== normalized.aiSuggestCli) invalidateAiSuggest();
-  if (prevPolish !== normalized.aiPolishCli) invalidateAiPolish();
-  return true;
+  const suggestChanged = prevSuggest !== normalized.aiSuggestCli;
+  const polishChanged = prevPolish !== normalized.aiPolishCli;
+  if (suggestChanged) invalidateAiSuggest();
+  if (polishChanged) invalidateAiPolish();
+  return { applied: true, suggestChanged, polishChanged };
 }
 
 function clearAiSuggestTimer() {
@@ -413,6 +421,11 @@ function applyIncomingTargets(workspace, targets, seq, { fromBootstrap = false }
   state.workspace = workspace || null;
   state.targets = nextTargets;
   state.targetWorkspaceId = nextWsId;
+  if (prevWsId !== nextWsId && state.toastWorkspaceId && state.toastWorkspaceId !== nextWsId) {
+    clearTimeout(state.toastTimer);
+    state.toastWorkspaceId = '';
+    if (toastRootEl) toastRootEl.innerHTML = '';
+  }
 
   if (!state.targetInitialized) {
     state.targetInitialized = true;
@@ -689,15 +702,21 @@ async function pushPrompt(text, { enter = false, promptId = '', title = '' } = {
       if (promptId) {
         callWorker('atlas.recordUsage', { id: promptId, title: title || payload.slice(0, 64), action: 'copy' }).catch(() => {});
       }
-      const hasWs = Boolean(state.workspace?.id);
+      const expectedWsId = state.workspace?.id || '';
+      const hasWs = Boolean(expectedWsId);
       const canCreate = hasWs && state.capabilities.canCreateTerminal !== false;
       const canLaunch = hasWs && state.capabilities.canLaunchAgent !== false;
       const toastOpts = (canCreate || canLaunch)
         ? {
             actionLabel: canCreate ? t.btnCreateTerminalShort : t.launchClaude,
+            workspaceId: expectedWsId,
             onAction: () => {
+              if (!state.workspace?.id || state.workspace.id !== expectedWsId) {
+                showToast(t.errTargetsStale, 'error');
+                return;
+              }
               if (canCreate) createAndSelectTerminal();
-              else launchAgentWithPrompt(payload, 'claude', promptId, title);
+              else launchAgentWithPrompt(payload, 'claude', promptId, title, expectedWsId);
             },
             ms: 5600,
           }
@@ -741,15 +760,16 @@ async function pushPrompt(text, { enter = false, promptId = '', title = '' } = {
   }
 }
 
-async function launchAgentWithPrompt(text, agent = 'claude', promptId = '', title = '') {
+async function launchAgentWithPrompt(text, agent = 'claude', promptId = '', title = '', explicitWsId = '') {
   const payload = String(text ?? '').trim();
   if (!payload) return;
   const t = tr();
+  const wsId = explicitWsId || state.workspace?.id || '';
   try {
     const res = await callWorker('atlas.launchAgent', {
       text: payload,
       agent,
-      ...(state.workspace?.id ? { workspaceId: state.workspace.id } : {}),
+      ...(wsId ? { workspaceId: wsId } : {}),
       promptId: promptId || 'studio-draft',
       title: title || payload.slice(0, 64),
     });
@@ -926,7 +946,7 @@ async function applyAiModeSelection(requestedMode) {
         } else {
           let applied = true;
           if (res.settings) {
-            applied = syncSettingsAndInvalidate(res.settings, res.detectedAiCli, res.settingsGen);
+            applied = syncSettingsAndInvalidate(res.settings, res.detectedAiCli, res.settingsGen).applied;
           } else {
             const confirmed = normalizeAiMode(res.aiSuggestCli ?? targetMode);
             state.settings.aiSuggestCli = confirmed;
@@ -1028,9 +1048,9 @@ function scheduleAiSuggest({ immediate = false, force = false } = {}) {
       }
       state.aiSuggestPending = false;
       if (res?.error === 'provider_mismatch' && res.settings) {
-        syncSettingsAndInvalidate(res.settings, undefined, res.settingsGen);
+        const sync = syncSettingsAndInvalidate(res.settings, undefined, res.settingsGen);
         syncAiModeControl();
-        refreshGhostSuggestions();
+        if (sync.suggestChanged && !state.aiSuggestPending) refreshGhostSuggestions();
         updateStudioDerivedPanels();
         showToast(tr().errProviderMismatch, 'neutral');
         return;
@@ -2497,8 +2517,8 @@ async function bootstrap() {
     const data = await callWorker('atlas.bootstrap', {});
     if (!data) throw new Error('empty_bootstrap');
     if (data.settings) {
-      const appliedSettings = syncSettingsAndInvalidate(data.settings, data.detectedAiCli, data.settingsGen, { isBootstrap: true });
-      if (appliedSettings) {
+      const sync = syncSettingsAndInvalidate(data.settings, data.detectedAiCli, data.settingsGen, { isBootstrap: true });
+      if (sync.applied) {
         state.optimizerStyle = state.settings.defaultStyle || 'claude-xml';
       }
     } else if (data.detectedAiCli !== undefined) {
@@ -3106,9 +3126,9 @@ document.addEventListener('click', async (ev) => {
         return;
       }
       if (res?.error === 'provider_mismatch' && res.settings) {
-        syncSettingsAndInvalidate(res.settings, undefined, res.settingsGen);
+        const sync = syncSettingsAndInvalidate(res.settings, undefined, res.settingsGen);
         syncAiModeControl();
-        if (state.tab === 'studio' && !state.aiSuggestPending) refreshGhostSuggestions();
+        if (sync.suggestChanged && state.tab === 'studio' && !state.aiSuggestPending) refreshGhostSuggestions();
         updateStudioDerivedPanels();
         showToast(tr().errProviderMismatch, 'neutral');
       } else if (res?.ok && res.optimizedText) {
@@ -3665,11 +3685,11 @@ if (api?.plugin?.on) {
 
   const settingsDisp = api.plugin.on('atlas.settingsChanged', (payload) => {
     if (!payload?.settings || typeof payload.settings !== 'object') return;
-    const applied = syncSettingsAndInvalidate(payload.settings, payload.detectedAiCli, payload.settingsGen);
-    if (!applied) return;
+    const sync = syncSettingsAndInvalidate(payload.settings, payload.detectedAiCli, payload.settingsGen);
+    if (!sync.applied) return;
     syncAiModeControl();
     if (state.tab === 'studio') {
-      if (!state.aiSuggestPending) refreshGhostSuggestions();
+      if (sync.suggestChanged && !state.aiSuggestPending) refreshGhostSuggestions();
       updateStudioDerivedPanels();
     }
   });
