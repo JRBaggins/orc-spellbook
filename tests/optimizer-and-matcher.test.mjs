@@ -238,17 +238,34 @@ test('writing scenario omits git-worktree boilerplate, buildLineDiff handles reo
   assert.equal(detectScenario(ZH_SAMPLES.zhArticleHowToParser), 'writing');
   assert.equal(detectScenario(ZH_SAMPLES.zhWeeklyExportScript), 'general');
   assert.equal(detectScenario(ZH_SAMPLES.zhReportDbMigration), 'writing');
+  assert.equal(detectScenario('Write a weekly report builder'), 'general');
+  assert.equal(detectScenario('Write a weekly report engine'), 'general');
+  assert.equal(detectScenario('Write a weekly report system'), 'general');
+  assert.equal(detectScenario('Write an API to send a weekly report'), 'general');
+  assert.equal(detectScenario('Write a REST API that generates quarterly reports'), 'general');
+  assert.equal(detectScenario('Write a self-review for my manager'), 'writing');
+  assert.equal(detectScenario('Draft a customer service email'), 'writing');
+  assert.equal(detectScenario('Write a client email'), 'writing');
+  assert.equal(detectScenario('Write a CLI tool newsletter'), 'writing');
+  assert.equal(detectScenario('Write a server outage postmortem'), 'writing');
+  assert.equal(detectScenario(ZH_SAMPLES.zhReportDbMigrationPlain), 'writing');
   for (const writingDraft of [
     'Write a report on server uptime',
     'Write an article about parser performance',
     'Write a memo about service reliability',
     'Write an annual review for my manager',
+    'Write a self-review for my manager',
+    'Draft a customer service email',
   ]) {
     const out = optimizePrompt(writingDraft, { style: 'claude-xml', lang: 'en' });
     assert.equal(out.optimizedText.includes('dirty git worktree'), false, `${writingDraft} leaked worktree rule`);
   }
   assert.equal(
     optimizePrompt(ZH_SAMPLES.zhArticleAboutParser, { style: 'claude-xml', lang: 'zh-CN' }).optimizedText.includes(ZH_SAMPLES.dirtyWorktree),
+    false
+  );
+  assert.equal(
+    optimizePrompt(ZH_SAMPLES.zhReportDbMigrationPlain, { style: 'claude-xml', lang: 'zh-CN' }).optimizedText.includes(ZH_SAMPLES.dirtyWorktree),
     false
   );
   assert.equal(detectScenario('Write a weekly review for my manager'), 'writing');

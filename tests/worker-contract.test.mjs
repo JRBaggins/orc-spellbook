@@ -1422,11 +1422,11 @@ test('worker accepts null IPC inputs safely, filters agent status ticks accurate
 
     // While off, aiSuggest stays disabled until explicit opt-in via setAiMode('claude').
     assert.equal((await mock.handlers.get('atlas.aiSuggest')({ draft: 'valid draft text', lang: 'en' })).error, 'cli_disabled');
-    const setClaude = await mock.handlers.get('atlas.setAiMode')({ mode: 'claude' });
+    const setClaude = await mock.handlers.get('atlas.setAiMode')({ mode: 'claude', target: 'suggest' });
     assert.equal(setClaude.ok, true);
     assert.equal(setClaude.aiSuggestCli, 'claude');
-    assert.equal((await mock.handlers.get('atlas.setAiMode')({ mode: 'auto' })).error, 'invalid_mode');
-    assert.equal((await mock.handlers.get('atlas.setAiMode')({ mode: 'invalid' })).error, 'invalid_mode');
+    assert.equal((await mock.handlers.get('atlas.setAiMode')({ mode: 'auto', target: 'suggest' })).error, 'invalid_mode');
+    assert.equal((await mock.handlers.get('atlas.setAiMode')({ mode: 'invalid', target: 'suggest' })).error, 'invalid_mode');
 
     const titleA = BUILTIN_PROMPTS[0].title;
     const titleB = BUILTIN_PROMPTS[1].title;
@@ -1469,7 +1469,7 @@ test('worker accepts null IPC inputs safely, filters agent status ticks accurate
     assert.equal((await mock.handlers.get('atlas.aiSuggest')({ draft: padded, lang: 'en' })).error, 'draft_too_long');
 
     // atlas.setAiMode('off') disables aiSuggest again.
-    const setOff = await mock.handlers.get('atlas.setAiMode')({ mode: 'off' });
+    const setOff = await mock.handlers.get('atlas.setAiMode')({ mode: 'off', target: 'suggest' });
     assert.equal(setOff.ok, true);
     assert.equal(setOff.aiSuggestCli, 'off');
     const disabled = await mock.handlers.get('atlas.aiSuggest')({ draft: 'another draft here', lang: 'en' });
@@ -1535,14 +1535,14 @@ test('Gate 6 hardening: CLI args, static system prompt, settings fail-closed, cr
     const boot = await mock.handlers.get('atlas.bootstrap')({});
     assert.equal(boot.settings.aiPolishCli, 'off');
 
-    const failSet = await mock.handlers.get('atlas.setAiMode')({ mode: 'claude' });
+    const failSet = await mock.handlers.get('atlas.setAiMode')({ mode: 'claude', target: 'suggest' });
     assert.equal(failSet.ok, false);
     assert.equal(failSet.error, 'settings_write_failed');
     assert.equal((await mock.handlers.get('atlas.aiSuggest')({ draft: 'valid draft text', lang: 'en' })).error, 'cli_disabled');
 
     // Persisting succeeds now; cache expires; live settings.get throws -> fails closed (never authorizes stale consent).
     settingsSetResult = { ok: true };
-    assert.equal((await mock.handlers.get('atlas.setAiMode')({ mode: 'claude' })).ok, true);
+    assert.equal((await mock.handlers.get('atlas.setAiMode')({ mode: 'claude', target: 'suggest' })).ok, true);
     fakeNow += 10_000;
     settingsGetThrows = true;
     const failedLive = await mock.handlers.get('atlas.aiSuggest')({ draft: 'must fail closed', lang: 'en' });
@@ -1556,14 +1556,14 @@ test('Gate 6 hardening: CLI args, static system prompt, settings fail-closed, cr
     const pSlow = mock.handlers.get('atlas.aiSuggest')({ draft: 'stay running long', lang: 'en', expectedCli: 'claude' });
     await slowStarted;
     assert.ok(slowSuggestAbort);
-    const offRes = await mock.handlers.get('atlas.setAiMode')({ mode: 'off' });
+    const offRes = await mock.handlers.get('atlas.setAiMode')({ mode: 'off', target: 'suggest' });
     assert.equal(offRes.ok, true);
     assert.equal(slowSuggestAbort.aborted, true);
     const slowRes = await pSlow;
     assert.equal(slowRes.ok, false);
 
     // P2 #7: panelCtx.signal aborts aiSuggest
-    assert.equal((await mock.handlers.get('atlas.setAiMode')({ mode: 'claude' })).ok, true);
+    assert.equal((await mock.handlers.get('atlas.setAiMode')({ mode: 'claude', target: 'suggest' })).ok, true);
     const extAc = new AbortController();
     const pCtx = mock.handlers.get('atlas.aiSuggest')({ draft: 'ctx abort test', lang: 'en', expectedCli: 'claude' }, { signal: extAc.signal });
     await Promise.resolve();
@@ -1685,7 +1685,7 @@ test('Gate 6 Cycle 2: separate aiSuggestCli, settingsGen, onDidChange sync, expe
     assert.equal(suggestCalls, 0);
 
     // Enable live suggestions via claude; expectedCli mismatch blocks transmission.
-    assert.equal((await mock.handlers.get('atlas.setAiMode')({ mode: 'claude' })).ok, true);
+    assert.equal((await mock.handlers.get('atlas.setAiMode')({ mode: 'claude', target: 'suggest' })).ok, true);
     const mismatch = await mock.handlers.get('atlas.aiSuggest')({ draft: 'mismatch check', lang: 'en', expectedCli: 'codex' });
     assert.equal(mismatch.ok, false);
     assert.equal(mismatch.error, 'provider_mismatch');
@@ -1696,7 +1696,7 @@ test('Gate 6 Cycle 2: separate aiSuggestCli, settingsGen, onDidChange sync, expe
     delayedRead = new Promise((r) => { releaseDelayed = r; });
     const staleSuggest = mock.handlers.get('atlas.aiSuggest')({ draft: 'stale read draft', lang: 'en' });
     await Promise.resolve();
-    assert.equal((await mock.handlers.get('atlas.setAiMode')({ mode: 'off' })).ok, true);
+    assert.equal((await mock.handlers.get('atlas.setAiMode')({ mode: 'off', target: 'suggest' })).ok, true);
     releaseDelayed({ settings: { aiPolishCli: 'codex', aiSuggestCli: 'claude' } });
     await staleSuggest;
     delayedRead = null;
@@ -1850,9 +1850,15 @@ test('Gate 6 Cycle 4: explicit failure envelope fails closed, delayed setAiMode 
     assert.equal(sugRes.ok, true);
     assert.equal(sugRes.cli, 'codex');
 
-    // P2 #2: delayed settings.set({ mode: 'claude' }) ack resolving AFTER external Off change broadcasts Off (never Claude).
+    // P2 #2: delayed settings.set({ mode: 'claude' }) ack resolving AFTER external Off change rolls back & broadcasts Off (never Claude).
     let releaseSetAck = null;
-    hostSetImpl = async () => new Promise((r) => { releaseSetAck = () => r({ ok: true }); });
+    hostSetImpl = async ({ key, value }) => {
+      if (value === 'claude') {
+        return new Promise((r) => { releaseSetAck = () => { store[key] = value; r({ ok: true }); }; });
+      }
+      store[key] = value;
+      return { ok: true };
+    };
     const postsBefore = mock.posts.length;
     const delayedSet = mock.handlers.get('atlas.setAiMode')({ mode: 'claude', target: 'suggest' });
     await Promise.resolve();
@@ -1861,7 +1867,10 @@ test('Gate 6 Cycle 4: explicit failure envelope fails closed, delayed setAiMode 
     await new Promise((r) => setTimeout(r, 20));
     releaseSetAck();
     const ackRes = await delayedSet;
+    assert.equal(ackRes.ok, false);
+    assert.equal(ackRes.error, 'superseded_by_opt_out');
     assert.equal(ackRes.aiSuggestCli, 'off');
+    assert.equal(store.aiSuggestCli, 'off');
     const settingsPosts = mock.posts.slice(postsBefore).filter((p) => p.event === 'atlas.settingsChanged');
     assert.ok(settingsPosts.length >= 1);
     assert.equal(settingsPosts.every((p) => p.payload.settings.aiSuggestCli === 'off'), true);
@@ -2394,7 +2403,7 @@ test('Gate 6 Cycle 7: pending Off barrier, target kind & workspace ambiguity gua
     const w = await startWorker(mock.orca);
     try {
       await mock.handlers.get('atlas.bootstrap')({});
-      const pending = mock.handlers.get('atlas.setAiMode')({ mode: 'off' });
+      const pending = mock.handlers.get('atlas.setAiMode')({ mode: 'off', target: 'suggest' });
       await pause();
       const ac = new AbortController();
       const ctx = { signal: ac.signal };
@@ -2864,6 +2873,17 @@ test('Gate 6 Cycle 10: ctx.panel.id hold ownership & strict target validation, u
       assert.equal((await mock.handlers.get('atlas.releaseOptOut')({ target: 'suggest', holdId: 'shared-ctx', ownerId: 'same-id' }, ctxA)).ok, true);
       assert.equal((await mock.handlers.get('atlas.aiSuggest')({ draft: 'allowed now', expectedCli: 'claude' }, ctxB)).ok, true);
       assert.equal(dispatched, 1);
+
+      // P1-3: setAiMode rejects omitted target without consuming an active hold or writing settings.
+      assert.equal((await mock.handlers.get('atlas.holdOptOut')({ target: 'suggest', holdId: 'keep-hold' }, ctxA)).ok, true);
+      const omittedOptIn = await mock.handlers.get('atlas.setAiMode')({ mode: 'codex' }, ctxB);
+      assert.equal(omittedOptIn.ok, false);
+      assert.equal(omittedOptIn.error, 'invalid_target');
+      const omittedOff = await mock.handlers.get('atlas.setAiMode')({ mode: 'off', holdId: 'keep-hold' }, ctxA);
+      assert.equal(omittedOff.ok, false);
+      assert.equal(omittedOff.error, 'invalid_target');
+      assert.equal((await mock.handlers.get('atlas.aiSuggest')({ draft: 'still held', expectedCli: 'claude' }, ctxB)).error, 'cli_disabled');
+      assert.equal((await mock.handlers.get('atlas.releaseOptOut')({ target: 'suggest', holdId: 'keep-hold' }, ctxA)).ok, true);
     } finally {
       await w.stop();
     }
@@ -2883,6 +2903,10 @@ test('Gate 6 Cycle 10: ctx.panel.id hold ownership & strict target validation, u
         if (agentsMode === 'throw') throw new Error('timeout');
         if (agentsMode === 'err-envelope') return { ok: false, error: 'busy', agents: [] };
         if (agentsMode === 'malformed') return { agents: 'not-an-array' };
+        if (agentsMode === 'malformed-null-row') return { agents: [null] };
+        if (agentsMode === 'malformed-empty-row') return { agents: [{}] };
+        if (agentsMode === 'malformed-num-id') return { agents: [{ terminalId: 123 }] };
+        if (agentsMode === 'valid-null-tid') return { agents: [{ terminalId: null, agent: 'claude', state: 'waiting' }] };
         if (agentsMode === 'truncated-empty') return { agents: [], truncated: true };
         if (agentsMode === 'truncated-with-agent') {
           return { agents: [{ terminalId: 'agent-1', agent: 'claude', state: 'waiting', title: 'Claude' }], truncated: true };
@@ -2894,7 +2918,7 @@ test('Gate 6 Cycle 10: ctx.panel.id hold ownership & strict target validation, u
     };
     const w = await startWorker(mock.orca);
     try {
-      for (const mode of ['throw', 'err-envelope', 'malformed', 'truncated-empty']) {
+      for (const mode of ['throw', 'err-envelope', 'malformed', 'malformed-null-row', 'malformed-empty-row', 'malformed-num-id', 'truncated-empty']) {
         agentsMode = mode;
         const r = await mock.handlers.get('atlas.push')({ text: 'demo', enter: true, terminalId: 'term-1', workspaceId: 'ws-1', expectedIsAgent: false }, ctxA);
         assert.equal(r.ok, false, `expected reject for agentsMode=${mode}`);
@@ -2902,14 +2926,20 @@ test('Gate 6 Cycle 10: ctx.panel.id hold ownership & strict target validation, u
       }
       assert.equal(sends.length, 0);
 
+      // Valid agent row with documented terminalId: null still classifies remaining shells normally.
+      agentsMode = 'valid-null-tid';
+      const validNullRes = await mock.handlers.get('atlas.push')({ text: 'demo', enter: true, terminalId: 'term-1', workspaceId: 'ws-1', expectedIsAgent: false }, ctxA);
+      assert.equal(validNullRes.ok, true);
+      assert.equal(sends.length, 1);
+
       agentsMode = 'truncated-with-agent';
       const unverifiedShell = await mock.handlers.get('atlas.push')({ text: 'demo', enter: true, terminalId: 'term-1', workspaceId: 'ws-1', expectedIsAgent: false }, ctxA);
       assert.equal(unverifiedShell.ok, false);
       assert.equal(unverifiedShell.error, 'target_kind_unverified');
       const verifiedAgent = await mock.handlers.get('atlas.push')({ text: 'demo', enter: true, terminalId: 'agent-1', workspaceId: 'ws-1', expectedIsAgent: true }, ctxA);
       assert.equal(verifiedAgent.ok, true);
-      assert.equal(sends.length, 1);
-      assert.equal(sends[0].terminalId, 'agent-1');
+      assert.equal(sends.length, 2);
+      assert.equal(sends[1].terminalId, 'agent-1');
     } finally {
       await w.stop();
     }
@@ -2955,14 +2985,19 @@ test('Gate 6 Cycle 10: ctx.panel.id hold ownership & strict target validation, u
       const offP = mock.handlers.get('atlas.setAiMode')({ mode: 'off', target: 'suggest' }, ctxB);
       releaseFirstSet();
       const [codexRes, staleRes, offRes] = await Promise.all([codexP, staleClaudeP, offP]);
-      assert.equal(codexRes.ok, true);
+      assert.equal(codexRes.ok, false);
+      assert.equal(codexRes.error, 'superseded_by_opt_out');
       assert.equal(staleRes.ok, false);
       assert.equal(staleRes.error, 'superseded_by_opt_out');
       assert.equal(offRes.ok, true);
-      assert.deepEqual(writes, ['codex', 'off']);
+      assert.equal(writes[0], 'codex');
+      assert.ok(writes.length >= 2);
+      assert.equal(writes.slice(1).every((m) => m === 'off'), true);
+      assert.equal(writes.includes('claude'), false);
       assert.equal(store.aiSuggestCli, 'off');
 
-      // Stale epoch after external settings.onDidChange transition to off is also rejected without writing.
+      // P3-1: capture epoch immediately before external Off and verify it strictly advances and rejects that epoch.
+      const epochBeforeExt = offRes.offEpoch.aiSuggestCli;
       store.aiSuggestCli = 'claude';
       onSettingsChange({ key: 'aiSuggestCli' });
       await pause();
@@ -2970,18 +3005,89 @@ test('Gate 6 Cycle 10: ctx.panel.id hold ownership & strict target validation, u
       onSettingsChange({ key: 'aiSuggestCli' });
       await pause();
       const writeCountBefore = writes.length;
-      const staleAfterExt = await mock.handlers.get('atlas.setAiMode')({ mode: 'claude', target: 'suggest', expectedOffEpoch: initialEpoch }, ctxA);
+      const staleAfterExt = await mock.handlers.get('atlas.setAiMode')({ mode: 'claude', target: 'suggest', expectedOffEpoch: epochBeforeExt }, ctxA);
       assert.equal(staleAfterExt.ok, false);
       assert.equal(staleAfterExt.error, 'superseded_by_opt_out');
+      assert.ok(staleAfterExt.offEpoch.aiSuggestCli > epochBeforeExt);
       assert.equal(writes.length, writeCountBefore);
 
       // Active cross-panel hold blocks another panel's opt-in without writing.
       assert.equal((await mock.handlers.get('atlas.holdOptOut')({ target: 'suggest', holdId: 'block-opt-in' }, ctxB)).ok, true);
-      const blockedOptIn = await mock.handlers.get('atlas.setAiMode')({ mode: 'claude', target: 'suggest', expectedOffEpoch: offRes.offEpoch.aiSuggestCli + 1 }, ctxA);
+      const blockedOptIn = await mock.handlers.get('atlas.setAiMode')({ mode: 'claude', target: 'suggest', expectedOffEpoch: staleAfterExt.offEpoch.aiSuggestCli }, ctxA);
       assert.equal(blockedOptIn.ok, false);
       assert.equal(blockedOptIn.error, 'superseded_by_opt_out');
       assert.equal(writes.length, writeCountBefore);
       assert.equal((await mock.handlers.get('atlas.releaseOptOut')({ target: 'suggest', holdId: 'block-opt-in' }, ctxB)).ok, true);
+
+      // P1-1 + P2-1: queued opt-in behind stalled external Off read resolves to Off, and independent read broadcasts never leak Codex while Off is pending.
+      let releaseExtRead;
+      let slowNextGet = false;
+      const prevHostCall = mock.orca.host.call;
+      mock.orca.host.call = (k, p) => {
+        if (k === 'settings.get' && slowNextGet) {
+          slowNextGet = false;
+          return new Promise((r) => { releaseExtRead = () => r({ settings: { ...store } }); });
+        }
+        return prevHostCall(k, p);
+      };
+      // Re-enable cleanly with current epoch first.
+      const reEnable = await mock.handlers.get('atlas.setAiMode')({ mode: 'claude', target: 'suggest', expectedOffEpoch: staleAfterExt.offEpoch.aiSuggestCli }, ctxA);
+      assert.equal(reEnable.ok, true);
+      const epNow = reEnable.offEpoch.aiSuggestCli;
+
+      // Stall an unrelated polish write, queue suggest=codex behind it, emit external Off with slow read -> queued codex MUST fail superseded_by_opt_out.
+      let releasePolish;
+      mock.orca.host.call = (k, p) => {
+        if (k === 'settings.set' && p.key === 'aiPolishCli') {
+          writes.push(`polish:${p.value}`);
+          return new Promise((r) => { releasePolish = () => { store[p.key] = p.value; r({ ok: true }); }; });
+        }
+        if (k === 'settings.get' && slowNextGet) {
+          slowNextGet = false;
+          return new Promise((r) => { releaseExtRead = () => r({ settings: { ...store } }); });
+        }
+        return prevHostCall(k, p);
+      };
+      const postsBeforeExt = mock.posts.length;
+      const busyPolish = mock.handlers.get('atlas.setAiMode')({ mode: 'claude', target: 'polish' }, ctxA);
+      await pause();
+      const queuedCodex = mock.handlers.get('atlas.setAiMode')({ mode: 'codex', target: 'suggest', expectedOffEpoch: epNow }, ctxA);
+      store.aiSuggestCli = 'off';
+      slowNextGet = true;
+      onSettingsChange({ key: 'aiSuggestCli' });
+      await pause();
+      releasePolish();
+      await busyPolish;
+      await pause();
+      releaseExtRead();
+      const queuedRes = await queuedCodex;
+      assert.equal(queuedRes.ok, false);
+      assert.equal(queuedRes.error, 'superseded_by_opt_out');
+      assert.equal(store.aiSuggestCli, 'off');
+      assert.equal(
+        mock.posts.slice(postsBeforeExt).some((p) => p.event === 'atlas.settingsChanged' && p.payload?.settings?.aiSuggestCli === 'codex'),
+        false
+      );
+
+      // P2-1: independent settings.onDidChange read completing while cross-panel Off is pending never emits a codex broadcast.
+      mock.orca.host.call = (k, p) => {
+        if (k === 'settings.set' && p.key === 'aiSuggestCli' && p.value === 'off') {
+          return new Promise((r) => { releaseExtRead = () => { store.aiSuggestCli = 'off'; r({ ok: true }); }; });
+        }
+        return prevHostCall(k, p);
+      };
+      const postsBeforeHold = mock.posts.length;
+      const holdOff = mock.handlers.get('atlas.setAiMode')({ mode: 'off', target: 'suggest' }, ctxB);
+      await pause();
+      store.aiSuggestCli = 'codex';
+      onSettingsChange({ key: 'aiSuggestCli' });
+      await pause();
+      assert.equal(
+        mock.posts.slice(postsBeforeHold).some((p) => p.event === 'atlas.settingsChanged' && p.payload?.settings?.aiSuggestCli === 'codex'),
+        false
+      );
+      releaseExtRead();
+      await holdOff;
     } finally {
       await w.stop();
     }

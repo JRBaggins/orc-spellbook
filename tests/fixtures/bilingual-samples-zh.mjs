@@ -1,6 +1,6 @@
 // Designated Simplified Chinese NLP test fixtures for bilingual optimizer & matcher suites.
 export const ZH_SAMPLES = {
-  dirtyWorktree: '脏工作树',
+  dirtyWorktree: '若工作树已有未提交改动',
   readRepo: '阅读仓库',
   bogusImprovementRe: /dirty-worktree|command output|脏工作树/,
   humanitiesMetaphor: '用李继刚的方式写一段人文隐喻',
@@ -62,6 +62,7 @@ export const ZH_SAMPLES = {
   zhArticleHowToParser: '写一篇介绍如何编写解析器的文章',
   zhWeeklyExportScript: '写一个周报导出脚本',
   zhReportDbMigration: '写一份关于数据库迁移的调研报告',
+  zhReportDbMigrationPlain: '写一份关于数据库迁移的报告',
   aiThinkingZh: 'AI 联想中',
   aiSuggestDraftZh: '帮我排查Go服务内存泄漏',
   aiSuggestLabelZh: '补充监控',

@@ -2094,7 +2094,11 @@ test('Gate 6 Cycle 10 UI: cross-panel Off beats queued opt-in, repeated pack dri
       assert.equal(offRes.aiSuggestCli, 'off');
       await ctx.flush();
       await new Promise((r) => realSetTimeout(r, 20));
-      assert.deepEqual(writes, ['codex', 'off']);
+      // First write is codex; compensating rollback and Panel B opt-out may both write 'off', and 'claude' is never written.
+      assert.equal(writes[0], 'codex');
+      assert.ok(writes.length >= 2);
+      assert.equal(writes.slice(1).every((m) => m === 'off'), true);
+      assert.equal(writes.includes('claude'), false);
       assert.equal(store.aiSuggestCli, 'off');
       assert.equal(sel.value, 'off');
       assert.equal(dispatched.length, 0);
@@ -2200,6 +2204,80 @@ test('Gate 6 Cycle 10 UI: cross-panel Off beats queued opt-in, repeated pack dri
       await ctx.flush();
       assert.equal(ctx.document.getElementById('custom-prompt-form'), null);
       assert.equal(saves.length, 1);
+    } finally {
+      ctx.cleanup();
+    }
+  }
+
+  // P1-2: unrelated defaultStyle broadcast or stale lower-gen Off snapshot never cancels a queued Claude selection.
+  {
+    const boot = makeBootstrap({
+      workspace: { id: 'ws-1', name: 'demo' },
+      targets: [{ terminalId: 'term-1', label: 'zsh', agent: null, state: 'terminal', isAgent: false, supportsBracketedPaste: false }],
+    });
+    boot.settings.aiSuggestCli = 'off';
+    boot.settingsGen = 10;
+    boot.offEpoch = { aiSuggestCli: 1, aiPolishCli: 0 };
+    const writes = [];
+    let releaseFirst;
+    const ctx = await mountController({
+      mode: 'tab',
+      handler: async (name, input) => {
+        if (name === 'atlas.bootstrap') return boot;
+        if (name === 'atlas.setAiMode') {
+          writes.push(input.mode);
+          if (writes.length === 1) {
+            return new Promise((r) => {
+              releaseFirst = () => r({
+                ok: true,
+                aiSuggestCli: 'codex',
+                aiPolishCli: 'off',
+                settings: { ...boot.settings, aiSuggestCli: 'codex' },
+                settingsGen: 11,
+                offEpoch: { aiSuggestCli: 1, aiPolishCli: 0 },
+              });
+            });
+          }
+          return {
+            ok: true,
+            aiSuggestCli: input.mode,
+            aiPolishCli: 'off',
+            settings: { ...boot.settings, aiSuggestCli: input.mode },
+            settingsGen: 13,
+            offEpoch: { aiSuggestCli: 1, aiPolishCli: 0 },
+          };
+        }
+        return { ok: true };
+      },
+    });
+    try {
+      await ctx.flush();
+      const sel = ctx.document.getElementById('ai-mode-select');
+      sel.value = 'codex';
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+      await pause();
+      sel.value = 'claude';
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+      await pause();
+
+      // Unrelated defaultStyle broadcast with unchanged aiSuggestCli: 'off' and stale lower-gen Off broadcast.
+      ctx.emitPlugin('atlas.settingsChanged', {
+        settings: { ...boot.settings, defaultStyle: 'matt-grill', aiSuggestCli: 'off' },
+        settingsGen: 12,
+        offEpoch: { aiSuggestCli: 1, aiPolishCli: 0 },
+      });
+      ctx.emitPlugin('atlas.settingsChanged', {
+        settings: { ...boot.settings, aiSuggestCli: 'off' },
+        settingsGen: 5,
+      });
+      await pause();
+      assert.equal(sel.value, 'claude');
+
+      releaseFirst();
+      await ctx.flush();
+      await new Promise((r) => realSetTimeout(r, 20));
+      assert.deepEqual(writes, ['codex', 'claude']);
+      assert.equal(sel.value, 'claude');
     } finally {
       ctx.cleanup();
     }

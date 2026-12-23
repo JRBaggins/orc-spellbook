@@ -4140,15 +4140,20 @@ if (api?.plugin?.on) {
   const settingsDisp = api.plugin.on('atlas.settingsChanged', (payload) => {
     if (!payload?.settings || typeof payload.settings !== 'object') return;
     if (payload.offEpoch) recordOffEpoch(payload.offEpoch);
+    const sync = applySettingsSnapshot(payload.settings, payload.detectedAiCli, payload.settingsGen);
+    // For mock broadcasts without offEpoch, cancel pending opt-in only on a fresh transition into Off.
     if (
-      normalizeAiMode(payload.settings.aiSuggestCli) === 'off' &&
+      !payload.offEpoch &&
+      sync.applied &&
+      sync.suggestChanged &&
+      normalizeAiMode(state.settings.aiSuggestCli) === 'off' &&
       state.pendingAiMode !== null &&
       state.pendingAiMode !== 'off'
     ) {
       state.pendingAiMode = null;
       state.pendingAiModeBaseOffEpoch = null;
+      syncAiModeControl();
     }
-    applySettingsSnapshot(payload.settings, payload.detectedAiCli, payload.settingsGen);
   });
   if (settingsDisp) hostDisposers.push(settingsDisp);
 }

@@ -1164,13 +1164,21 @@ export async function startWorker(
       !isPlainObject(agentsRes) ||
       (Object.prototype.hasOwnProperty.call(agentsRes, 'ok') && ownProp(agentsRes, 'ok') !== true) ||
       (ownProp(agentsRes, 'error') !== undefined && ownProp(agentsRes, 'error') !== null && ownProp(agentsRes, 'error') !== '');
-    const agentsOk = Boolean(activeRow?.id) && agentsPresent && !agentsHasErr && Array.isArray(ownProp(agentsRes, 'agents'));
+    const rawAgents = Boolean(activeRow?.id) && agentsPresent && !agentsHasErr && Array.isArray(ownProp(agentsRes, 'agents'))
+      ? ownProp(agentsRes, 'agents')
+      : null;
+    const agentsMalformed = rawAgents !== null && rawAgents.some((a) => {
+      if (!isPlainObject(a)) return true;
+      const tid = ownProp(a, 'terminalId');
+      return tid !== null && (typeof tid !== 'string' || !tid);
+    });
+    const agentsOk = rawAgents !== null && !agentsMalformed;
     const agentsLookupFailed = Boolean(activeRow?.id) && (!agentsPresent || !agentsOk);
     const agentsTruncated = agentsOk && ownProp(agentsRes, 'truncated') === true;
 
     context = ctx ?? null;
     const targetsById = new Map();
-    const agents = agentsOk ? ownProp(agentsRes, 'agents') : [];
+    const agents = agentsOk ? rawAgents : [];
     for (const a of agents) {
       if (!a || typeof a.terminalId !== 'string' || !a.terminalId) continue;
       targetsById.set(a.terminalId, {
@@ -1725,9 +1733,13 @@ export async function startWorker(
 
   function broadcastSettingsChanged(cfg) {
     if (cfg?._readFailed || !Number.isFinite(cfg?._seq) || cfg._seq < 0) return;
+    const pub = publicSettings(cfg);
+    // Never emit non-Off broadcasts while an explicit opt-out barrier is active for that key.
+    if (pendingSuggestOffWrites > 0 && pub.aiSuggestCli !== 'off') return;
+    if (pendingPolishOffWrites > 0 && pub.aiPolishCli !== 'off') return;
     try {
       orca.panels?.post?.('atlas.settingsChanged', {
-        settings: publicSettings(cfg),
+        settings: pub,
         settingsGen: cfg._seq,
         offEpoch: publicOffEpoch(),
         detectedAiCli: detectCliFn(),
@@ -1744,8 +1756,7 @@ export async function startWorker(
       if (externalReleaseOff) externalReleaseOff();
       return { ok: false, error: 'invalid_mode' };
     }
-    const rawTarget = input.target === undefined ? 'suggest' : input.target;
-    const key = parseOptOutTargetKey(rawTarget);
+    const key = parseOptOutTargetKey(input.target);
     if (!key) {
       if (externalReleaseOff) externalReleaseOff();
       return { ok: false, error: 'invalid_target' };
@@ -1767,11 +1778,21 @@ export async function startWorker(
       if (mode !== 'off' && signal?.aborted) {
         return { ok: false, error: 'aborted' };
       }
+      const isPendingOff = () => (key === 'aiSuggestCli' ? pendingSuggestOffWrites : pendingPolishOffWrites) > 0;
+      const isExternalDirty = () => (key === 'aiSuggestCli' ? externalSuggestDirty : externalPolishDirty);
+      // Resolve pending external settings transitions before executing an opt-in write so external Off wins.
+      if (mode !== 'off' && isExternalDirty()) {
+        const preCfg = await readSettings(true);
+        if (stopped || stopController.signal.aborted) return { ok: false, error: 'worker_stopped' };
+        if (signal?.aborted) return { ok: false, error: 'aborted' };
+        if (preCfg._readFailed) {
+          return { ok: false, error: 'settings_read_failed', offEpoch: publicOffEpoch() };
+        }
+      }
       // Reject older queued or stale-epoch opt-ins superseded by a newer cross-panel opt-out or active Off hold.
-      const pendingOffCount = key === 'aiSuggestCli' ? pendingSuggestOffWrites : pendingPolishOffWrites;
       if (
         mode !== 'off' &&
-        (pendingOffCount > 0 ||
+        (isPendingOff() ||
           arrivalSeq < latestOffArrivalSeq[key] ||
           (expectedOffEpoch !== null && expectedOffEpoch < offEpoch[key]))
       ) {
@@ -1801,6 +1822,62 @@ export async function startWorker(
         return { ok: false, error: 'settings_write_failed' };
       }
 
+      async function rollbackSupersededOptIn(targetKey, fresh = null) {
+        if (fresh && !fresh._readFailed && fresh[targetKey] === 'off') {
+          return {
+            ok: false,
+            error: 'superseded_by_opt_out',
+            [targetKey]: 'off',
+            settings: publicSettings(fresh),
+            settingsGen: fresh._seq,
+            offEpoch: publicOffEpoch(),
+          };
+        }
+        let rollbackOk = false;
+        try {
+          const rb = await raceHostCall(orca.host.call('settings.set', { key: targetKey, value: 'off' }), null);
+          rollbackOk = !rb.stopped && rb.value?.ok === true;
+        } catch (err) {
+          log(`settings.set rollback failed: ${err?.code ?? ''} ${err?.message ?? err}`);
+        }
+        settingsGen++;
+        externalSettingsDirty = true;
+        if (targetKey === 'aiSuggestCli') {
+          externalSuggestDirty = true;
+          suggestWriteGen++;
+          suggestGen++;
+          suggestCache.clear();
+          for (const ac of [...activeSuggestControllers]) ac.abort('cli_disabled');
+        } else {
+          externalPolishDirty = true;
+          polishWriteGen++;
+          polishGen++;
+          for (const ac of [...activePolishControllers]) ac.abort('cli_disabled');
+        }
+        settingsCache = { ...settingsCache, [targetKey]: 'off', at: -Infinity, _seq: -1 };
+        if (!rollbackOk || stopped) {
+          return { ok: false, error: 'superseded_by_opt_out', [targetKey]: 'off', offEpoch: publicOffEpoch() };
+        }
+        const freshOff = await readSettings(true);
+        if (!freshOff._readFailed && freshOff[targetKey] === 'off') {
+          broadcastSettingsChanged(freshOff);
+        }
+        return {
+          ok: false,
+          error: 'superseded_by_opt_out',
+          [targetKey]: 'off',
+          offEpoch: publicOffEpoch(),
+          ...(!freshOff._readFailed && freshOff[targetKey] === 'off'
+            ? { settings: publicSettings(freshOff), settingsGen: freshOff._seq }
+            : {}),
+        };
+      }
+
+      // If an Off arrived while this opt-in write was in flight, roll back the store and fail closed.
+      if (mode !== 'off' && (offEpoch[key] > writeStartOffEpoch || isPendingOff())) {
+        return rollbackSupersededOptIn(key);
+      }
+
       const hadInterveningCommit = latestCommittedReadId !== writeStartCommitId;
       const cacheFresh = settingsLoadedOnce && !externalSettingsDirty && now() - settingsCache.at < SETTINGS_TTL_MS;
       const canFastPatch = settingsGen === writeStartGen && !hadInterveningCommit && cacheFresh;
@@ -1825,8 +1902,7 @@ export async function startWorker(
       // Reconcile against the authoritative store whenever the cache was dirty, expired, or superseded mid-write.
       const supersededDuringWrite =
         mode !== 'off' &&
-        (offEpoch[key] > writeStartOffEpoch ||
-          (key === 'aiSuggestCli' ? pendingSuggestOffWrites : pendingPolishOffWrites) > 0);
+        (offEpoch[key] > writeStartOffEpoch || isPendingOff());
       if (!canFastPatch) {
         externalSettingsDirty = true;
         if (key === 'aiSuggestCli') externalSuggestDirty = true;
@@ -1835,9 +1911,11 @@ export async function startWorker(
         const fresh = await readSettings(true);
         const supersededAfterRead =
           mode !== 'off' &&
-          (offEpoch[key] > writeStartOffEpoch ||
-            (key === 'aiSuggestCli' ? pendingSuggestOffWrites : pendingPolishOffWrites) > 0);
-        if (!fresh._readFailed && !supersededAfterRead) {
+          (offEpoch[key] > writeStartOffEpoch || isPendingOff());
+        if (supersededAfterRead) {
+          return rollbackSupersededOptIn(key, fresh);
+        }
+        if (!fresh._readFailed) {
           broadcastSettingsChanged(fresh);
         }
         return {
@@ -2611,8 +2689,7 @@ export async function startWorker(
   register(() => orca.panels?.handle('atlas.setAiMode', (input, ctx) => {
     const clean = asObj(input);
     const mode = typeof clean.mode === 'string' ? clean.mode.trim() : '';
-    const rawTarget = clean.target === undefined ? 'suggest' : clean.target;
-    const key = parseOptOutTargetKey(rawTarget);
+    const key = parseOptOutTargetKey(clean.target);
     const holdId = typeof clean.holdId === 'string' ? clean.holdId.trim() : '';
     const ownerId = resolvePanelOwnerId(ctx, clean);
     const arrivalSeq = ++modeArrivalSeq;
