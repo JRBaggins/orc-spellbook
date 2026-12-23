@@ -214,6 +214,8 @@ export async function startWorker(
   let suggestWriteGen = 0;
   let polishWriteGen = 0;
   let polishGen = 0;
+  let pendingSuggestOffWrites = 0;
+  let pendingPolishOffWrites = 0;
   let settingsSeq = 0;
   let settingsReadSeq = 0;
   let latestCommittedReadId = 0;
@@ -296,10 +298,59 @@ export async function startWorker(
     }
   };
 
+  function beginPendingOffBarrier(key, mode) {
+    if (mode !== 'off') return () => {};
+    let released = false;
+    if (key === 'aiSuggestCli') {
+      pendingSuggestOffWrites++;
+      suggestWriteGen++;
+      suggestGen++;
+      suggestCache.clear();
+      for (const ac of [...activeSuggestControllers]) ac.abort('cli_disabled');
+      return () => {
+        if (released) return;
+        released = true;
+        pendingSuggestOffWrites = Math.max(0, pendingSuggestOffWrites - 1);
+      };
+    }
+    if (key === 'aiPolishCli') {
+      pendingPolishOffWrites++;
+      polishWriteGen++;
+      polishGen++;
+      for (const ac of [...activePolishControllers]) ac.abort('cli_disabled');
+      return () => {
+        if (released) return;
+        released = true;
+        pendingPolishOffWrites = Math.max(0, pendingPolishOffWrites - 1);
+      };
+    }
+    return () => {};
+  }
+
+  function buildAbortedAiResult(ac, key, fallbackFn = null) {
+    const err = abortReasonError(ac);
+    const meta =
+      err === 'cli_disabled' &&
+      settingsLoadedOnce &&
+      !externalSettingsDirty &&
+      settingsCache[key] === 'off' &&
+      settingsCache._seq >= 0
+        ? { settings: publicSettings(settingsCache), settingsGen: settingsCache._seq }
+        : {};
+    return {
+      ok: false,
+      error: err,
+      ...meta,
+      ...(fallbackFn ? { fallback: fallbackFn() } : {}),
+    };
+  }
+
   function invalidateAiOnModeTransition(prevLoaded, prevSuggest, nextSuggest, prevPolish, nextPolish, excludeAc = null) {
     let selfSuggestGen = undefined;
     let selfPolishGen = undefined;
-    if (prevLoaded && prevSuggest !== nextSuggest) {
+    const suggestChanged = prevLoaded && prevSuggest !== nextSuggest;
+    const polishChanged = prevLoaded && prevPolish !== nextPolish;
+    if (suggestChanged) {
       suggestWriteGen++;
       suggestGen++;
       suggestCache.clear();
@@ -311,7 +362,7 @@ export async function startWorker(
         selfSuggestGen = suggestGen;
       }
     }
-    if (prevLoaded && prevPolish !== nextPolish) {
+    if (polishChanged) {
       polishWriteGen++;
       polishGen++;
       const reason = nextPolish === 'off' ? 'cli_disabled' : 'settings_changed';
@@ -321,6 +372,9 @@ export async function startWorker(
       if (excludeAc && nextPolish !== 'off' && activePolishControllers.has(excludeAc) && !excludeAc.signal.aborted) {
         selfPolishGen = polishGen;
       }
+    }
+    if (suggestChanged || polishChanged) {
+      broadcastSettingsChanged(settingsCache);
     }
     return { selfSuggestGen, selfPolishGen };
   }
@@ -435,44 +489,33 @@ export async function startWorker(
           };
         }
         // Only unrelated settings shifted: return scoped authorization without leaking unrelated fields or global _seq.
-        if (scope === 'suggest' && startSuggestGen === suggestWriteGen && !externalSuggestDirty) {
-          if (parsed.aiSuggestCli === 'off') {
-            return {
-              _scoped: 'suggest',
-              _readFailed: false,
-              _seq: -1,
-              aiSuggestCli: 'off',
-              defaultStyle: settingsLoadedOnce ? settingsCache.defaultStyle : parsed.defaultStyle,
-            };
+        const freshScopedStyle = readId < latestCommittedReadId && settingsLoadedOnce
+          ? settingsCache.defaultStyle
+          : parsed.defaultStyle;
+        if (scope === 'suggest') {
+          if (pendingSuggestOffWrites > 0) {
+            return { _scoped: 'suggest', _readFailed: false, _seq: -1, aiSuggestCli: 'off', defaultStyle: freshScopedStyle };
           }
-          if (settingsLoadedOnce && parsed.aiSuggestCli === settingsCache.aiSuggestCli) {
-            return {
-              _scoped: 'suggest',
-              _readFailed: false,
-              _seq: -1,
-              aiSuggestCli: settingsCache.aiSuggestCli,
-              defaultStyle: settingsCache.defaultStyle,
-            };
+          if (startSuggestGen === suggestWriteGen && !externalSuggestDirty) {
+            if (parsed.aiSuggestCli === 'off') {
+              return { _scoped: 'suggest', _readFailed: false, _seq: -1, aiSuggestCli: 'off', defaultStyle: freshScopedStyle };
+            }
+            if (settingsLoadedOnce && parsed.aiSuggestCli === settingsCache.aiSuggestCli) {
+              return { _scoped: 'suggest', _readFailed: false, _seq: -1, aiSuggestCli: settingsCache.aiSuggestCli, defaultStyle: freshScopedStyle };
+            }
           }
         }
-        if (scope === 'polish' && startPolishGen === polishWriteGen && !externalPolishDirty) {
-          if (parsed.aiPolishCli === 'off') {
-            return {
-              _scoped: 'polish',
-              _readFailed: false,
-              _seq: -1,
-              aiPolishCli: 'off',
-              defaultStyle: settingsLoadedOnce ? settingsCache.defaultStyle : parsed.defaultStyle,
-            };
+        if (scope === 'polish') {
+          if (pendingPolishOffWrites > 0) {
+            return { _scoped: 'polish', _readFailed: false, _seq: -1, aiPolishCli: 'off', defaultStyle: freshScopedStyle };
           }
-          if (settingsLoadedOnce && parsed.aiPolishCli === settingsCache.aiPolishCli) {
-            return {
-              _scoped: 'polish',
-              _readFailed: false,
-              _seq: -1,
-              aiPolishCli: settingsCache.aiPolishCli,
-              defaultStyle: settingsCache.defaultStyle,
-            };
+          if (startPolishGen === polishWriteGen && !externalPolishDirty) {
+            if (parsed.aiPolishCli === 'off') {
+              return { _scoped: 'polish', _readFailed: false, _seq: -1, aiPolishCli: 'off', defaultStyle: freshScopedStyle };
+            }
+            if (settingsLoadedOnce && parsed.aiPolishCli === settingsCache.aiPolishCli) {
+              return { _scoped: 'polish', _readFailed: false, _seq: -1, aiPolishCli: settingsCache.aiPolishCli, defaultStyle: freshScopedStyle };
+            }
           }
         }
         // A newer read or same-scope change beat this response; retry to get authoritative state.
@@ -979,21 +1022,25 @@ export async function startWorker(
 
   function findFocusedWorkspace(rows, ctx) {
     if (!ctx) return null;
-    if (ctx.workspaceId) {
+    if (typeof ctx.workspaceId === 'string' && ctx.workspaceId.trim()) {
+      const wsId = ctx.workspaceId.trim();
       return (
-        rows.find((r) => r.id === ctx.workspaceId) || {
-          id: ctx.workspaceId,
+        rows.find((r) => r.id === wsId) || {
+          id: wsId,
           name: ctx.displayName || 'Workspace',
           branch: ctx.branch || '',
           path: '',
         }
       );
     }
-    return (
-      rows.find((r) => r.name === ctx.displayName && (r.branch ?? '') === (ctx.branch ?? '')) ||
-      rows.find((r) => r.name === ctx.displayName) ||
-      null
-    );
+    const displayName = typeof ctx.displayName === 'string' ? ctx.displayName : '';
+    if (!displayName) return null;
+    const branch = ctx.branch ?? '';
+    const exactMatches = rows.filter((r) => r.name === displayName && (r.branch ?? '') === branch);
+    if (exactMatches.length === 1) return exactMatches[0];
+    if (exactMatches.length > 1) return null;
+    const nameMatches = rows.filter((r) => r.name === displayName);
+    return nameMatches.length === 1 ? nameMatches[0] : null;
   }
 
   function clipWorkspaceForIpc(ws) {
@@ -1071,25 +1118,27 @@ export async function startWorker(
       });
     }
 
-    const ctxTerminals = Array.isArray(ctx?.terminals) ? ctx.terminals : [];
-    const listedTerminals = Array.isArray(termListRes?.terminals) ? termListRes.terminals : [];
-    for (const t of [...ctxTerminals, ...listedTerminals]) {
-      if (!t || typeof t.id !== 'string' || !t.id) continue;
-      if (targetsById.has(t.id)) {
-        const cur = targetsById.get(t.id);
-        if (!cur.label && t.title) cur.label = clipText(t.title, 80);
-        continue;
+    const ctxTerminals = activeRow?.id && Array.isArray(ctx?.terminals) ? ctx.terminals : [];
+    const listedTerminals = activeRow?.id && Array.isArray(termListRes?.terminals) ? termListRes.terminals : [];
+    if (activeRow?.id) {
+      for (const t of [...ctxTerminals, ...listedTerminals]) {
+        if (!t || typeof t.id !== 'string' || !t.id) continue;
+        if (targetsById.has(t.id)) {
+          const cur = targetsById.get(t.id);
+          if (!cur.label && t.title) cur.label = clipText(t.title, 80);
+          continue;
+        }
+        targetsById.set(t.id, {
+          terminalId: t.id,
+          label: clipText(t.title || 'Terminal', 80),
+          agent: null,
+          state: 'terminal',
+          isAgent: false,
+          supportsBracketedPaste: false,
+          workspaceId: activeRow.id,
+          priority: 3,
+        });
       }
-      targetsById.set(t.id, {
-        terminalId: t.id,
-        label: clipText(t.title || 'Terminal', 80),
-        agent: null,
-        state: 'terminal',
-        isAgent: false,
-        supportsBracketedPaste: false,
-        workspaceId: activeRow?.id || null,
-        priority: 3,
-      });
     }
 
     activeWorkspaceId = nextWorkspace?.id || null;
@@ -1284,16 +1333,18 @@ export async function startWorker(
     return v.ok ? { ok: true, prompt: v.prompt } : { ok: false, error: v.error };
   }
 
-  async function handlePush(rawInput = {}, arrivalEpoch = workspaceEpoch) {
+  async function handlePush(rawInput = {}, arrivalEpoch = workspaceEpoch, signal = null) {
     const input = asObj(rawInput);
     const rawText = typeof input?.text === 'string' ? input.text : '';
     if (!rawText.trim()) return { ok: false, error: 'empty_prompt' };
+    if (stopped || signal?.aborted) return { ok: false, error: stopped ? 'worker_stopped' : 'aborted' };
 
     if (workspaceEpoch !== arrivalEpoch) {
       return { ok: false, error: 'workspace_changed' };
     }
 
     const cfg = await readSettings();
+    if (stopped || signal?.aborted) return { ok: false, error: stopped ? 'worker_stopped' : 'aborted' };
     if (workspaceEpoch !== arrivalEpoch) {
       return { ok: false, error: 'workspace_changed' };
     }
@@ -1310,11 +1361,17 @@ export async function startWorker(
 
     // Always refresh targets immediately before acting so workspace switches never route stale.
     const fresh = await refreshTargets();
+    if (stopped || signal?.aborted) return { ok: false, error: stopped ? 'worker_stopped' : 'aborted' };
     if (workspaceEpoch !== arrivalEpoch) {
       return { ok: false, error: 'workspace_changed' };
     }
     if (fresh?.stale) {
       return { ok: false, error: 'targets_stale' };
+    }
+    const requestedWs = typeof input?.workspaceId === 'string' && input.workspaceId.trim() ? input.workspaceId.trim() : '';
+    const activeWsId = fresh.workspace?.id || '';
+    if (requestedWs && (!activeWsId || requestedWs !== activeWsId)) {
+      return { ok: false, error: 'workspace_changed', ...(activeWsId ? { workspaceId: activeWsId } : {}) };
     }
     const expectedSeq = fresh.seq;
     const targets = fresh.targets || [];
@@ -1334,6 +1391,9 @@ export async function startWorker(
     }
     if (!target?.terminalId) {
       return { ok: false, error: 'no_target' };
+    }
+    if (typeof input.expectedIsAgent === 'boolean' && Boolean(target.isAgent) !== input.expectedIsAgent) {
+      return { ok: false, error: 'target_kind_changed', terminalId: target.terminalId };
     }
 
     const formatted = formatTerminalPayload(rawText, {
@@ -1355,6 +1415,7 @@ export async function startWorker(
       };
     }
 
+    if (stopped || signal?.aborted) return { ok: false, error: stopped ? 'worker_stopped' : 'aborted' };
     if (targetRefreshSeq !== expectedSeq || workspaceEpoch !== arrivalEpoch) {
       return { ok: false, error: 'targets_stale', terminalId: target.terminalId };
     }
@@ -1367,7 +1428,8 @@ export async function startWorker(
       }
     }
 
-    // Re-check monotonic refresh seq and arrival workspace epoch right before sending.
+    // Re-check cancellation, monotonic refresh seq, and arrival workspace epoch right before sending.
+    if (stopped || signal?.aborted) return { ok: false, error: stopped ? 'worker_stopped' : 'aborted' };
     if (targetRefreshSeq !== expectedSeq || workspaceEpoch !== arrivalEpoch) {
       return { ok: false, error: 'targets_stale', terminalId: target.terminalId };
     }
@@ -1400,7 +1462,7 @@ export async function startWorker(
     };
   }
 
-  async function handleLaunchAgent(rawInput = {}, arrivalEpoch = workspaceEpoch) {
+  async function handleLaunchAgent(rawInput = {}, arrivalEpoch = workspaceEpoch, signal = null) {
     const input = asObj(rawInput);
     const rawText = sanitizeTerminalText(typeof input?.text === 'string' ? input.text : '').trim();
     if (!rawText) return { ok: false, error: 'empty_prompt' };
@@ -1413,6 +1475,7 @@ export async function startWorker(
         suggestClipboard: true,
       };
     }
+    if (stopped || signal?.aborted) return { ok: false, error: stopped ? 'worker_stopped' : 'aborted' };
     if (workspaceEpoch !== arrivalEpoch) {
       return { ok: false, error: 'workspace_changed' };
     }
@@ -1423,6 +1486,7 @@ export async function startWorker(
     }
 
     const fresh = await refreshTargets();
+    if (stopped || signal?.aborted) return { ok: false, error: stopped ? 'worker_stopped' : 'aborted' };
     if (workspaceEpoch !== arrivalEpoch) {
       return { ok: false, error: 'workspace_changed' };
     }
@@ -1440,6 +1504,7 @@ export async function startWorker(
     if (!workspaceId) {
       return { ok: false, error: 'no_workspace' };
     }
+    if (stopped || signal?.aborted) return { ok: false, error: stopped ? 'worker_stopped' : 'aborted' };
     if (targetRefreshSeq !== expectedSeq || workspaceEpoch !== arrivalEpoch) {
       return { ok: false, error: 'targets_stale', workspaceId };
     }
@@ -1464,8 +1529,9 @@ export async function startWorker(
     };
   }
 
-  async function handleCreateTerminal(rawInput = {}, arrivalEpoch = workspaceEpoch) {
+  async function handleCreateTerminal(rawInput = {}, arrivalEpoch = workspaceEpoch, signal = null) {
     const input = asObj(rawInput);
+    if (stopped || signal?.aborted) return { ok: false, error: stopped ? 'worker_stopped' : 'aborted' };
     if (workspaceEpoch !== arrivalEpoch) {
       return { ok: false, error: 'workspace_changed' };
     }
@@ -1474,6 +1540,7 @@ export async function startWorker(
     }
 
     const fresh = await refreshTargets();
+    if (stopped || signal?.aborted) return { ok: false, error: stopped ? 'worker_stopped' : 'aborted' };
     if (workspaceEpoch !== arrivalEpoch) {
       return { ok: false, error: 'workspace_changed' };
     }
@@ -1487,11 +1554,13 @@ export async function startWorker(
     }
 
     const title = typeof input.title === 'string' && input.title.trim() ? clipText(input.title.trim(), 64) : 'Prompt Atlas';
+    if (stopped || signal?.aborted) return { ok: false, error: stopped ? 'worker_stopped' : 'aborted' };
     const created = await call('terminal.create', { workspaceId: activeWsId, title });
     if (!created?.terminalId) {
       return { ok: false, error: 'create_failed' };
     }
     const after = await refreshTargets();
+    if (stopped || signal?.aborted) return { ok: false, error: stopped ? 'worker_stopped' : 'aborted' };
     if (workspaceEpoch !== arrivalEpoch) {
       return { ok: false, error: 'workspace_changed' };
     }
@@ -1504,15 +1573,18 @@ export async function startWorker(
     const expectedSeq = after.seq;
     let finalState = after;
     if (has('terminal.focus')) {
+      if (stopped || signal?.aborted) return { ok: false, error: stopped ? 'worker_stopped' : 'aborted' };
       const focusRes = await call('terminal.focus', { terminalId: created.terminalId });
       if (focusRes?.focused !== true) {
         return { ok: false, error: 'focus_failed', terminalId: created.terminalId };
       }
+      if (stopped || signal?.aborted) return { ok: false, error: stopped ? 'worker_stopped' : 'aborted' };
       if (workspaceEpoch !== arrivalEpoch) {
         return { ok: false, error: 'workspace_changed' };
       }
       if (targetRefreshSeq !== expectedSeq) {
         const postFocus = await refreshTargets();
+        if (stopped || signal?.aborted) return { ok: false, error: stopped ? 'worker_stopped' : 'aborted' };
         if (workspaceEpoch !== arrivalEpoch) {
           return { ok: false, error: 'workspace_changed' };
         }
@@ -1565,89 +1637,96 @@ export async function startWorker(
     }
   }
 
-  async function handleSetAiMode(rawInput = {}) {
+  async function handleSetAiMode(rawInput = {}, externalReleaseOff = null) {
     const input = asObj(rawInput);
     const mode = typeof input.mode === 'string' ? input.mode.trim() : '';
     if (!VALID_AI_MODES.has(mode)) {
+      if (externalReleaseOff) externalReleaseOff();
       return { ok: false, error: 'invalid_mode' };
     }
     const key = input.target === 'polish' ? 'aiPolishCli' : 'aiSuggestCli';
     if (!has('settings.set')) {
+      if (externalReleaseOff) externalReleaseOff();
       return { ok: false, error: 'settings_set_unavailable' };
     }
-    const writeStartGen = settingsGen;
-    const writeStartCommitId = latestCommittedReadId;
+    const releaseOff = externalReleaseOff || beginPendingOffBarrier(key, mode);
     try {
-      const r = await raceHostCall(orca.host.call('settings.set', { key, value: mode }), null);
-      if (r.stopped || stopped) {
-        return { ok: false, error: 'worker_stopped' };
-      }
-      if (r.value?.ok !== true) {
+      const writeStartGen = settingsGen;
+      const writeStartCommitId = latestCommittedReadId;
+      try {
+        const r = await raceHostCall(orca.host.call('settings.set', { key, value: mode }), null);
+        if (r.stopped || stopped) {
+          return { ok: false, error: 'worker_stopped' };
+        }
+        if (r.value?.ok !== true) {
+          return { ok: false, error: 'settings_write_failed' };
+        }
+      } catch (err) {
+        log(`settings.set failed: ${err?.code ?? ''} ${err?.message ?? err}`);
         return { ok: false, error: 'settings_write_failed' };
       }
-    } catch (err) {
-      log(`settings.set failed: ${err?.code ?? ''} ${err?.message ?? err}`);
-      return { ok: false, error: 'settings_write_failed' };
-    }
 
-    const hadInterveningCommit = latestCommittedReadId !== writeStartCommitId;
-    const cacheFresh = settingsLoadedOnce && !externalSettingsDirty && now() - settingsCache.at < SETTINGS_TTL_MS;
-    const canFastPatch = settingsGen === writeStartGen && !hadInterveningCommit && cacheFresh;
+      const hadInterveningCommit = latestCommittedReadId !== writeStartCommitId;
+      const cacheFresh = settingsLoadedOnce && !externalSettingsDirty && now() - settingsCache.at < SETTINGS_TTL_MS;
+      const canFastPatch = settingsGen === writeStartGen && !hadInterveningCommit && cacheFresh;
 
-    // Establish the write-ordering barrier unconditionally before either branch so delayed pre-write reads cannot commit.
-    const writeReadId = ++settingsReadSeq;
-    latestCommittedReadId = writeReadId;
-    settingsGen++;
-    if (key === 'aiSuggestCli') {
-      suggestWriteGen++;
-      suggestGen++;
-      suggestCache.clear();
-      const reason = mode === 'off' ? 'cli_disabled' : 'settings_changed';
-      for (const ac of [...activeSuggestControllers]) ac.abort(reason);
-    } else if (key === 'aiPolishCli') {
-      polishWriteGen++;
-      polishGen++;
-      const reason = mode === 'off' ? 'cli_disabled' : 'settings_changed';
-      for (const ac of [...activePolishControllers]) ac.abort(reason);
-    }
-
-    // Reconcile against the authoritative store whenever the cache was dirty, expired, or superseded mid-write.
-    if (!canFastPatch) {
-      externalSettingsDirty = true;
-      if (key === 'aiSuggestCli') externalSuggestDirty = true;
-      else if (key === 'aiPolishCli') externalPolishDirty = true;
-      settingsCache = { ...settingsCache, [key]: mode, at: -Infinity, _seq: -1 };
-      const fresh = await readSettings(true);
-      if (!fresh._readFailed) {
-        broadcastSettingsChanged(fresh);
+      // Establish the write-ordering barrier unconditionally before either branch so delayed pre-write reads cannot commit.
+      const writeReadId = ++settingsReadSeq;
+      latestCommittedReadId = writeReadId;
+      settingsGen++;
+      if (key === 'aiSuggestCli') {
+        suggestWriteGen++;
+        suggestGen++;
+        suggestCache.clear();
+        const reason = mode === 'off' ? 'cli_disabled' : 'settings_changed';
+        for (const ac of [...activeSuggestControllers]) ac.abort(reason);
+      } else if (key === 'aiPolishCli') {
+        polishWriteGen++;
+        polishGen++;
+        const reason = mode === 'off' ? 'cli_disabled' : 'settings_changed';
+        for (const ac of [...activePolishControllers]) ac.abort(reason);
       }
+
+      // Reconcile against the authoritative store whenever the cache was dirty, expired, or superseded mid-write.
+      if (!canFastPatch) {
+        externalSettingsDirty = true;
+        if (key === 'aiSuggestCli') externalSuggestDirty = true;
+        else if (key === 'aiPolishCli') externalPolishDirty = true;
+        settingsCache = { ...settingsCache, [key]: mode, at: -Infinity, _seq: -1 };
+        const fresh = await readSettings(true);
+        if (!fresh._readFailed) {
+          broadcastSettingsChanged(fresh);
+        }
+        return {
+          ok: true,
+          aiSuggestCli: fresh.aiSuggestCli,
+          aiPolishCli: fresh.aiPolishCli,
+          settings: publicSettings(fresh),
+          settingsGen: fresh._readFailed ? -1 : fresh._seq,
+          detectedAiCli: detectCliFn(),
+        };
+      }
+
+      // Preserve settingsCache.at so patching one key never extends the TTL of unrelated fields.
+      settingsSeq++;
+      settingsCache = {
+        ...settingsCache,
+        [key]: mode,
+        _seq: settingsSeq,
+      };
+      lastKnownSafeSettings = { ...settingsCache };
+      broadcastSettingsChanged(settingsCache);
       return {
         ok: true,
-        aiSuggestCli: fresh.aiSuggestCli,
-        aiPolishCli: fresh.aiPolishCli,
-        settings: publicSettings(fresh),
-        settingsGen: fresh._readFailed ? -1 : fresh._seq,
+        aiSuggestCli: settingsCache.aiSuggestCli,
+        aiPolishCli: settingsCache.aiPolishCli,
+        settings: publicSettings(settingsCache),
+        settingsGen: settingsSeq,
         detectedAiCli: detectCliFn(),
       };
+    } finally {
+      releaseOff();
     }
-
-    // Preserve settingsCache.at so patching one key never extends the TTL of unrelated fields.
-    settingsSeq++;
-    settingsCache = {
-      ...settingsCache,
-      [key]: mode,
-      _seq: settingsSeq,
-    };
-    lastKnownSafeSettings = { ...settingsCache };
-    broadcastSettingsChanged(settingsCache);
-    return {
-      ok: true,
-      aiSuggestCli: settingsCache.aiSuggestCli,
-      aiPolishCli: settingsCache.aiPolishCli,
-      settings: publicSettings(settingsCache),
-      settingsGen: settingsSeq,
-      detectedAiCli: detectCliFn(),
-    };
   }
 
   async function handleSaveCustomPrompt(rawInput = {}) {
@@ -2035,6 +2114,9 @@ export async function startWorker(
     if (draft.length > MAX_SUGGEST_DRAFT_CHARS) {
       return { ok: false, error: 'draft_too_long', limit: MAX_SUGGEST_DRAFT_CHARS };
     }
+    if (pendingSuggestOffWrites > 0) {
+      return { ok: false, error: 'cli_disabled' };
+    }
 
     const ac = new AbortController();
     const unlinkExt = linkSignal(panelCtx?.signal, ac);
@@ -2045,7 +2127,7 @@ export async function startWorker(
     const work = (async () => {
       try {
         const abortPromise = new Promise((resolve) => {
-          onAbort = () => resolve({ ok: false, error: abortReasonError(ac) });
+          onAbort = () => resolve(buildAbortedAiResult(ac, 'aiSuggestCli'));
           if (ac.signal.aborted) onAbort();
           else ac.signal.addEventListener('abort', onAbort, { once: true });
         });
@@ -2054,25 +2136,14 @@ export async function startWorker(
           readSettings(true, { failClosedAi: true, scope: 'suggest', excludeAc: ac }).then((s) => ({ ok: true, cfg: s })),
           abortPromise,
         ]);
-        if (!cfg?.ok) {
-          const err = cfg?.error || abortReasonError(ac);
-          if (err === 'cli_disabled' && settingsLoadedOnce && !externalSettingsDirty && settingsCache.aiSuggestCli === 'off' && settingsCache._seq >= 0) {
-            return { ok: false, error: 'cli_disabled', settings: publicSettings(settingsCache), settingsGen: settingsCache._seq };
-          }
-          return { ok: false, error: err };
-        }
+        if (!cfg?.ok) return cfg || buildAbortedAiResult(ac, 'aiSuggestCli');
         const settings = cfg.cfg;
         if (!ac.signal.aborted && Number.isFinite(settings._committedSuggestGen) && activeGen !== settings._committedSuggestGen) {
           activeGen = settings._committedSuggestGen;
         }
         if (stopped) return { ok: false, error: 'worker_stopped' };
-        if (ac.signal.aborted || activeGen !== suggestGen) {
-          const err = abortReasonError(ac);
-          if (err === 'cli_disabled' && settingsLoadedOnce && !externalSettingsDirty && settingsCache.aiSuggestCli === 'off' && settingsCache._seq >= 0) {
-            return { ok: false, error: 'cli_disabled', settings: publicSettings(settingsCache), settingsGen: settingsCache._seq };
-          }
-          return { ok: false, error: err };
-        }
+        if (pendingSuggestOffWrites > 0) return { ok: false, error: 'cli_disabled' };
+        if (ac.signal.aborted || activeGen !== suggestGen) return buildAbortedAiResult(ac, 'aiSuggestCli');
         if (settings._readFailed) {
           return { ok: false, error: 'settings_read_failed' };
         }
@@ -2080,7 +2151,8 @@ export async function startWorker(
           const meta = await resolveAuthoritativeErrorMeta(settings, 'aiSuggestCli', 'off', ac);
           return { ok: false, error: 'cli_disabled', ...meta };
         }
-        if (typeof input.expectedCli === 'string' && input.expectedCli && input.expectedCli !== settings.aiSuggestCli) {
+        const expectedCli = typeof input.expectedCli === 'string' ? input.expectedCli.trim() : '';
+        if ((expectedCli !== 'claude' && expectedCli !== 'codex') || expectedCli !== settings.aiSuggestCli) {
           const meta = await resolveAuthoritativeErrorMeta(settings, 'aiSuggestCli', settings.aiSuggestCli, ac);
           return {
             ok: false,
@@ -2111,13 +2183,8 @@ export async function startWorker(
 
         // Synchronous pre-dispatch revalidation immediately before calling provider (no microtask gap).
         if (stopped) return { ok: false, error: 'worker_stopped' };
-        if (ac.signal.aborted || activeGen !== suggestGen) {
-          const err = abortReasonError(ac);
-          if (err === 'cli_disabled' && settingsLoadedOnce && !externalSettingsDirty && settingsCache.aiSuggestCli === 'off' && settingsCache._seq >= 0) {
-            return { ok: false, error: 'cli_disabled', settings: publicSettings(settingsCache), settingsGen: settingsCache._seq };
-          }
-          return { ok: false, error: err };
-        }
+        if (pendingSuggestOffWrites > 0) return { ok: false, error: 'cli_disabled' };
+        if (ac.signal.aborted || activeGen !== suggestGen) return buildAbortedAiResult(ac, 'aiSuggestCli');
         if (externalSuggestDirty || (settingsLoadedOnce && settingsCache.aiSuggestCli !== settings.aiSuggestCli)) {
           const isOff = settingsLoadedOnce && settingsCache.aiSuggestCli === 'off';
           return {
@@ -2144,13 +2211,13 @@ export async function startWorker(
           suggestPromise = Promise.reject(err);
         }
         suggestPromise = suggestPromise.catch((err) => {
-          if (stopped || ac.signal.aborted) return { ok: false, error: abortReasonError(ac) };
+          if (stopped || ac.signal.aborted) return buildAbortedAiResult(ac, 'aiSuggestCli');
           log(`aiSuggest threw: ${err?.message ?? err}`);
           return { ok: false, error: 'cli_exception' };
         });
         const res = await Promise.race([suggestPromise, abortPromise]);
         if (stopped) return { ok: false, error: 'worker_stopped' };
-        if (ac.signal.aborted || activeGen !== suggestGen) return { ok: false, error: abortReasonError(ac) };
+        if (ac.signal.aborted || activeGen !== suggestGen) return buildAbortedAiResult(ac, 'aiSuggestCli');
         if (!res?.ok || !Array.isArray(res.suggestions) || res.suggestions.length === 0) {
           return { ok: false, error: res?.error || 'suggest_failed' };
         }
@@ -2185,6 +2252,17 @@ export async function startWorker(
       return { ok: false, error: 'draft_too_long', limit: MAX_POLISH_DRAFT_CHARS };
     }
 
+    const safeFallback = (fallbackStyle = typeof input?.style === 'string' && input.style ? input.style : 'claude-xml', fallbackLang = typeof input?.lang === 'string' && input.lang ? input.lang : 'en') => {
+      const local = optimizePrompt(draft, { style: fallbackStyle, lang: fallbackLang });
+      if (exceedsIpcBudget(local)) {
+        return { ...local, diffLines: local.diffLines.slice(0, 120) };
+      }
+      return local;
+    };
+    if (pendingPolishOffWrites > 0) {
+      return { ok: false, error: 'cli_disabled', fallback: safeFallback() };
+    }
+
     let startPolishGen = polishGen;
     const ac = new AbortController();
     const unlinkExt = linkSignal(panelCtx?.signal, ac);
@@ -2194,7 +2272,7 @@ export async function startWorker(
     const work = (async () => {
       try {
         const abortPromise = new Promise((resolve) => {
-          onAbort = () => resolve({ ok: false, error: abortReasonError(ac) });
+          onAbort = () => resolve(buildAbortedAiResult(ac, 'aiPolishCli', () => safeFallback()));
           if (ac.signal.aborted) onAbort();
           else ac.signal.addEventListener('abort', onAbort, { once: true });
         });
@@ -2203,33 +2281,19 @@ export async function startWorker(
           readSettings(true, { failClosedAi: true, scope: 'polish', excludeAc: ac }).then((s) => ({ ok: true, cfg: s })),
           abortPromise,
         ]);
-        const safeFallback = (fallbackStyle = typeof input?.style === 'string' && input.style ? input.style : 'claude-xml', fallbackLang = typeof input?.lang === 'string' && input.lang ? input.lang : 'en') => {
-          const local = optimizePrompt(draft, { style: fallbackStyle, lang: fallbackLang });
-          if (exceedsIpcBudget(local)) {
-            return { ...local, diffLines: local.diffLines.slice(0, 120) };
-          }
-          return local;
-        };
-        if (!cfgRes?.ok) {
-          const err = cfgRes?.error || abortReasonError(ac);
-          if (err === 'cli_disabled' && settingsLoadedOnce && !externalSettingsDirty && settingsCache.aiPolishCli === 'off' && settingsCache._seq >= 0) {
-            return { ok: false, error: 'cli_disabled', settings: publicSettings(settingsCache), settingsGen: settingsCache._seq, fallback: safeFallback() };
-          }
-          return { ok: false, error: err };
-        }
+        if (!cfgRes?.ok) return cfgRes || buildAbortedAiResult(ac, 'aiPolishCli', () => safeFallback());
         const cfg = cfgRes.cfg;
         if (!ac.signal.aborted && Number.isFinite(cfg._committedPolishGen) && startPolishGen !== cfg._committedPolishGen) {
           startPolishGen = cfg._committedPolishGen;
         }
-        if (stopped || ac.signal.aborted || startPolishGen !== polishGen) {
-          const err = abortReasonError(ac);
-          if (err === 'cli_disabled' && settingsLoadedOnce && !externalSettingsDirty && settingsCache.aiPolishCli === 'off' && settingsCache._seq >= 0) {
-            return { ok: false, error: 'cli_disabled', settings: publicSettings(settingsCache), settingsGen: settingsCache._seq, fallback: safeFallback() };
-          }
-          return { ok: false, error: err };
-        }
         const style = typeof input?.style === 'string' && input.style ? input.style : cfg.defaultStyle;
         const lang = typeof input?.lang === 'string' && input.lang ? input.lang : 'en';
+        if (pendingPolishOffWrites > 0) {
+          return { ok: false, error: 'cli_disabled', fallback: safeFallback(style, lang) };
+        }
+        if (stopped || ac.signal.aborted || startPolishGen !== polishGen) {
+          return buildAbortedAiResult(ac, 'aiPolishCli', () => safeFallback(style, lang));
+        }
 
         if (cfg._readFailed) {
           return { ok: false, error: 'settings_read_failed', fallback: safeFallback(style, lang) };
@@ -2239,7 +2303,8 @@ export async function startWorker(
           const meta = await resolveAuthoritativeErrorMeta(cfg, 'aiPolishCli', 'off', ac);
           return { ok: false, error: 'cli_disabled', ...meta, fallback: safeFallback(style, lang) };
         }
-        if (typeof input.expectedCli === 'string' && input.expectedCli && input.expectedCli !== polishCli) {
+        const expectedCli = typeof input.expectedCli === 'string' ? input.expectedCli.trim() : '';
+        if ((expectedCli !== 'claude' && expectedCli !== 'codex') || expectedCli !== polishCli) {
           const meta = await resolveAuthoritativeErrorMeta(cfg, 'aiPolishCli', polishCli, ac);
           return {
             ok: false,
@@ -2251,12 +2316,11 @@ export async function startWorker(
         }
 
         // Synchronous pre-dispatch revalidation immediately before calling provider (no microtask gap).
+        if (pendingPolishOffWrites > 0) {
+          return { ok: false, error: 'cli_disabled', fallback: safeFallback(style, lang) };
+        }
         if (stopped || ac.signal.aborted || startPolishGen !== polishGen) {
-          const err = abortReasonError(ac);
-          if (err === 'cli_disabled' && settingsLoadedOnce && !externalSettingsDirty && settingsCache.aiPolishCli === 'off' && settingsCache._seq >= 0) {
-            return { ok: false, error: 'cli_disabled', settings: publicSettings(settingsCache), settingsGen: settingsCache._seq, fallback: safeFallback(style, lang) };
-          }
-          return { ok: false, error: err };
+          return buildAbortedAiResult(ac, 'aiPolishCli', () => safeFallback(style, lang));
         }
         if (externalPolishDirty || (settingsLoadedOnce && settingsCache.aiPolishCli !== polishCli)) {
           const isOff = settingsLoadedOnce && settingsCache.aiPolishCli === 'off';
@@ -2277,13 +2341,13 @@ export async function startWorker(
           polishPromise = Promise.reject(err);
         }
         polishPromise = polishPromise.catch((err) => {
-          if (stopped || ac.signal.aborted) return { ok: false, error: abortReasonError(ac) };
+          if (stopped || ac.signal.aborted) return buildAbortedAiResult(ac, 'aiPolishCli', () => safeFallback(style, lang));
           log(`aiPolish threw: ${err?.message ?? err}`);
           return { ok: false, error: 'cli_exception', thrown: true };
         });
         const res = await Promise.race([polishPromise, abortPromise]);
         if (stopped || ac.signal.aborted) {
-          return { ok: false, error: abortReasonError(ac) };
+          return buildAbortedAiResult(ac, 'aiPolishCli', () => safeFallback(style, lang));
         }
         if (res?.thrown) {
           return { ok: false, error: 'cli_exception' };
@@ -2349,19 +2413,35 @@ export async function startWorker(
   register(() => orca.panels?.handle('atlas.listPromptsPage', (input) => enqueue(() => handleListPromptsPage(input), 'listPromptsPage')));
   register(() => orca.panels?.handle('atlas.getPrompt', (input) => enqueue(() => handleGetPrompt(input), 'getPrompt')));
   register(() => orca.panels?.handle('atlas.targets', () => enqueue(() => refreshTargets(), 'targets')));
-  register(() => orca.panels?.handle('atlas.push', (input) => {
+  register(() => orca.panels?.handle('atlas.push', (input, ctx) => {
     const arrivalEpoch = workspaceEpoch;
-    return enqueue(() => handlePush(input, arrivalEpoch), 'push');
+    return enqueue(() => handlePush(input, arrivalEpoch, ctx?.signal), 'push');
   }));
-  register(() => orca.panels?.handle('atlas.launchAgent', (input) => {
+  register(() => orca.panels?.handle('atlas.launchAgent', (input, ctx) => {
     const arrivalEpoch = workspaceEpoch;
-    return enqueue(() => handleLaunchAgent(input, arrivalEpoch), 'launchAgent');
+    return enqueue(() => handleLaunchAgent(input, arrivalEpoch, ctx?.signal), 'launchAgent');
   }));
-  register(() => orca.panels?.handle('atlas.createTerminal', (input) => {
+  register(() => orca.panels?.handle('atlas.createTerminal', (input, ctx) => {
     const arrivalEpoch = workspaceEpoch;
-    return enqueue(() => handleCreateTerminal(input, arrivalEpoch), 'createTerminal');
+    return enqueue(() => handleCreateTerminal(input, arrivalEpoch, ctx?.signal), 'createTerminal');
   }));
-  register(() => orca.panels?.handle('atlas.setAiMode', (input) => enqueue(() => handleSetAiMode(input), 'setAiMode')));
+  register(() => orca.panels?.handle('atlas.setAiMode', (input) => {
+    const clean = asObj(input);
+    const mode = typeof clean.mode === 'string' ? clean.mode.trim() : '';
+    const key = clean.target === 'polish' ? 'aiPolishCli' : 'aiSuggestCli';
+    const releaseOff = VALID_AI_MODES.has(mode) && has('settings.set')
+      ? beginPendingOffBarrier(key, mode)
+      : () => {};
+    let p;
+    try {
+      p = enqueue(() => handleSetAiMode(clean, releaseOff), 'setAiMode');
+    } catch (err) {
+      releaseOff();
+      throw err;
+    }
+    p.then(releaseOff, releaseOff);
+    return p;
+  }));
   register(() => orca.panels?.handle('atlas.copyFallback', (input) => copyFn(String(asObj(input).text ?? ''))));
   register(() => orca.panels?.handle('atlas.saveCustomPrompt', (input) => enqueue(() => handleSaveCustomPrompt(input), 'saveCustom')));
   register(() => orca.panels?.handle('atlas.deleteCustomPrompt', (input) => enqueue(() => handleDeleteCustomPrompt(input), 'deleteCustom')));
@@ -2432,7 +2512,8 @@ export async function startWorker(
       externalPolishDirty = true;
       for (const ac of [...activePolishControllers]) ac.abort('settings_changed');
     }
-    if (suggestTouched || polishTouched) {
+    const broadcastTouched = suggestTouched || polishTouched || !key || key === 'customPackPath' || key === 'defaultStyle' || key === 'language';
+    if (broadcastTouched) {
       readSettings(true)
         .then((fresh) => {
           if (stopped || fresh._readFailed) return;

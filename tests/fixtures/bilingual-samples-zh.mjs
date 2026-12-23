@@ -54,6 +54,8 @@ export const ZH_SAMPLES = {
   queryKarpathyWiki: 'Karpathy 知识库 LLM Wiki',
   writingDraftZh: '帮我写一份季度产品复盘报告',
   emailParserZh: '实现邮件解析器',
+  emailSenderProgramZh: '编写邮件发送程序',
+  aiThinkingZh: 'AI 联想中',
   aiSuggestDraftZh: '帮我排查Go服务内存泄漏',
   aiSuggestLabelZh: '补充监控',
   aiSuggestSuffixZh: '，先贴出 pprof heap 与 goroutine 快照。',

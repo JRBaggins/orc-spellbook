@@ -1083,7 +1083,7 @@ test('Gate 6 Cycle 4 UI: failed/equal bootstrap cannot revert settingsGen or pac
     },
   });
   try {
-    // P2 #2/#7 + P3 #12: settingsChanged codex@gen=1 wins over both failed bootstrap off@gen=-1 and equal gen=1 without installing stale pack data.
+    // P2 #2/#7 + P3 #12: settingsChanged codex@gen=1 wins over failed bootstrap off@gen=-1 and rejects stale pack in Library.
     ctx.emitPlugin('atlas.settingsChanged', {
       settings: { language: 'en', theme: 'auto', defaultStyle: 'claude-xml', pasteMode: 'auto', aiSuggestCli: 'codex', aiPolishCli: 'claude' },
       settingsGen: 1,
@@ -1109,34 +1109,41 @@ test('Gate 6 Cycle 4 UI: failed/equal bootstrap cannot revert settingsGen or pac
     releaseBoot(badBoot);
     await ctx.flush();
     assert.equal(ctx.document.getElementById('ai-mode-select').value, 'codex');
+    ctx.click('[data-tab="library"]');
     assert.equal(ctx.document.body.textContent.includes('STALE_PACK_WARNING'), false);
+    ctx.input('#library-search', 'Stale Pack Prompt');
+    assert.equal(ctx.document.body.textContent.includes('Stale Pack Prompt'), false);
+    ctx.input('#library-search', '');
+    ctx.click('[data-tab="studio"]');
 
-    // Also confirm equal-generation bootstrap (settingsGen=1) cannot overwrite live settingsGen=1 or install pack data.
+    // P3 #12: defer equal-gen bootstrap until AFTER settingsChanged(gen=1) fires; mismatched pack is rejected in Library.
+    let releaseEqBoot;
+    const eqBootPromise = new Promise((r) => { releaseEqBoot = r; });
     const eqCtx = await mountController({
       mode: 'tab',
-      handler: async (name) => {
-        if (name === 'atlas.bootstrap') {
-          const eq = makeBootstrap();
-          eq.settings.aiSuggestCli = 'off';
-          eq.settings.aiPolishCli = 'off';
-          eq.settingsGen = 1;
-          eq.packWarnings = ['EQ_STALE_WARN'];
-          eq.packPrompts = [{ id: 'pack--eq-stale', title: 'Eq Stale', summary: 'no', whenToUse: 'no', category: 'build-code', sourceId: 'custom', tags: [], prompt: 'x', origin: 'pack' }];
-          eq.packTotal = 1;
-          return eq;
-        }
-        return { ok: true };
-      },
+      handler: async (name) => (name === 'atlas.bootstrap' ? eqBootPromise : { ok: true }),
     });
     try {
       eqCtx.emitPlugin('atlas.settingsChanged', {
-        settings: { language: 'en', theme: 'auto', defaultStyle: 'claude-xml', pasteMode: 'auto', aiSuggestCli: 'codex', aiPolishCli: 'claude' },
+        settings: { language: 'en', theme: 'auto', defaultStyle: 'claude-xml', pasteMode: 'auto', aiSuggestCli: 'codex', aiPolishCli: 'claude', customPackPath: '/live.json' },
         settingsGen: 1,
         detectedAiCli: 'claude',
       });
+      const eq = makeBootstrap();
+      eq.settings.aiSuggestCli = 'off';
+      eq.settings.aiPolishCli = 'off';
+      eq.settings.customPackPath = '/stale.json';
+      eq.settingsGen = 1;
+      eq.packWarnings = ['EQ_STALE_WARN'];
+      eq.packPrompts = [{ id: 'pack--eq-stale', title: 'Eq Stale Prompt', summary: 'no', whenToUse: 'no', category: 'build-code', sourceId: 'custom', tags: [], prompt: 'x', origin: 'pack' }];
+      eq.packTotal = 1;
+      releaseEqBoot(eq);
       await eqCtx.flush();
       assert.equal(eqCtx.document.getElementById('ai-mode-select').value, 'codex');
+      eqCtx.click('[data-tab="library"]');
       assert.equal(eqCtx.document.body.textContent.includes('EQ_STALE_WARN'), false);
+      eqCtx.input('#library-search', 'Eq Stale Prompt');
+      assert.equal(eqCtx.document.body.textContent.includes('Eq Stale Prompt'), false);
     } finally {
       eqCtx.cleanup();
     }
@@ -1291,5 +1298,166 @@ test('Gate 6 Cycle 6 UI: pending clipboard workspace switch suppresses Launch ac
   } finally {
     globalThis.navigator.clipboard = origClipboard;
     ctx.cleanup();
+  }
+});
+
+test('Gate 6 Cycle 7 UI: agent-to-shell forces reselect, null workspace blocks launch, Off write with -1 fails closed, pack reconciliation works, and external language change never strands AI thinking', async () => {
+  const realSetTimeout = globalThis.setTimeout;
+
+  // P1 #2 + P1 #3 + P2 #6 + P2 #9
+  {
+    const pushCalls = [];
+    const launchCalls = [];
+    const suggestCalls = [];
+    const boot = makeBootstrap({
+      workspace: { id: 'ws-a', name: 'repo-a' },
+      targets: [{ terminalId: 'term-1', label: 'Claude Code', agent: 'claude', state: 'waiting', isAgent: true, supportsBracketedPaste: true }],
+    });
+    boot.settings.aiSuggestCli = 'codex';
+    boot.settingsGen = 1;
+    const ctx = await mountController({
+      mode: 'tab',
+      handler: async (name, input) => {
+        if (name === 'atlas.bootstrap') return boot;
+        if (name === 'atlas.push') {
+          pushCalls.push(input);
+          return { ok: true, targetLabel: 'Claude Code', mode: 'bracketed' };
+        }
+        if (name === 'atlas.launchAgent') {
+          launchCalls.push(input);
+          return { ok: true };
+        }
+        if (name === 'atlas.setAiMode') {
+          return {
+            ok: true,
+            aiSuggestCli: 'off',
+            aiPolishCli: 'off',
+            settings: { language: 'en', theme: 'auto', defaultStyle: 'claude-xml', pasteMode: 'auto', aiSuggestCli: 'off', aiPolishCli: 'off' },
+            settingsGen: -1,
+          };
+        }
+        if (name === 'atlas.aiSuggest') {
+          suggestCalls.push(input);
+          return { ok: true, cli: 'codex', suggestions: [{ id: 'ai-0', label: 'Tip', suffix: ' tip.', isAi: true, isStarter: false, lang: 'en' }] };
+        }
+        return { ok: true };
+      },
+    });
+    try {
+      // P1 #2: push binds workspaceId and expectedIsAgent:true.
+      ctx.input('#studio-draft', 'check binding');
+      ctx.click('[data-action="push-draft"]');
+      await ctx.flush();
+      assert.equal(pushCalls.length, 1);
+      assert.equal(pushCalls[0].workspaceId, 'ws-a');
+      assert.equal(pushCalls[0].expectedIsAgent, true);
+
+      // Agent exits -> same terminalId is now a shell -> selection cleared & submit blocked until reselected.
+      ctx.emitPlugin('atlas.targetsChanged', {
+        workspace: { id: 'ws-a', name: 'repo-a' },
+        targets: [{ terminalId: 'term-1', label: 'zsh', agent: null, state: 'terminal', isAgent: false, supportsBracketedPaste: false }],
+        seq: 2,
+      });
+      assert.equal(ctx.document.getElementById('target-select').value, '');
+      ctx.click('[data-action="submit-draft"]');
+      await ctx.flush();
+      assert.equal(pushCalls.length, 1);
+
+      // P1 #3: null workspace disables Launch buttons and blocks launchAgent calls.
+      ctx.emitPlugin('atlas.targetsChanged', { workspace: null, targets: [], seq: 3 });
+      const launchBtn = ctx.document.querySelector('[data-action="launch-claude"]');
+      assert.equal(launchBtn.disabled, true);
+      launchBtn.click();
+      await ctx.flush();
+      assert.equal(launchCalls.length, 0);
+
+      // P2 #9: external language change while Suggest is debouncing clears pending thinking state & keeps Tab usable.
+      ctx.input('#studio-draft', 'Fix keyboard focus');
+      ctx.emitPlugin('atlas.settingsChanged', {
+        settings: { language: 'zh-CN', theme: 'auto', defaultStyle: 'claude-xml', pasteMode: 'auto', aiSuggestCli: 'codex', aiPolishCli: 'off' },
+        settingsGen: 2,
+      });
+      await new Promise((r) => realSetTimeout(r, 640));
+      await ctx.flush();
+      assert.equal(ctx.document.getElementById('ghost-hint-bar').textContent.includes(ZH_SAMPLES.aiThinkingZh), false);
+      const beforeTab = ctx.document.getElementById('studio-draft').value;
+      ctx.keydown('#studio-draft', 'Tab');
+      assert.notEqual(ctx.document.getElementById('studio-draft').value, beforeTab);
+
+      // P2 #6: successful Off write returning settingsGen:-1 still fails closed locally and stops future Suggest calls.
+      const sel = ctx.document.getElementById('ai-mode-select');
+      sel.value = 'off';
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+      await ctx.flush();
+      assert.equal(sel.value, 'off');
+      const countBefore = suggestCalls.length;
+      ctx.input('#studio-draft', 'New edit after failed reconciliation');
+      await new Promise((r) => realSetTimeout(r, 640));
+      await ctx.flush();
+      assert.equal(suggestCalls.length, countBefore);
+    } finally {
+      ctx.cleanup();
+    }
+  }
+
+  // P2 #7: cold -1 rejects pack data; matching equal-gen accepts pack data; clearing customPackPath clears Library cards & warnings.
+  {
+    const coldCtx = await mountController({
+      mode: 'tab',
+      handler: async (name) => {
+        if (name === 'atlas.bootstrap') {
+          const b = makeBootstrap();
+          b.settingsGen = -1;
+          b.settings.customPackPath = '/cold.json';
+          b.packWarnings = ['COLD_WARN'];
+          b.packPrompts = [{ id: 'pack--cold', title: 'Cold Pack Item', summary: 'no', whenToUse: 'no', category: 'build-code', sourceId: 'custom', tags: [], prompt: 'x', origin: 'pack' }];
+          b.packTotal = 1;
+          return b;
+        }
+        return { ok: true };
+      },
+    });
+    try {
+      await coldCtx.flush();
+      coldCtx.click('[data-tab="library"]');
+      assert.equal(coldCtx.document.body.textContent.includes('COLD_WARN'), false);
+      coldCtx.input('#library-search', 'Cold Pack Item');
+      assert.equal(coldCtx.document.body.textContent.includes('Cold Pack Item'), false);
+    } finally {
+      coldCtx.cleanup();
+    }
+
+    let releaseMatchBoot;
+    const matchCtx = await mountController({
+      mode: 'tab',
+      handler: async (name) => (name === 'atlas.bootstrap' ? new Promise((r) => { releaseMatchBoot = r; }) : { ok: true }),
+    });
+    try {
+      const packItem = { id: 'pack--match', title: 'Unique Match Pack', summary: 'ok', whenToUse: 'ok', category: 'build-code', sourceId: 'custom', tags: [], prompt: 'x', origin: 'pack' };
+      const sharedSettings = { language: 'en', theme: 'auto', defaultStyle: 'claude-xml', pasteMode: 'auto', aiSuggestCli: 'codex', aiPolishCli: 'off', customPackPath: '/match.json' };
+      matchCtx.emitPlugin('atlas.settingsChanged', { settings: sharedSettings, settingsGen: 1 });
+      const b = makeBootstrap();
+      b.settings = sharedSettings;
+      b.settingsGen = 1;
+      b.packWarnings = ['MATCH_WARN'];
+      b.packPrompts = [packItem];
+      b.packTotal = 1;
+      releaseMatchBoot(b);
+      await matchCtx.flush();
+      matchCtx.click('[data-tab="library"]');
+      assert.equal(matchCtx.document.body.textContent.includes('MATCH_WARN'), true);
+      matchCtx.input('#library-search', 'Unique Match Pack');
+      assert.equal(matchCtx.document.body.textContent.includes('Unique Match Pack'), true);
+
+      // Clearing customPackPath via settingsChanged clears pack warnings and cards immediately.
+      matchCtx.emitPlugin('atlas.settingsChanged', {
+        settings: { ...sharedSettings, customPackPath: '' },
+        settingsGen: 2,
+      });
+      assert.equal(matchCtx.document.body.textContent.includes('MATCH_WARN'), false);
+      assert.equal(matchCtx.document.body.textContent.includes('Unique Match Pack'), false);
+    } finally {
+      matchCtx.cleanup();
+    }
   }
 });

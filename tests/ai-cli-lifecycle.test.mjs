@@ -14,90 +14,119 @@ async function makeFakeCli(binDir, name, scriptBody) {
   return file;
 }
 
-function readRecordedCwds(recordFile) {
-  if (!existsSync(recordFile)) return [];
-  return readFileSync(recordFile, 'utf8')
+function readReady(readyFile) {
+  if (!existsSync(readyFile)) return null;
+  const lines = readFileSync(readyFile, 'utf8')
     .split('\n')
     .map((line) => line.trim())
     .filter(Boolean);
+  if (lines.length < 2) return null;
+  const pid = Number.parseInt(lines[0], 10);
+  if (!Number.isInteger(pid) || pid <= 0) return null;
+  return { pid, cwd: lines[1] };
 }
 
-test('ai-polish CLI lifecycle: normal output, timeout, abort, stdout/file overflow, and tmpdir cleanup', async () => {
+async function waitForReadyFile(readyFile, timeoutMs = 4_000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const info = readReady(readyFile);
+    if (info) return info;
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  throw new Error(`Timed out waiting for child ready file: ${readyFile}`);
+}
+
+async function waitForPidDead(pid, timeoutMs = 4_000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      process.kill(pid, 0);
+    } catch (err) {
+      if (err?.code === 'ESRCH') return true;
+    }
+    await new Promise((r) => setTimeout(r, 15));
+  }
+  return false;
+}
+
+test('ai-polish CLI lifecycle: normal output, timeout, abort, stdout/file overflow, process termination, and tmpdir cleanup', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'atlas-cli-lifecycle-'));
-  const recordFile = join(dir, 'cwds.txt');
+  const readyFile = join(dir, 'ready.txt');
   const env = { PATH: dir };
   try {
     // 1. Valid JSON suggest cleans up its temporary workDir.
+    await rm(readyFile, { force: true });
     await makeFakeCli(
       dir,
       'claude',
-      `const fs=require('node:fs');fs.appendFileSync(${JSON.stringify(recordFile)},process.cwd()+'\\n');console.log(JSON.stringify({suggestions:[{label:'Verify',suffix:' and run npm test.'}]}));`
+      `const fs=require('node:fs');fs.writeFileSync(${JSON.stringify(readyFile)},process.pid+'\\n'+process.cwd()+'\\n');console.log(JSON.stringify({suggestions:[{label:'Verify',suffix:' and run npm test.'}]}));`
     );
-    const okRes = await runAiGhostSuggest('fix auth middleware', { cli: 'claude', env, home: dir, timeoutMs: 2_000 });
+    const okRes = await runAiGhostSuggest('fix auth middleware', { cli: 'claude', env, home: dir, timeoutMs: 4_000 });
     assert.equal(okRes.ok, true);
     assert.equal(okRes.cli, 'claude');
     assert.equal(okRes.suggestions.length, 1);
-    const okCwds = readRecordedCwds(recordFile);
-    assert.equal(okCwds.length, 1);
-    assert.match(okCwds[0], /prompt-atlas-ai-/);
-    assert.equal(existsSync(okCwds[0]), false);
+    const okInfo = await waitForReadyFile(readyFile);
+    assert.match(okInfo.cwd, /prompt-atlas-ai-/);
+    assert.equal(existsSync(okInfo.cwd), false);
 
     // 2. Timeout terminates subprocess and removes temp workDir.
-    await writeFile(recordFile, '', 'utf8');
+    await rm(readyFile, { force: true });
     await makeFakeCli(
       dir,
       'claude',
-      `const fs=require('node:fs');fs.appendFileSync(${JSON.stringify(recordFile)},process.cwd()+'\\n');setTimeout(()=>console.log('late'),5000);`
+      `const fs=require('node:fs');fs.writeFileSync(${JSON.stringify(readyFile)},process.pid+'\\n'+process.cwd()+'\\n');setTimeout(()=>console.log('late'),10000);`
     );
-    const timeoutRes = await runAiDeepPolish('fix auth middleware', { cli: 'claude', env, home: dir, timeoutMs: 180 });
+    const timeoutRes = await runAiDeepPolish('fix auth middleware', { cli: 'claude', env, home: dir, timeoutMs: 600 });
     assert.equal(timeoutRes.ok, false);
     assert.equal(timeoutRes.error, 'timeout');
-    const timeoutCwds = readRecordedCwds(recordFile);
-    assert.equal(timeoutCwds.length, 1);
-    assert.equal(existsSync(timeoutCwds[0]), false);
+    const timeoutInfo = await waitForReadyFile(readyFile);
+    assert.equal(await waitForPidDead(timeoutInfo.pid), true, 'timed-out child process must exit');
+    assert.equal(existsSync(timeoutInfo.cwd), false);
 
-    // 3. AbortSignal cancels subprocess promptly and removes temp workDir.
-    await writeFile(recordFile, '', 'utf8');
+    // 3. AbortSignal synchronized with child startup cancels subprocess, kills PID, and removes temp workDir.
+    await rm(readyFile, { force: true });
     const ac = new AbortController();
-    const timer = setTimeout(() => ac.abort(), 80);
-    try {
-      const abortRes = await runAiDeepPolish('fix auth middleware', { cli: 'claude', env, home: dir, timeoutMs: 4_000, signal: ac.signal });
-      assert.equal(abortRes.ok, false);
-      assert.equal(abortRes.error, 'aborted');
-    } finally {
-      clearTimeout(timer);
-    }
-    const abortCwds = readRecordedCwds(recordFile);
-    assert.equal(abortCwds.length, 1);
-    assert.equal(existsSync(abortCwds[0]), false);
+    const abortPromise = runAiDeepPolish('fix auth middleware', {
+      cli: 'claude',
+      env,
+      home: dir,
+      timeoutMs: 8_000,
+      signal: ac.signal,
+    });
+    const abortInfo = await waitForReadyFile(readyFile);
+    ac.abort();
+    const abortRes = await abortPromise;
+    assert.equal(abortRes.ok, false);
+    assert.equal(abortRes.error, 'aborted');
+    assert.equal(await waitForPidDead(abortInfo.pid), true, 'aborted child process must exit');
+    assert.equal(existsSync(abortInfo.cwd), false);
 
     // 4. Claude stdout overflow (>256 KiB) returns output_too_large and removes temp workDir.
-    await writeFile(recordFile, '', 'utf8');
+    await rm(readyFile, { force: true });
     await makeFakeCli(
       dir,
       'claude',
-      `const fs=require('node:fs');fs.appendFileSync(${JSON.stringify(recordFile)},process.cwd()+'\\n');process.stdout.write('x'.repeat(300*1024));`
+      `const fs=require('node:fs');fs.writeFileSync(${JSON.stringify(readyFile)},process.pid+'\\n'+process.cwd()+'\\n');process.stdout.write('x'.repeat(300*1024));`
     );
-    const stdoutOverflow = await runAiDeepPolish('fix auth middleware', { cli: 'claude', env, home: dir, timeoutMs: 2_000 });
+    const stdoutOverflow = await runAiDeepPolish('fix auth middleware', { cli: 'claude', env, home: dir, timeoutMs: 4_000 });
     assert.equal(stdoutOverflow.ok, false);
     assert.equal(stdoutOverflow.error, 'output_too_large');
-    const overflowCwds = readRecordedCwds(recordFile);
-    assert.equal(overflowCwds.length, 1);
-    assert.equal(existsSync(overflowCwds[0]), false);
+    const overflowInfo = await waitForReadyFile(readyFile);
+    assert.equal(await waitForPidDead(overflowInfo.pid), true, 'overflowed child process must exit');
+    assert.equal(existsSync(overflowInfo.cwd), false);
 
     // 5. Codex output-file overflow (>256 KiB) returns output_too_large and removes temp workDir.
-    await writeFile(recordFile, '', 'utf8');
+    await rm(readyFile, { force: true });
     await makeFakeCli(
       dir,
       'codex',
-      `const fs=require('node:fs');fs.appendFileSync(${JSON.stringify(recordFile)},process.cwd()+'\\n');const i=process.argv.indexOf('-o');if(i>=0&&process.argv[i+1])fs.writeFileSync(process.argv[i+1],'y'.repeat(300*1024));`
+      `const fs=require('node:fs');fs.writeFileSync(${JSON.stringify(readyFile)},process.pid+'\\n'+process.cwd()+'\\n');const i=process.argv.indexOf('-o');if(i>=0&&process.argv[i+1])fs.writeFileSync(process.argv[i+1],'y'.repeat(300*1024));`
     );
-    const codexOverflow = await runAiDeepPolish('fix auth middleware', { cli: 'codex', env, home: dir, timeoutMs: 2_000 });
+    const codexOverflow = await runAiDeepPolish('fix auth middleware', { cli: 'codex', env, home: dir, timeoutMs: 4_000 });
     assert.equal(codexOverflow.ok, false);
     assert.equal(codexOverflow.error, 'output_too_large');
-    const codexCwds = readRecordedCwds(recordFile);
-    assert.equal(codexCwds.length, 1);
-    assert.equal(existsSync(codexCwds[0]), false);
+    const codexInfo = await waitForReadyFile(readyFile);
+    assert.equal(existsSync(codexInfo.cwd), false);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
