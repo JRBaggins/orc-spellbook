@@ -7,8 +7,10 @@
   "version": "0.1.0",
   "description": "552 curated prompts adapted from official docs and GitHub cookbooks/courses/skills (Anthropic, Claude Code official plugins, OpenAI, Codex), labeled reverse-engineered refs, Fabric, Superpowers, retrospectives, Addy Osmani, Matt Pocock & Shumer, Poteto, Li Jigang, Liu Xiaopai, and X syntheses (including Poteto delusional/100x prompts and Karpathy/Thariq/Tibo/Matt/Addy X shares), with live AI Tab ghost-text suggestions, semantic matching, pinned source links, and 1-click Copy or Push to Orca inputs.",
   "author": {
-    "name": "Spellbook"
+    "name": "JRBaggins",
+    "url": "https://github.com/JRBaggins"
   },
+  "repository": "https://github.com/JRBaggins/orc-spellbook",
   "license": "MIT",
   "icon": "assets/icon.png",
   "engines": {
