@@ -1540,16 +1540,22 @@ test('Gate 6 hardening: CLI args, static system prompt, settings fail-closed, cr
     assert.equal(failSet.error, 'settings_write_failed');
     assert.equal((await mock.handlers.get('atlas.aiSuggest')({ draft: 'valid draft text', lang: 'en' })).error, 'cli_disabled');
 
-    // Persisting succeeds now; cache expires; settings.get fails -> stays 'claude' (last known safe) without caching failure
+    // Persisting succeeds now; cache expires; live settings.get throws -> fails closed (never authorizes stale consent).
     settingsSetResult = { ok: true };
     assert.equal((await mock.handlers.get('atlas.setAiMode')({ mode: 'claude' })).ok, true);
     fakeNow += 10_000;
     settingsGetThrows = true;
+    const failedLive = await mock.handlers.get('atlas.aiSuggest')({ draft: 'must fail closed', lang: 'en' });
+    assert.equal(failedLive.ok, false);
+    assert.equal(failedLive.error, 'settings_read_failed');
+    assert.equal(slowSuggestAbort, null);
+
+    // Recover when settings.get works again, then verify switching off aborts active in-flight suggest immediately.
+    settingsGetThrows = false;
+    settingsObj.aiSuggestCli = 'claude';
     const pSlow = mock.handlers.get('atlas.aiSuggest')({ draft: 'stay running long', lang: 'en' });
     await slowStarted;
-    assert.ok(slowSuggestAbort, 'expected suggest to run under last known safe settings');
-
-    // Switching off aborts active in-flight suggest immediately
+    assert.ok(slowSuggestAbort);
     const offRes = await mock.handlers.get('atlas.setAiMode')({ mode: 'off' });
     assert.equal(offRes.ok, true);
     assert.equal(slowSuggestAbort.aborted, true);
@@ -1705,14 +1711,49 @@ test('Gate 6 Cycle 2: separate aiSuggestCli, settingsGen, onDidChange sync, expe
     await Promise.resolve();
     assert.ok(mock.posts.slice(postsBefore).some((p) => p.event === 'atlas.settingsChanged' && p.payload.settings.aiSuggestCli === 'codex'));
 
-    // Malformed settings response { ok: false } is never cached as valid and falls back without blocking next fresh read.
+    // Malformed settings response { ok: false } fails closed (never authorizes stale consent or caches failure).
     returnMalformed = true;
     const badRes = await mock.handlers.get('atlas.aiSuggest')({ draft: 'malformed check', lang: 'en', expectedCli: 'codex' });
-    assert.equal(badRes.ok, true);
+    assert.equal(badRes.ok, false);
+    assert.equal(badRes.error, 'settings_read_failed');
     returnMalformed = false;
     settingsObj.aiSuggestCli = 'claude';
     const recovered = await mock.handlers.get('atlas.aiSuggest')({ draft: 'recovered check', lang: 'en', expectedCli: 'claude' });
     assert.equal(recovered.ok, true);
+
+    // P2 #4: aiPolishCli='off' with aiSuggestCli='codex' stays strictly disabled for Deep Polish.
+    settingsObj.aiSuggestCli = 'codex';
+    settingsObj.aiPolishCli = 'off';
+    const noInheritPolish = await mock.handlers.get('atlas.aiPolish')({ draft: 'manual polish attempt', lang: 'en' });
+    assert.equal(noInheritPolish.ok, false);
+    assert.equal(noInheritPolish.error, 'cli_disabled');
+
+    // P2 #7: handleCreateTerminal rejects missing workspaceId without touching host create/focus.
+    const hostCallsBefore = mock.calls.length;
+    const noWsCreate = await mock.handlers.get('atlas.createTerminal')({});
+    assert.equal(noWsCreate.ok, false);
+    assert.equal(noWsCreate.error, 'workspace_changed');
+    assert.equal(mock.calls.slice(hostCallsBefore).some((c) => c.method === 'terminal.create' || c.method === 'terminal.focus'), false);
+
+    // P3 #8: non-plain object with inherited aiSuggestCli fails closed instead of authorizing AI.
+    const protoMock = createMockOrca();
+    const protoOrigCall = protoMock.orca.host.call.bind(protoMock.orca.host);
+    protoMock.orca.host.call = async (method, params) => (
+      method === 'settings.get' ? { settings: Object.create({ aiSuggestCli: 'claude' }) } : protoOrigCall(method, params)
+    );
+    let protoProviderCalls = 0;
+    const protoWorker = await startWorker(protoMock.orca, {
+      detectCliFn: () => 'claude',
+      aiSuggestFn: async () => { protoProviderCalls++; return { ok: true, cli: 'claude', suggestions: [{ id: 'ai-0', label: 'X', suffix: ' y', isAi: true, isStarter: false, lang: 'en' }] }; },
+    });
+    try {
+      const protoRes = await protoMock.handlers.get('atlas.aiSuggest')({ draft: 'inherited prop test', lang: 'en' });
+      assert.equal(protoRes.ok, false);
+      assert.equal(protoRes.error, 'settings_read_failed');
+      assert.equal(protoProviderCalls, 0);
+    } finally {
+      await protoWorker.stop();
+    }
 
     // Malformed { settings: null } before any successful read fails closed to 'off'.
     const freshBadMock = createMockOrca();

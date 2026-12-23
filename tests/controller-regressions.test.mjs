@@ -648,7 +648,7 @@ test('AI Deep Polish supports Diff view, explicit opt-in reverts on write failur
     customPrompts: [makeCustom('custom-go-secret', 'Optimize Go API secret internal runbook', 'SECRET_CUSTOM_GO_TITLE')],
     customTotal: 1,
   });
-  boot.settings.aiPolishCli = 'off';
+  boot.settings.aiPolishCli = 'claude';
   boot.detectedAiCli = 'claude';
   const ctx = await mountController({
     mode: 'tab',
@@ -659,8 +659,8 @@ test('AI Deep Polish supports Diff view, explicit opt-in reverts on write failur
         return {
           ok: true,
           aiSuggestCli: input.mode,
-          aiPolishCli: 'off',
-          settings: { ...boot.settings, aiSuggestCli: input.mode, aiPolishCli: 'off' },
+          aiPolishCli: 'claude',
+          settings: { ...boot.settings, aiSuggestCli: input.mode, aiPolishCli: 'claude' },
           detectedAiCli: 'claude',
         };
       }
@@ -926,6 +926,115 @@ test('Gate 6 Cycle 2 UI: upgraded aiPolishCli stays opted out of suggest, overla
     });
     assert.equal(ctx.document.getElementById('ai-mode-select').value, 'off');
     assert.equal(ctx.document.getElementById('ghost-hint-bar').textContent.includes('AI thinking'), false);
+  } finally {
+    ctx.cleanup();
+  }
+});
+
+test('Gate 6 Cycle 3 UI: pending Off blocks sends, delayed bootstrap cannot revert settingsGen or auto-select shell, Library opt-out clears AI ghost, and null ws disables + Terminal', async () => {
+  const realSetTimeout = globalThis.setTimeout;
+  const suggestCalls = [];
+  const pushCalls = [];
+  const createCalls = [];
+  let releaseBoot;
+  let releaseOff;
+  const bootPromise = new Promise((r) => { releaseBoot = r; });
+
+  const ctx = await mountController({
+    mode: 'tab',
+    handler: async (name, input) => {
+      if (name === 'atlas.bootstrap') return bootPromise;
+      if (name === 'atlas.setAiMode') return new Promise((r) => { releaseOff = () => r({ ok: true, aiSuggestCli: 'off', aiPolishCli: 'off', settings: { language: 'en', theme: 'auto', defaultStyle: 'claude-xml', pasteMode: 'auto', aiSuggestCli: 'off', aiPolishCli: 'off' }, settingsGen: 2 }); });
+      if (name === 'atlas.aiSuggest') {
+        suggestCalls.push(input);
+        return { ok: true, cli: 'claude', suggestions: [{ id: 'ai-0', label: 'AI Tip', suffix: ' OLD_AI_TIP.', isAi: true, isStarter: false, lang: 'en' }] };
+      }
+      if (name === 'atlas.push') {
+        pushCalls.push(input);
+        return { ok: true };
+      }
+      if (name === 'atlas.createTerminal') {
+        createCalls.push(input);
+        return { ok: true };
+      }
+      return { ok: true };
+    },
+  });
+  try {
+    // P2 #5 + P1 #3: notifications arrive BEFORE delayed bootstrap completes.
+    ctx.emitPlugin('atlas.settingsChanged', {
+      settings: { language: 'en', theme: 'auto', defaultStyle: 'claude-xml', pasteMode: 'auto', aiSuggestCli: 'off', aiPolishCli: 'off' },
+      settingsGen: 1,
+      detectedAiCli: 'claude',
+    });
+    ctx.emitPlugin('atlas.targetsChanged', {
+      workspace: { id: 'ws-1', name: 'demo' },
+      targets: [],
+      seq: 1,
+    });
+
+    const staleBoot = makeBootstrap({
+      workspace: { id: 'ws-1', name: 'demo' },
+      targets: [{ terminalId: 'term-late', label: 'zsh', state: 'terminal', isAgent: false, supportsBracketedPaste: false }],
+      seq: 2,
+    });
+    staleBoot.settings.aiSuggestCli = 'claude';
+    staleBoot.settingsGen = 0;
+    releaseBoot(staleBoot);
+    await ctx.flush();
+
+    assert.equal(ctx.document.getElementById('ai-mode-select').value, 'off', 'late bootstrap must not revert newer Off settings');
+    assert.equal(ctx.document.getElementById('target-select').value, '', 'late bootstrap must not auto-select shell after empty targetsChanged');
+    ctx.input('#studio-draft', 'hello world');
+    ctx.click('[data-action="submit-draft"]');
+    await ctx.flush();
+    assert.equal(pushCalls.length, 0);
+
+    // P2 #6: AI suggestion generated in Studio is cleared when disabled externally while in Library.
+    ctx.emitPlugin('atlas.settingsChanged', {
+      settings: { language: 'en', theme: 'auto', defaultStyle: 'claude-xml', pasteMode: 'auto', aiSuggestCli: 'claude', aiPolishCli: 'off' },
+      settingsGen: 1,
+      detectedAiCli: 'claude',
+    });
+    ctx.input('#studio-draft', 'Optimize Go latency');
+    await new Promise((r) => realSetTimeout(r, 620));
+    await ctx.flush();
+    assert.equal(suggestCalls.length, 1);
+    assert.match(ctx.document.getElementById('ghost-backdrop').textContent, /OLD_AI_TIP/);
+
+    ctx.click('[data-tab="library"]');
+    ctx.emitPlugin('atlas.settingsChanged', {
+      settings: { language: 'en', theme: 'auto', defaultStyle: 'claude-xml', pasteMode: 'auto', aiSuggestCli: 'off', aiPolishCli: 'off' },
+      settingsGen: 2,
+      detectedAiCli: 'claude',
+    });
+    ctx.click('[data-tab="studio"]');
+    assert.equal(ctx.document.getElementById('ghost-backdrop').textContent.includes('OLD_AI_TIP'), false);
+
+    // P1 #1: Selecting Off while write is pending MUST block live suggest calls for new drafts.
+    ctx.emitPlugin('atlas.settingsChanged', {
+      settings: { language: 'en', theme: 'auto', defaultStyle: 'claude-xml', pasteMode: 'auto', aiSuggestCli: 'claude', aiPolishCli: 'off' },
+      settingsGen: 3,
+      detectedAiCli: 'claude',
+    });
+    const sel = ctx.document.getElementById('ai-mode-select');
+    sel.value = 'off';
+    sel.dispatchEvent(new Event('change', { bubbles: true }));
+    ctx.input('#studio-draft', 'Draft typed while Off pending');
+    await new Promise((r) => realSetTimeout(r, 620));
+    await ctx.flush();
+    assert.equal(suggestCalls.length, 1, 'pending Off must block new provider sends');
+    releaseOff();
+    await ctx.flush();
+
+    // P2 #7: null workspace disables + Terminal and prevents IPC createTerminal calls.
+    ctx.emitPlugin('atlas.targetsChanged', { workspace: null, targets: [], seq: 3 });
+    const createBtn = ctx.document.querySelector('[data-action="create-terminal"]');
+    assert.ok(createBtn);
+    assert.equal(createBtn.disabled, true);
+    createBtn.click();
+    await ctx.flush();
+    assert.equal(createCalls.length, 0);
   } finally {
     ctx.cleanup();
   }

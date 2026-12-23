@@ -1,7 +1,7 @@
 // Local read-only AI engine for live Tab ghost-text suggestions and AI Deep Polish.
 // Discovers installed Claude/Codex CLIs even under minimal Electron worker PATH,
 // keeps strict per-CLI provider key isolation (never reading credential files),
-// enforces zero-tool/zero-MCP/zero-hook sandboxing, handles EPIPE and spawn errors safely,
+// enforces reduced-surface read-only sandboxing (tools/MCP/user hooks disabled on Claude; enterprise-managed hooks may still run; OS read access depends on host sandbox policy), handles EPIPE and spawn errors safely,
 // kills process groups on abort/timeout, and bounds stdout/output-file reads.
 import { spawn } from 'node:child_process';
 import { accessSync, constants, readdirSync, statSync } from 'node:fs';

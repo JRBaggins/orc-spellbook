@@ -49,7 +49,13 @@ const ALLOWED_BUILTIN_TITLES = new Set(
 );
 
 function isPlainObject(v) {
-  return Boolean(v && typeof v === 'object' && !Array.isArray(v));
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return false;
+  const proto = Object.getPrototypeOf(v);
+  return proto === Object.prototype || proto === null;
+}
+
+function ownProp(obj, key) {
+  return Object.prototype.hasOwnProperty.call(obj, key) ? obj[key] : undefined;
 }
 
 function publicSettings(cfg) {
@@ -281,37 +287,44 @@ export async function startWorker(
     }
   };
 
-  function safeFallbackSettings() {
-    if (externalSettingsDirty || !settingsLoadedOnce || stopped) {
-      return { ...lastKnownSafeSettings, aiPolishCli: 'off', aiSuggestCli: 'off' };
+  function safeFallbackSettings({ failClosedAi = false } = {}) {
+    if (failClosedAi || externalSettingsDirty || !settingsLoadedOnce || stopped) {
+      return { ...lastKnownSafeSettings, aiPolishCli: 'off', aiSuggestCli: 'off', _readFailed: true };
     }
     return lastKnownSafeSettings;
   }
 
-  async function readSettings(force = false) {
+  async function readSettings(force = false, { failClosedAi = false } = {}) {
     for (let attempt = 0; attempt < 2; attempt++) {
-      if (stopped) return safeFallbackSettings();
+      if (stopped) return safeFallbackSettings({ failClosedAi });
       if (!force && attempt === 0 && settingsLoadedOnce && !externalSettingsDirty && now() - settingsCache.at < SETTINGS_TTL_MS) {
         return settingsCache;
       }
       if (!has('settings.get')) {
-        return safeFallbackSettings();
+        return safeFallbackSettings({ failClosedAi });
       }
       const startGen = settingsGen;
       try {
         const r = await raceHostCall(orca.host.call('settings.get'), null);
         if (r.stopped || stopped) {
-          return safeFallbackSettings();
+          return safeFallbackSettings({ failClosedAi });
         }
         const res = r.value;
-        if (!isPlainObject(res) || !isPlainObject(res.settings)) {
+        if (!isPlainObject(res) || !isPlainObject(ownProp(res, 'settings'))) {
           throw new Error('malformed_settings');
         }
-        const raw = res.settings;
+        const raw = ownProp(res, 'settings');
+        const langVal = ownProp(raw, 'language');
+        const themeVal = ownProp(raw, 'theme');
+        const styleVal = ownProp(raw, 'defaultStyle');
+        const pasteVal = ownProp(raw, 'pasteMode');
+        const polishVal = ownProp(raw, 'aiPolishCli');
+        const suggestVal = ownProp(raw, 'aiSuggestCli');
+        const packVal = ownProp(raw, 'customPackPath');
         const parsed = {
           at: now(),
-          language: ['auto', 'zh-CN', 'en'].includes(raw.language) ? raw.language : 'auto',
-          theme: ['auto', 'light', 'dark'].includes(raw.theme) ? raw.theme : 'auto',
+          language: ['auto', 'zh-CN', 'en'].includes(langVal) ? langVal : 'auto',
+          theme: ['auto', 'light', 'dark'].includes(themeVal) ? themeVal : 'auto',
           defaultStyle: [
             'claude-xml',
             'openai-structured',
@@ -319,18 +332,18 @@ export async function startWorker(
             'poteto-evidence',
             'matt-grill',
             'lijigang-lisp',
-          ].includes(raw.defaultStyle)
-            ? raw.defaultStyle
+          ].includes(styleVal)
+            ? styleVal
             : 'claude-xml',
-          pasteMode: ['auto', 'bracketed', 'single-line'].includes(raw.pasteMode) ? raw.pasteMode : 'auto',
-          aiPolishCli: VALID_AI_MODES.has(raw.aiPolishCli) ? raw.aiPolishCli : 'off',
-          aiSuggestCli: VALID_AI_MODES.has(raw.aiSuggestCli) ? raw.aiSuggestCli : 'off',
-          customPackPath: typeof raw.customPackPath === 'string' ? raw.customPackPath.trim() : '',
+          pasteMode: ['auto', 'bracketed', 'single-line'].includes(pasteVal) ? pasteVal : 'auto',
+          aiPolishCli: VALID_AI_MODES.has(polishVal) ? polishVal : 'off',
+          aiSuggestCli: VALID_AI_MODES.has(suggestVal) ? suggestVal : 'off',
+          customPackPath: typeof packVal === 'string' ? packVal.trim() : '',
         };
         if (startGen !== settingsGen) {
           // A newer write or external settings change happened mid-read; never overwrite fresh state.
           if (attempt === 0 && !stopped) continue;
-          return safeFallbackSettings();
+          return safeFallbackSettings({ failClosedAi });
         }
         settingsCache = parsed;
         lastKnownSafeSettings = { ...parsed };
@@ -339,10 +352,10 @@ export async function startWorker(
         return settingsCache;
       } catch (err) {
         log(`settings.get failed: ${err?.code ?? ''} ${err?.message ?? err}`);
-        return safeFallbackSettings();
+        return safeFallbackSettings({ failClosedAi });
       }
     }
-    return safeFallbackSettings();
+    return safeFallbackSettings({ failClosedAi });
   }
 
   /**
@@ -990,6 +1003,7 @@ export async function startWorker(
     const { forceSettings = false } = asObj(rawInput);
     const migRes = await ensureCustomIdMigration();
     const cfg = await readSettings(forceSettings);
+    const bootSettingsGen = settingsGen;
     const [customRes, favRes, recRes, packResult, targetState] = await Promise.all([
       migRes.ok ? readCustomPromptsStrict() : Promise.resolve({ ok: false, error: migRes.error || 'migration_failed' }),
       readFavoritesStrict(),
@@ -997,6 +1011,9 @@ export async function startWorker(
       packLoader.load(cfg.customPackPath),
       refreshTargets(),
     ]);
+    const latestCfg = settingsGen !== bootSettingsGen
+      ? (externalSettingsDirty ? { ...settingsCache, aiPolishCli: 'off', aiSuggestCli: 'off' } : settingsCache)
+      : cfg;
 
     const storageWarnings = [];
     if (!customRes.ok) storageWarnings.push(`Custom prompts unavailable (${customRes.error}).`);
@@ -1013,7 +1030,8 @@ export async function startWorker(
       generatedAt: now(),
       catalogVersion: CATALOG_VERSION,
       catalogUpdatedAt: CATALOG_UPDATED_AT,
-      settings: publicSettings(cfg),
+      settings: publicSettings(latestCfg),
+      settingsGen,
       capabilities: {
         canSendTerminal: has('terminal.sendText'),
         canFocusTerminal: has('terminal.focus'),
@@ -1309,11 +1327,8 @@ export async function startWorker(
     }
     const requestedWs = typeof input.workspaceId === 'string' && input.workspaceId.trim() ? input.workspaceId.trim() : '';
     const activeWsId = fresh.workspace?.id || '';
-    if (requestedWs && (!activeWsId || requestedWs !== activeWsId)) {
-      return { ok: false, error: 'workspace_changed', ...(activeWsId ? { workspaceId: activeWsId } : {}) };
-    }
-    if (!activeWsId) {
-      return { ok: false, error: 'no_workspace' };
+    if (!requestedWs || !activeWsId || requestedWs !== activeWsId) {
+      return { ok: false, error: !activeWsId ? 'no_workspace' : 'workspace_changed', ...(activeWsId ? { workspaceId: activeWsId } : {}) };
     }
 
     const title = typeof input.title === 'string' && input.title.trim() ? clipText(input.title.trim(), 64) : 'Prompt Atlas';
@@ -1386,6 +1401,7 @@ export async function startWorker(
     try {
       orca.panels?.post?.('atlas.settingsChanged', {
         settings: publicSettings(cfg),
+        settingsGen,
         detectedAiCli: detectCliFn(),
       });
     } catch {
@@ -1440,6 +1456,7 @@ export async function startWorker(
       aiSuggestCli: settingsCache.aiSuggestCli,
       aiPolishCli: settingsCache.aiPolishCli,
       settings: publicSettings(settingsCache),
+      settingsGen,
       detectedAiCli: detectCliFn(),
     };
   }
@@ -1844,7 +1861,7 @@ export async function startWorker(
         });
 
         const cfg = await Promise.race([
-          readSettings(true).then((s) => ({ ok: true, cfg: s })),
+          readSettings(true, { failClosedAi: true }).then((s) => ({ ok: true, cfg: s })),
           abortPromise,
         ]);
         if (!cfg?.ok) return { ok: false, error: cfg?.error || abortReasonError(ac) };
@@ -1852,6 +1869,9 @@ export async function startWorker(
         if (ac.signal.aborted || gen !== suggestGen) return { ok: false, error: abortReasonError(ac) };
 
         const settings = cfg.cfg;
+        if (settings._readFailed) {
+          return { ok: false, error: 'settings_read_failed' };
+        }
         if (settings.aiSuggestCli === 'off') {
           return { ok: false, error: 'cli_disabled' };
         }
@@ -1861,6 +1881,7 @@ export async function startWorker(
             error: 'provider_mismatch',
             actualCli: settings.aiSuggestCli,
             settings: publicSettings(settings),
+            settingsGen,
           };
         }
 
@@ -1949,7 +1970,7 @@ export async function startWorker(
         });
 
         const cfgRes = await Promise.race([
-          readSettings(true).then((s) => ({ ok: true, cfg: s })),
+          readSettings(true, { failClosedAi: true }).then((s) => ({ ok: true, cfg: s })),
           abortPromise,
         ]);
         if (!cfgRes?.ok) return { ok: false, error: cfgRes?.error || abortReasonError(ac) };
@@ -1968,22 +1989,26 @@ export async function startWorker(
           return local;
         };
 
-        const effectiveCli = cfg.aiPolishCli !== 'off' ? cfg.aiPolishCli : cfg.aiSuggestCli;
-        if (effectiveCli === 'off') {
+        if (cfg._readFailed) {
+          return { ok: false, error: 'settings_read_failed', fallback: safeFallback() };
+        }
+        const polishCli = cfg.aiPolishCli;
+        if (polishCli === 'off') {
           return { ok: false, error: 'cli_disabled', fallback: safeFallback() };
         }
-        if (typeof input.expectedCli === 'string' && input.expectedCli && input.expectedCli !== effectiveCli) {
+        if (typeof input.expectedCli === 'string' && input.expectedCli && input.expectedCli !== polishCli) {
           return {
             ok: false,
             error: 'provider_mismatch',
-            actualCli: effectiveCli,
+            actualCli: polishCli,
             settings: publicSettings(cfg),
+            settingsGen,
             fallback: safeFallback(),
           };
         }
 
         const polishPromise = Promise.resolve()
-          .then(() => aiPolishFn(draft, { cli: effectiveCli, style, lang, signal: ac.signal }))
+          .then(() => aiPolishFn(draft, { cli: polishCli, style, lang, signal: ac.signal }))
           .catch((err) => {
             if (stopped || ac.signal.aborted) return { ok: false, error: abortReasonError(ac) };
             log(`aiPolish threw: ${err?.message ?? err}`);
@@ -1999,7 +2024,7 @@ export async function startWorker(
         if (!res?.ok || !res.text) {
           return { ok: false, error: res?.error || 'cli_failed', fallback: safeFallback() };
         }
-        const out = { ok: true, cli: res.cli || effectiveCli, optimizedText: res.text };
+        const out = { ok: true, cli: res.cli || polishCli, optimizedText: res.text };
         if (exceedsIpcBudget(out)) {
           return { ok: false, error: 'output_too_large', fallback: safeFallback() };
         }

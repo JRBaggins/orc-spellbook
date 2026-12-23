@@ -67,6 +67,7 @@ const state = {
     customPackPath: '',
   },
   detectedAiCli: null,
+  settingsGen: -1,
   lastConfirmedAiSuggestCli: 'off',
   aiModeWriting: false,
   pendingAiMode: null,
@@ -330,16 +331,19 @@ function isAiSuggestEnabled() {
 }
 
 function effectivePolishCli() {
-  const polish = normalizeAiMode(state.settings.aiPolishCli);
-  return polish !== 'off' ? polish : normalizeAiMode(state.settings.aiSuggestCli);
+  return normalizeAiMode(state.settings.aiPolishCli);
 }
 
 function aiModeChipLabel() {
   return tr().aiModeLabel(normalizeAiMode(state.settings.aiSuggestCli), state.detectedAiCli);
 }
 
-function applyIncomingSettings(nextSettings, detectedAiCli) {
-  if (!nextSettings || typeof nextSettings !== 'object') return;
+function applyIncomingSettings(nextSettings, detectedAiCli, incomingGen) {
+  if (!nextSettings || typeof nextSettings !== 'object') return false;
+  if (Number.isFinite(incomingGen)) {
+    if (incomingGen < state.settingsGen) return false;
+    state.settingsGen = incomingGen;
+  }
   const normalized = {
     ...state.settings,
     ...nextSettings,
@@ -349,6 +353,7 @@ function applyIncomingSettings(nextSettings, detectedAiCli) {
   state.settings = normalized;
   state.lastConfirmedAiSuggestCli = normalized.aiSuggestCli;
   if (detectedAiCli !== undefined) state.detectedAiCli = detectedAiCli;
+  return true;
 }
 
 function clearAiSuggestTimer() {
@@ -372,6 +377,8 @@ function invalidateAllAi() {
   invalidateAiPolish();
   state.aiSuggestError = '';
   state.aiSuggestCliUsed = '';
+  state.aiSuggestSource = state.ghost.draft.trim() ? 'local' : 'starter';
+  state.ghost = updateGhostDraft(state.ghost, state.ghost.draft, []);
 }
 
 function bumpDraftRevision() {
@@ -397,7 +404,7 @@ function applyIncomingTargets(workspace, targets, seq, { fromBootstrap = false }
   state.targets = nextTargets;
   state.targetWorkspaceId = nextWsId;
 
-  if (fromBootstrap || !state.targetInitialized) {
+  if (!state.targetInitialized) {
     state.targetInitialized = true;
     state.selectedTerminalId = nextTargets[0]?.terminalId || '';
     state.targetNeedsReselect = false;
@@ -614,11 +621,13 @@ async function copyPrompt(text, promptId = '', title = '', copiedKey = '') {
 async function createAndSelectTerminal() {
   const t = tr();
   const requestingWsId = state.workspace?.id || '';
+  if (!requestingWsId) {
+    showToast(t.errTargetsStale, 'error');
+    return;
+  }
   const seqBefore = state.targetSeq;
   try {
-    const res = await callWorker('atlas.createTerminal', {
-      ...(requestingWsId ? { workspaceId: requestingWsId } : {}),
-    });
+    const res = await callWorker('atlas.createTerminal', { workspaceId: requestingWsId });
     if (res?.previewMock) {
       showToast(t.toastPreviewMock, 'neutral');
       return;
@@ -884,9 +893,13 @@ async function applyAiModeSelection(requestedMode) {
 
   state.aiModeWriting = true;
   let targetMode = nextMode;
+  let shouldScheduleAfter = false;
+  let shouldShowToast = false;
   try {
     while (targetMode !== null) {
       const t = tr();
+      shouldScheduleAfter = false;
+      shouldShowToast = false;
       try {
         const res = await callWorker('atlas.setAiMode', { mode: targetMode, target: 'suggest' });
         if (!res?.ok) {
@@ -897,7 +910,7 @@ async function applyAiModeSelection(requestedMode) {
           showToast(translateWorkerError(res).msg, 'error');
         } else {
           if (res.settings) {
-            applyIncomingSettings(res.settings, res.detectedAiCli);
+            applyIncomingSettings(res.settings, res.detectedAiCli, res.settingsGen);
           } else {
             const confirmed = normalizeAiMode(res.aiSuggestCli ?? targetMode);
             state.settings.aiSuggestCli = confirmed;
@@ -907,13 +920,8 @@ async function applyAiModeSelection(requestedMode) {
           syncAiModeControl();
           updateStudioDerivedPanels();
           if (state.pendingAiMode === null) {
-            if (state.ghost.draft.trim().length >= 4 && isAiSuggestEnabled() && !isPreviewMode) {
-              scheduleAiSuggest({ immediate: true });
-            } else {
-              refreshGhostSuggestions();
-              syncGhostCaretAndDom();
-            }
-            showToast(t.aiModeChanged(aiModeChipLabel()), 'neutral');
+            shouldScheduleAfter = state.ghost.draft.trim().length >= 4 && isAiSuggestEnabled() && !isPreviewMode;
+            shouldShowToast = true;
           }
         }
       } catch (err) {
@@ -929,6 +937,15 @@ async function applyAiModeSelection(requestedMode) {
   } finally {
     state.aiModeWriting = false;
   }
+  if (shouldShowToast) {
+    if (shouldScheduleAfter) {
+      scheduleAiSuggest({ immediate: true });
+    } else {
+      refreshGhostSuggestions();
+      syncGhostCaretAndDom();
+    }
+    showToast(tr().aiModeChanged(aiModeChipLabel()), 'neutral');
+  }
 }
 
 function scheduleAiSuggest({ immediate = false, force = false } = {}) {
@@ -943,7 +960,7 @@ function scheduleAiSuggest({ immediate = false, force = false } = {}) {
     syncGhostCaretAndDom();
     return;
   }
-  if (!isAiSuggestEnabled() || isPreviewMode || trimmed.length < 4) {
+  if (state.aiModeWriting || state.pendingAiMode !== null || !isAiSuggestEnabled() || isPreviewMode || trimmed.length < 4) {
     state.aiSuggestSource = 'local';
     state.aiSuggestError = '';
     state.ghost = updateGhostDraft(state.ghost, draft, computeGhostSuggestions(draft, { lang: currentLang() }));
@@ -995,7 +1012,7 @@ function scheduleAiSuggest({ immediate = false, force = false } = {}) {
       }
       state.aiSuggestPending = false;
       if (res?.error === 'provider_mismatch' && res.settings) {
-        applyIncomingSettings(res.settings);
+        applyIncomingSettings(res.settings, undefined, res.settingsGen);
         syncAiModeControl();
         refreshGhostSuggestions();
         updateStudioDerivedPanels();
@@ -1270,7 +1287,7 @@ function renderTargetSelectHtml(selectId = 'target-select') {
   const t = tr();
   if (state.targets.length === 0) {
     const createBtn = state.capabilities.canCreateTerminal !== false
-      ? `<button type="button" class="target-create-btn" data-action="create-terminal">${esc(t.btnCreateTerminalShort)}</button>`
+      ? `<button type="button" class="target-create-btn" data-action="create-terminal" ${!state.workspace?.id ? 'disabled' : ''}>${esc(t.btnCreateTerminalShort)}</button>`
       : '';
     return `<span class="status-dot native"></span><span class="target-none" title="${esc(t.targetNativeTooltip)}">${esc(t.targetNone)}</span>${createBtn}`;
   }
@@ -2464,8 +2481,10 @@ async function bootstrap() {
     const data = await callWorker('atlas.bootstrap', {});
     if (!data) throw new Error('empty_bootstrap');
     if (data.settings) {
-      applyIncomingSettings(data.settings, data.detectedAiCli);
-      state.optimizerStyle = state.settings.defaultStyle || 'claude-xml';
+      const appliedSettings = applyIncomingSettings(data.settings, data.detectedAiCli, data.settingsGen);
+      if (appliedSettings) {
+        state.optimizerStyle = state.settings.defaultStyle || 'claude-xml';
+      }
     } else if (data.detectedAiCli !== undefined) {
       state.detectedAiCli = data.detectedAiCli;
     }
@@ -3071,7 +3090,7 @@ document.addEventListener('click', async (ev) => {
         return;
       }
       if (res?.error === 'provider_mismatch' && res.settings) {
-        applyIncomingSettings(res.settings);
+        applyIncomingSettings(res.settings, undefined, res.settingsGen);
         syncAiModeControl();
         showToast(tr().errProviderMismatch, 'neutral');
       } else if (res?.ok && res.optimizedText) {
@@ -3630,7 +3649,8 @@ if (api?.plugin?.on) {
     if (!payload?.settings || typeof payload.settings !== 'object') return;
     const prevSuggest = normalizeAiMode(state.settings.aiSuggestCli);
     const prevPolish = normalizeAiMode(state.settings.aiPolishCli);
-    applyIncomingSettings(payload.settings, payload.detectedAiCli);
+    const applied = applyIncomingSettings(payload.settings, payload.detectedAiCli, payload.settingsGen);
+    if (!applied) return;
     if (prevSuggest !== state.settings.aiSuggestCli || prevPolish !== state.settings.aiPolishCli) {
       invalidateAllAi();
     }
