@@ -1047,7 +1047,7 @@ test('Gate 6 Cycle 3 UI: pending Off blocks sends, delayed bootstrap cannot reve
   }
 });
 
-test('Gate 6 Cycle 4 UI: failed/equal bootstrap cannot revert settingsGen, mismatch clears old AI ghost in Library, and changing aiSuggestCli preserves completed Deep Polish', async () => {
+test('Gate 6 Cycle 4 UI: failed/equal bootstrap cannot revert settingsGen or pack, mismatch clears old AI ghost in Library, and changing aiSuggestCli preserves completed Deep Polish', async () => {
   const realSetTimeout = globalThis.setTimeout;
   let releaseBoot;
   const bootPromise = new Promise((r) => { releaseBoot = r; });
@@ -1063,7 +1063,8 @@ test('Gate 6 Cycle 4 UI: failed/equal bootstrap cannot revert settingsGen, misma
           return {
             ok: false,
             error: 'provider_mismatch',
-            settings: { language: 'en', theme: 'auto', defaultStyle: 'claude-xml', pasteMode: 'auto', aiSuggestCli: 'off', aiPolishCli: 'codex' },
+            actualCli: 'claude',
+            settings: { language: 'en', theme: 'auto', defaultStyle: 'claude-xml', pasteMode: 'auto', aiSuggestCli: 'off', aiPolishCli: 'claude' },
             settingsGen: 4,
           };
         }
@@ -1082,19 +1083,63 @@ test('Gate 6 Cycle 4 UI: failed/equal bootstrap cannot revert settingsGen, misma
     },
   });
   try {
-    // P2 #2: settingsChanged codex@gen=1 wins over failed bootstrap off@gen=-1 (and equal gen=1).
+    // P2 #2/#7 + P3 #12: settingsChanged codex@gen=1 wins over both failed bootstrap off@gen=-1 and equal gen=1 without installing stale pack data.
     ctx.emitPlugin('atlas.settingsChanged', {
       settings: { language: 'en', theme: 'auto', defaultStyle: 'claude-xml', pasteMode: 'auto', aiSuggestCli: 'codex', aiPolishCli: 'claude' },
       settingsGen: 1,
       detectedAiCli: 'claude',
     });
-    const eqBoot = makeBootstrap();
-    eqBoot.settings.aiSuggestCli = 'off';
-    eqBoot.settings.aiPolishCli = 'off';
-    eqBoot.settingsGen = 1;
-    releaseBoot(eqBoot);
+    const badBoot = makeBootstrap();
+    badBoot.settings.aiSuggestCli = 'off';
+    badBoot.settings.aiPolishCli = 'off';
+    badBoot.settingsGen = -1;
+    badBoot.packWarnings = ['STALE_PACK_WARNING'];
+    badBoot.packPrompts = [{
+      id: 'pack--stale',
+      title: 'Stale Pack Prompt',
+      summary: 'Should not load',
+      whenToUse: 'Never',
+      category: 'build-code',
+      sourceId: 'custom',
+      tags: [],
+      prompt: 'stale',
+      origin: 'pack',
+    }];
+    badBoot.packTotal = 1;
+    releaseBoot(badBoot);
     await ctx.flush();
     assert.equal(ctx.document.getElementById('ai-mode-select').value, 'codex');
+    assert.equal(ctx.document.body.textContent.includes('STALE_PACK_WARNING'), false);
+
+    // Also confirm equal-generation bootstrap (settingsGen=1) cannot overwrite live settingsGen=1 or install pack data.
+    const eqCtx = await mountController({
+      mode: 'tab',
+      handler: async (name) => {
+        if (name === 'atlas.bootstrap') {
+          const eq = makeBootstrap();
+          eq.settings.aiSuggestCli = 'off';
+          eq.settings.aiPolishCli = 'off';
+          eq.settingsGen = 1;
+          eq.packWarnings = ['EQ_STALE_WARN'];
+          eq.packPrompts = [{ id: 'pack--eq-stale', title: 'Eq Stale', summary: 'no', whenToUse: 'no', category: 'build-code', sourceId: 'custom', tags: [], prompt: 'x', origin: 'pack' }];
+          eq.packTotal = 1;
+          return eq;
+        }
+        return { ok: true };
+      },
+    });
+    try {
+      eqCtx.emitPlugin('atlas.settingsChanged', {
+        settings: { language: 'en', theme: 'auto', defaultStyle: 'claude-xml', pasteMode: 'auto', aiSuggestCli: 'codex', aiPolishCli: 'claude' },
+        settingsGen: 1,
+        detectedAiCli: 'claude',
+      });
+      await eqCtx.flush();
+      assert.equal(eqCtx.document.getElementById('ai-mode-select').value, 'codex');
+      assert.equal(eqCtx.document.body.textContent.includes('EQ_STALE_WARN'), false);
+    } finally {
+      eqCtx.cleanup();
+    }
 
     // P2 #4: completed Deep Polish result survives changing ONLY aiSuggestCli.
     ctx.input('#studio-draft', 'Polish me');
@@ -1124,7 +1169,7 @@ test('Gate 6 Cycle 4 UI: failed/equal bootstrap cannot revert settingsGen, misma
     });
     assert.match(ctx.document.getElementById('ghost-backdrop').textContent, /OLD_CODEX_SUFFIX/);
 
-    // P2 #3: Deep Polish provider_mismatch(aiSuggestCli='off') in Library clears old AI suffix WITHOUT needing a subsequent settingsChanged.
+    // P2 #3 + P3 #12: realistic Deep Polish provider_mismatch (UI thought codex, worker reports claude + aiSuggestCli='off') clears old AI suffix WITHOUT subsequent settingsChanged.
     ctx.click('[data-action="ai-polish"]');
     ctx.click('[data-tab="library"]');
     await ctx.flush();
@@ -1175,6 +1220,76 @@ test('Gate 6 Cycle 5 UI: Launch toast binds to originating workspace and aborts 
     assert.equal(ctx.document.getElementById('toast-action-btn'), null);
     assert.equal(launches.length, 0);
   } finally {
+    ctx.cleanup();
+  }
+});
+
+test('Gate 6 Cycle 6 UI: pending clipboard workspace switch suppresses Launch action and cli_disabled repairs selector to stop repeated requests', async () => {
+  const realSetTimeout = globalThis.setTimeout;
+  const launches = [];
+  const suggestRequests = [];
+  let releaseCopy;
+  const boot = makeBootstrap({
+    workspace: { id: 'ws-a', name: 'repo-a' },
+    targets: [],
+  });
+  boot.capabilities.canCreateTerminal = false;
+  boot.capabilities.canLaunchAgent = true;
+  boot.settings.aiSuggestCli = 'codex';
+  boot.settingsGen = 1;
+  const ctx = await mountController({
+    mode: 'tab',
+    handler: async (name, input) => {
+      if (name === 'atlas.bootstrap') return boot;
+      if (name === 'atlas.copyFallback') return { ok: true };
+      if (name === 'atlas.launchAgent') {
+        launches.push(input);
+        return { ok: true };
+      }
+      if (name === 'atlas.aiSuggest') {
+        suggestRequests.push(input);
+        return {
+          ok: false,
+          error: 'cli_disabled',
+          settings: { language: 'en', theme: 'auto', defaultStyle: 'claude-xml', pasteMode: 'auto', aiSuggestCli: 'off', aiPolishCli: 'off' },
+          settingsGen: 2,
+        };
+      }
+      return { ok: true };
+    },
+  });
+  const origClipboard = globalThis.navigator.clipboard;
+  try {
+    // P2 #6: switch A -> B while clipboard write is still pending -> no Launch button and zero launchAgent calls to B.
+    globalThis.navigator.clipboard = {
+      writeText: () => new Promise((resolve) => { releaseCopy = resolve; }),
+    };
+    ctx.input('#studio-draft', 'Prompt from workspace A');
+    ctx.click('[data-action="push-draft"]');
+    ctx.emitPlugin('atlas.targetsChanged', {
+      workspace: { id: 'ws-b', name: 'repo-b' },
+      targets: [],
+      seq: 2,
+    });
+    releaseCopy();
+    await ctx.flush();
+    assert.equal(ctx.document.getElementById('toast-action-btn'), null);
+    assert.equal(launches.length, 0);
+
+    // P2 #9: live cli_disabled carrying authoritative Off snapshot updates #ai-mode-select and stops further suggest IPC calls.
+    assert.equal(ctx.document.getElementById('ai-mode-select').value, 'codex');
+    ctx.input('#studio-draft', 'First edit after silent off');
+    await new Promise((r) => realSetTimeout(r, 620));
+    await ctx.flush();
+    assert.equal(suggestRequests.length, 1);
+    assert.equal(ctx.document.getElementById('ai-mode-select').value, 'off');
+
+    ctx.input('#studio-draft', 'Second edit must stay local');
+    await new Promise((r) => realSetTimeout(r, 620));
+    await ctx.flush();
+    assert.equal(suggestRequests.length, 1);
+  } finally {
+    globalThis.navigator.clipboard = origClipboard;
     ctx.cleanup();
   }
 });

@@ -697,15 +697,15 @@ async function pushPrompt(text, { enter = false, promptId = '', title = '' } = {
   // Orca Host API 1.10 has no structured-chat composer write API: when no PTY terminal is live,
   // auto-copy cleanly and offer a 1-click action to open a terminal or launch Claude Code.
   if (state.targets.length === 0) {
+    const expectedWsId = state.workspace?.id || '';
     const copied = await writeClipboardSilent(payload);
     if (copied) {
       if (promptId) {
         callWorker('atlas.recordUsage', { id: promptId, title: title || payload.slice(0, 64), action: 'copy' }).catch(() => {});
       }
-      const expectedWsId = state.workspace?.id || '';
-      const hasWs = Boolean(expectedWsId);
-      const canCreate = hasWs && state.capabilities.canCreateTerminal !== false;
-      const canLaunch = hasWs && state.capabilities.canLaunchAgent !== false;
+      const sameWs = Boolean(expectedWsId) && state.workspace?.id === expectedWsId;
+      const canCreate = sameWs && state.capabilities.canCreateTerminal !== false;
+      const canLaunch = sameWs && state.capabilities.canLaunchAgent !== false;
       const toastOpts = (canCreate || canLaunch)
         ? {
             actionLabel: canCreate ? t.btnCreateTerminalShort : t.launchClaude,
@@ -1047,13 +1047,16 @@ function scheduleAiSuggest({ immediate = false, force = false } = {}) {
         return;
       }
       state.aiSuggestPending = false;
-      if (res?.error === 'provider_mismatch' && res.settings) {
+      if ((res?.error === 'provider_mismatch' || res?.error === 'cli_disabled') && res.settings) {
         const sync = syncSettingsAndInvalidate(res.settings, undefined, res.settingsGen);
         syncAiModeControl();
         if (sync.suggestChanged && !state.aiSuggestPending) refreshGhostSuggestions();
         updateStudioDerivedPanels();
-        showToast(tr().errProviderMismatch, 'neutral');
-        return;
+        if (res.error === 'provider_mismatch') {
+          showToast(tr().errProviderMismatch, 'neutral');
+          return;
+        }
+        if (sync.applied) return;
       }
       if (res?.ok && Array.isArray(res.suggestions) && res.suggestions.length > 0) {
         state.aiSuggestSource = 'ai';
@@ -2516,8 +2519,10 @@ async function bootstrap() {
   try {
     const data = await callWorker('atlas.bootstrap', {});
     if (!data) throw new Error('empty_bootstrap');
+    let appliedSettings = true;
     if (data.settings) {
       const sync = syncSettingsAndInvalidate(data.settings, data.detectedAiCli, data.settingsGen, { isBootstrap: true });
+      appliedSettings = sync.applied;
       if (sync.applied) {
         state.optimizerStyle = state.settings.defaultStyle || 'claude-xml';
       }
@@ -2531,9 +2536,11 @@ async function bootstrap() {
     state.customStorageUnavailable = Boolean(data.customStorageUnavailable);
     state.customListStale = false;
     state.staleEvictedCustomIds.clear();
-    state.packPrompts = Array.isArray(data.packPrompts) ? data.packPrompts : [];
-    state.packTotal = Number.isFinite(data.packTotal) ? data.packTotal : state.packPrompts.length;
-    state.packWarnings = Array.isArray(data.packWarnings) ? data.packWarnings : [];
+    if (appliedSettings) {
+      state.packPrompts = Array.isArray(data.packPrompts) ? data.packPrompts : [];
+      state.packTotal = Number.isFinite(data.packTotal) ? data.packTotal : state.packPrompts.length;
+      state.packWarnings = Array.isArray(data.packWarnings) ? data.packWarnings : [];
+    }
     state.truncatedForIpc = Boolean(data.truncatedForIpc);
     state.favorites = Array.isArray(data.favorites) ? data.favorites : [];
     state.recents = Array.isArray(data.recents) ? data.recents : [];
@@ -3125,12 +3132,12 @@ document.addEventListener('click', async (ev) => {
       if (seq !== state.aiRequestSeq || rev !== state.draftRevision || style !== state.optimizerStyle || lang !== currentLang()) {
         return;
       }
-      if (res?.error === 'provider_mismatch' && res.settings) {
+      if ((res?.error === 'provider_mismatch' || res?.error === 'cli_disabled') && res.settings) {
         const sync = syncSettingsAndInvalidate(res.settings, undefined, res.settingsGen);
         syncAiModeControl();
         if (sync.suggestChanged && state.tab === 'studio' && !state.aiSuggestPending) refreshGhostSuggestions();
         updateStudioDerivedPanels();
-        showToast(tr().errProviderMismatch, 'neutral');
+        showToast(res.error === 'provider_mismatch' ? tr().errProviderMismatch : tr().aiPolishFallback('cli_disabled'), 'neutral');
       } else if (res?.ok && res.optimizedText) {
         state.aiPolishText = res.optimizedText;
         state.aiPolishCliUsed = res.cli || expectedCli;

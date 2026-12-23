@@ -243,12 +243,13 @@ function getPack(lang) {
 const SCENARIO_PATTERNS = [
   { id: 'humanities', en: /\(defun\s|\b(?:lisp|metaphor|humanities|socratic|feynman|etymology|philosophy|xinjie|lijigang|reinterpret-word|word-card)\b/i, zh: /(李继刚|汉语新解|问题之锤|说人话|费曼|方法论大师|人文|隐喻|苏格拉底|词根|词卡|微故事)/ },
   { id: 'review', en: /\b(?:review|audit|critique|red[- ]team|redteam|findings|pr\s+diff)\b/i, zh: /(审查|评审|红队|审计)/ },
-  { id: 'writing', en: /\b(?:write|draft|compose|author|edit|rewrite|polish)\b.{0,40}\b(?:blog|article|essay|email|memo|report|postmortem|retrospective|summary|outline|pitch|proposal|prd|slides|deck|copywriting|tweet|(?:x|twitter|social)\s+thread|newsletter|weekly|quarterly)\b/i, zh: /(写|起草|撰写|润色|整理|总结).{0,12}(周报|月报|复盘|总结|汇报|演讲|邮件|文章|公众号|文案|提纲|调研|分析报告|产品方案|推文|小红书|简历)/ },
+  { id: 'writing', en: /\b(?:write|draft|compose|author|edit|rewrite|polish)\b.{0,40}\b(?:blog|article|essay|email|memo|report|postmortem|retrospective|summary|outline|pitch|proposal|prd|slides|deck|copywriting|tweet|(?:x|twitter|social)\s+thread|newsletter|weekly|quarterly)\b(?!\s+(?:parser|generator|builder|client|server|service|sender|worker|handler|script|pipeline|queue|cron|bot|scraper|validator|formatter|library|module|class|function)\b)/i, zh: /(写|起草|撰写|润色|整理|总结).{0,12}(周报|月报|复盘|总结|汇报|演讲|邮件|文章|公众号|文案|提纲|调研|分析报告|产品方案|推文|小红书|简历)(?!(?:解析|生成|发送|处理|采集|爬虫|服务|接口|脚本|引擎|模块|工具|系统|程序))/ },
   { id: 'debug', en: /\b(?:debug|fix|bug|bugs|error|errors|crash|fail|failing|flaky|race|incident|stack\s+trace)\b/i, zh: /(报错|修复|调试|排障|崩溃|故障|偶发)/ },
   { id: 'refactor', en: /\b(?:refactor|cleanup|clean\s+up|simplify|slop|bloat|no-prose|purge|dead\s+code)\b/i, zh: /(重构|清理|简化|瘦身|冗余|小作文)/ },
   { id: 'harness', en: /\b(?:system\s+prompt|claude\.md|agents\.md|cursorrules|prefix\s+cache|cache|caching|xml|json\s+schema|meta-prompt|prompt)\b/i, zh: /(提示词|缓存|规则)/ },
   { id: 'frontend', en: /\b(?:ui|ux|css|html|frontend|page|layout|sidebar|theme|dark\s+mode|animation|playwright|responsive)\b/i, zh: /(前端|界面|页面|排版|样式|视觉|侧栏|主题|截图)/ },
   { id: 'plan', en: /\b(?:plan|spec|architect|architecture|design|interview|grill|grill-me|ticket|tickets|roadmap)\b/i, zh: /(规划|方案|架构|设计|规格|访谈|拷问)/ },
+  { id: 'general', en: /\b(?:implement|build|code|develop|parser|generator|compiler|scraper|crawler|sdk|cli|endpoint|service|worker|handler|webhook|middleware|database|migration|pipeline|script|cron|queue|schema|library|module|package|function|class)\b/i, zh: /(实现|构建|开发|编写代码|解析器|生成器|编译器|接口|服务|脚本|定时任务|队列|中间件|数据库|迁移|模块|函数|类)/ },
   { id: 'writing', en: /\b(?:blog|article|essay|email|memo|report|postmortem|retrospective|summary|outline|pitch|proposal|prd|slides|deck|copywriting|tweet|(?:x|twitter|social)\s+thread|newsletter|weekly|quarterly)\b/i, zh: /(周报|月报|复盘|总结|汇报|演讲|邮件|文章|公众号|文案|提纲|调研|分析报告|产品方案|推文|小红书|简历)/ },
 ];
 
