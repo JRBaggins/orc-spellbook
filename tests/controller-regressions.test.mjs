@@ -2382,4 +2382,86 @@ test('Gate 6 Cycle 10 UI: cross-panel Off beats queued opt-in, repeated pack dri
       await w.stop();
     }
   }
+
+  // C14-P2-02: real Panel B controller mounted with unrelated durable Polish lock receives failed Suggest Off epoch and opts in to Codex cleanly.
+  {
+    const store = { language: 'en', theme: 'auto', defaultStyle: 'claude-xml', pasteMode: 'auto', aiSuggestCli: 'claude', aiPolishCli: 'claude', customPackPath: '' };
+    const storageMap = new Map([['atlas.rollbackLocks', { aiSuggestCli: false, aiPolishCli: true }]]);
+    let ctxB = null;
+    const posts = [];
+    const handlers = new Map();
+    const ctxAReq = { panel: { id: 'panel-A', surface: 'editor', contributionId: 'prompt-atlas' } };
+    const orca = {
+      api: { major: 1, minor: 10 },
+      log: () => {},
+      panels: {
+        handle: (k, h) => handlers.set(k, h),
+        post: (ev, payload) => {
+          posts.push({ ev, payload });
+          if (ctxB) ctxB.emitPlugin(ev, payload);
+        },
+      },
+      events: { on: () => ({ dispose() {} }) },
+      commands: { register: () => ({ dispose() {} }) },
+      storage: {
+        get: async (k) => (storageMap.has(k) ? storageMap.get(k) : null),
+        set: async (k, v) => { storageMap.set(k, v); },
+        delete: async (k) => { storageMap.delete(k); },
+      },
+      settings: { onDidChange: () => ({ dispose() {} }) },
+      host: {
+        has: () => true,
+        call: async (m, p) => {
+          if (m === 'settings.get') return { settings: { ...store } };
+          if (m === 'settings.set') {
+            if (p.key === 'aiSuggestCli' && p.value === 'off') return { ok: false };
+            store[p.key] = p.value;
+            return { ok: true };
+          }
+          if (m === 'workspace.readContext') return { workspaceId: 'ws-1', displayName: 'demo', branch: 'main', terminals: [] };
+          if (m === 'workspace.list') return { workspaces: [{ id: 'ws-1', name: 'demo', branch: 'main', path: '' }] };
+          if (m === 'agents.list') return { agents: [] };
+          if (m === 'terminal.list') return { terminals: [] };
+          return {};
+        },
+      },
+    };
+    const w = await startWorker(orca, { detectCliFn: () => 'codex' });
+    ctxB = await mountController({
+      mode: 'tab',
+      handler: (name, input) => handlers.get(name)(input, { panel: { id: 'panel-B', surface: 'editor', contributionId: 'prompt-atlas' } }),
+    });
+    try {
+      await ctxB.flush();
+      const selB = ctxB.document.getElementById('ai-mode-select');
+      assert.equal(selB.value, 'claude');
+
+      // Drive Panel A's failed Suggest Off while Polish has an unrelated durable rollback lock.
+      const failedOff = await handlers.get('atlas.setAiMode')({ mode: 'off', target: 'suggest' }, ctxAReq);
+      assert.equal(failedOff.ok, false);
+      assert.equal(failedOff.error, 'settings_write_failed');
+      assert.equal(failedOff.offEpoch.aiSuggestCli, 1);
+      await ctxB.flush();
+
+      const epochPost = posts.filter((p) => p.ev === 'atlas.settingsChanged').at(-1);
+      assert.equal(epochPost?.payload?.offEpoch?.aiSuggestCli, 1);
+      assert.equal(epochPost?.payload?.settings?.aiPolishCli, 'off');
+
+      // Drive Panel B's real dropdown to Codex without manually copying offEpoch.
+      selB.value = 'codex';
+      selB.dispatchEvent(new Event('change', { bubbles: true }));
+      await ctxB.flush();
+      await new Promise((r) => realSetTimeout(r, 20));
+      assert.equal(store.aiSuggestCli, 'codex');
+      assert.equal(selB.value, 'codex');
+
+      // Unrelated Polish durable lock remains enforced.
+      const polRes = await handlers.get('atlas.aiPolish')({ draft: 'polish still locked', expectedCli: 'claude' });
+      assert.equal(polRes.ok, false);
+      assert.equal(polRes.error, 'cli_disabled');
+    } finally {
+      ctxB.cleanup();
+      await w.stop();
+    }
+  }
 });
