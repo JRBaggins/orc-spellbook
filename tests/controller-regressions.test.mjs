@@ -2282,4 +2282,85 @@ test('Gate 6 Cycle 10 UI: cross-panel Off beats queued opt-in, repeated pack dri
       ctx.cleanup();
     }
   }
+
+  // P2-01 + P2-02: failed Off updates client epoch so next Codex selection succeeds; panel's own stalled Off does not cancel newer Codex selection.
+  {
+    const store = { language: 'en', theme: 'auto', defaultStyle: 'claude-xml', pasteMode: 'auto', aiSuggestCli: 'claude', aiPolishCli: 'off', customPackPath: '' };
+    const writes = [];
+    let failFirstOff = true;
+    let releaseSecondOff = null;
+    let ctx;
+    const handlers = new Map();
+    const orca = {
+      api: { major: 1, minor: 10 },
+      log: () => {},
+      panels: {
+        handle: (k, h) => handlers.set(k, h),
+        post: (ev, payload) => { if (ctx) ctx.emitPlugin(ev, payload); },
+      },
+      events: { on: () => ({ dispose() {} }) },
+      commands: { register: () => ({ dispose() {} }) },
+      storage: { get: async () => null, set: async () => {}, delete: async () => {} },
+      settings: { onDidChange: () => ({ dispose() {} }) },
+      host: {
+        has: () => true,
+        call: async (m, p) => {
+          if (m === 'settings.get') return { settings: { ...store } };
+          if (m === 'settings.set') {
+            writes.push(p.value);
+            if (p.value === 'off' && failFirstOff) {
+              failFirstOff = false;
+              return { ok: false };
+            }
+            if (p.value === 'off' && !releaseSecondOff) {
+              return new Promise((r) => { releaseSecondOff = () => { store[p.key] = p.value; r({ ok: true }); }; });
+            }
+            store[p.key] = p.value;
+            return { ok: true };
+          }
+          if (m === 'workspace.readContext') return { workspaceId: 'ws-1', displayName: 'demo', branch: 'main', terminals: [] };
+          if (m === 'workspace.list') return { workspaces: [{ id: 'ws-1', name: 'demo', branch: 'main', path: '' }] };
+          if (m === 'agents.list') return { agents: [] };
+          if (m === 'terminal.list') return { terminals: [] };
+          return {};
+        },
+      },
+    };
+    const w = await startWorker(orca, { detectCliFn: () => null });
+    ctx = await mountController({
+      mode: 'tab',
+      handler: (name, input) => handlers.get(name)(input, { panel: { id: 'panel-A', surface: 'editor', contributionId: 'prompt-atlas' } }),
+    });
+    try {
+      await ctx.flush();
+      const sel = ctx.document.getElementById('ai-mode-select');
+      // P2-01: failed Off reverts to Claude and syncs epoch so immediate Codex opt-in succeeds.
+      sel.value = 'off';
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+      await ctx.flush();
+      assert.equal(sel.value, 'claude');
+      assert.equal(store.aiSuggestCli, 'claude');
+      sel.value = 'codex';
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+      await ctx.flush();
+      assert.equal(sel.value, 'codex');
+      assert.equal(store.aiSuggestCli, 'codex');
+
+      // P2-02: stalled own Off followed by Codex on same panel promotes epoch and writes Codex.
+      sel.value = 'off';
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+      await pause();
+      sel.value = 'codex';
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+      await pause();
+      releaseSecondOff();
+      await ctx.flush();
+      await new Promise((r) => realSetTimeout(r, 20));
+      assert.equal(store.aiSuggestCli, 'codex');
+      assert.equal(sel.value, 'codex');
+    } finally {
+      ctx.cleanup();
+      await w.stop();
+    }
+  }
 });

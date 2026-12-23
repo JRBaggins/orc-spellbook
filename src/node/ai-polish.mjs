@@ -73,13 +73,13 @@ function compareSemverDesc(a, b) {
   return b.localeCompare(a);
 }
 
-function listNvmCodexCandidates(home) {
+function listNvmCandidates(home, binName) {
   if (!home) return [];
   const root = join(home, '.nvm', 'versions', 'node');
   try {
     return readdirSync(root)
       .sort(compareSemverDesc)
-      .map((ver) => join(root, ver, 'bin', 'codex'));
+      .map((ver) => join(root, ver, 'bin', binName));
   } catch {
     return [];
   }
@@ -101,9 +101,10 @@ export function resolveCliBinary(cli, { env = process.env, home = homedir() } = 
     ? [
         join(home, '.local', 'bin', 'claude'),
         join(home, '.claude', 'local', 'claude'),
+        join(home, '.bun', 'bin', 'claude'),
+        ...listNvmCandidates(home, 'claude'),
         '/opt/homebrew/bin/claude',
         '/usr/local/bin/claude',
-        join(home, '.bun', 'bin', 'claude'),
       ]
     : [
         '/opt/homebrew/bin/codex',
@@ -113,7 +114,7 @@ export function resolveCliBinary(cli, { env = process.env, home = homedir() } = 
         join(home, '.bun', 'bin', 'codex'),
         join(home, '.asdf', 'shims', 'codex'),
         join(home, '.fnm', 'aliases', 'default', 'bin', 'codex'),
-        ...listNvmCodexCandidates(home),
+        ...listNvmCandidates(home, 'codex'),
       ];
 
   for (const candidate of candidates) {

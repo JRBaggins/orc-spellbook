@@ -3094,6 +3094,181 @@ test('Gate 6 Cycle 10: ctx.panel.id hold ownership & strict target validation, u
   }
 });
 
+test('Gate 6 Cycle 12: delayed external Off read wins, rollback fails closed, deferred broadcasts replay, failed Off returns offEpoch, and malformed ws/term envelopes block push', async () => {
+  const pause = () => new Promise((r) => setImmediate(r));
+  const ctxA = { panel: { id: 'panel-A', surface: 'editor', contributionId: 'prompt-atlas' } };
+  const ctxB = { panel: { id: 'panel-B', surface: 'editor', contributionId: 'prompt-atlas' } };
+
+  // P1-01 + P1-02: off-read-late, rollback-pending, rollback-rejected, and rollback-throws all fail closed for both Suggest and Polish.
+  for (const target of ['suggest', 'polish']) {
+    const key = target === 'polish' ? 'aiPolishCli' : 'aiSuggestCli';
+    const handler = target === 'polish' ? 'atlas.aiPolish' : 'atlas.aiSuggest';
+    for (const scenario of ['off-read-late', 'rollback-pending', 'rollback-rejected', 'rollback-throws']) {
+      const store = { aiSuggestCli: 'off', aiPolishCli: 'off', [key]: 'claude' };
+      const mock = createMockOrca({ settings: store });
+      let onChange = null;
+      let releaseSet = null;
+      let releaseRead = null;
+      let releaseRollback = null;
+      let delayRead = false;
+      let dispatched = 0;
+      mock.orca.settings = { onDidChange(fn) { onChange = fn; return { dispose() {} }; } };
+      const orig = mock.orca.host.call.bind(mock.orca.host);
+      mock.orca.host.call = async (k, p) => {
+        if (k === 'settings.get') {
+          const settings = { ...store };
+          if (delayRead) {
+            delayRead = false;
+            return new Promise((r) => { releaseRead = () => r({ settings }); });
+          }
+          return { settings };
+        }
+        if (k === 'settings.set') {
+          if (p.value === 'codex') {
+            return new Promise((r) => { releaseSet = () => { store[p.key] = p.value; r({ ok: true }); }; });
+          }
+          if (scenario === 'rollback-rejected') return { ok: false };
+          if (scenario === 'rollback-throws') throw new Error('write_failed');
+          if (scenario === 'rollback-pending') {
+            return new Promise((r) => { releaseRollback = () => { store[p.key] = p.value; r({ ok: true }); }; });
+          }
+          store[p.key] = p.value;
+          return { ok: true };
+        }
+        return orig(k, p);
+      };
+      const w = await startWorker(mock.orca, {
+        detectCliFn: () => null,
+        aiSuggestFn: async () => { dispatched++; return { ok: true, cli: 'codex', suggestions: [{ id: 'a', label: 'X', suffix: ' y', isAi: true, isStarter: false, lang: 'en' }] }; },
+        aiPolishFn: async () => { dispatched++; return { ok: true, cli: 'codex', text: 'ok' }; },
+      });
+      try {
+        const boot = await mock.handlers.get('atlas.bootstrap')({});
+        const optInP = mock.handlers.get('atlas.setAiMode')({ target, mode: 'codex', expectedOffEpoch: boot.offEpoch[key] }, ctxA);
+        await pause();
+        const postsBefore = mock.posts.length;
+        store[key] = 'off';
+        delayRead = scenario === 'off-read-late';
+        onChange({ key });
+        await pause();
+        releaseSet();
+        await pause();
+        if (releaseRead) { releaseRead(); await pause(); }
+        if (releaseRollback) {
+          const during = await mock.handlers.get(handler)({ draft: 'during rollback', expectedCli: 'codex' }, ctxB);
+          assert.equal(during.ok, false, `${target}/${scenario} during rollback`);
+          assert.equal(during.error, 'cli_disabled');
+          releaseRollback();
+        }
+        const optInRes = await optInP;
+        assert.equal(optInRes.ok, false, `${target}/${scenario} opt-in must fail`);
+        assert.equal(optInRes.error, 'superseded_by_opt_out', `${target}/${scenario}`);
+        assert.ok(optInRes.offEpoch[key] > boot.offEpoch[key], `${target}/${scenario} offEpoch must advance`);
+        const after = await mock.handlers.get(handler)({ draft: 'after rollback', expectedCli: 'codex' }, ctxB);
+        assert.equal(after.ok, false, `${target}/${scenario} after must fail`);
+        assert.equal(after.error, 'cli_disabled', `${target}/${scenario}`);
+        assert.equal(dispatched, 0, `${target}/${scenario} dispatched`);
+        if (scenario === 'off-read-late' || scenario === 'rollback-pending') {
+          assert.equal(store[key], 'off', `${target}/${scenario} store must be off`);
+        }
+        assert.equal(
+          mock.posts.slice(postsBefore).some((p) => p.event === 'atlas.settingsChanged' && p.payload?.settings?.[key] === 'codex'),
+          false,
+          `${target}/${scenario} must not broadcast codex`
+        );
+      } finally {
+        await w.stop();
+      }
+    }
+  }
+
+  // P2-01 + P2-03: failed Off returns updated offEpoch, and suppressed broadcast replays once barrier clears.
+  {
+    const store = { aiSuggestCli: 'claude', aiPolishCli: 'off' };
+    const mock = createMockOrca({ settings: store });
+    let failOff = true;
+    const orig = mock.orca.host.call.bind(mock.orca.host);
+    mock.orca.host.call = async (k, p) => {
+      if (k === 'settings.set' && p.key === 'aiSuggestCli' && p.value === 'off' && failOff) return { ok: false };
+      if (k === 'settings.set' && p.key === 'aiPolishCli' && p.value === 'off') return { ok: false };
+      if (k === 'settings.set') { store[p.key] = p.value; return { ok: true }; }
+      if (k === 'settings.get') return { settings: { ...store } };
+      return orig(k, p);
+    };
+    const w = await startWorker(mock.orca, { detectCliFn: () => null });
+    try {
+      const boot = await mock.handlers.get('atlas.bootstrap')({});
+      const failedOff = await mock.handlers.get('atlas.setAiMode')({ target: 'suggest', mode: 'off' }, ctxA);
+      assert.equal(failedOff.ok, false);
+      assert.equal(failedOff.error, 'settings_write_failed');
+      assert.ok(failedOff.offEpoch.aiSuggestCli > boot.offEpoch.aiSuggestCli);
+
+      // Concurrent suggest=off succeeds while polish=off fails; deferred broadcast replays once barriers clear.
+      failOff = false;
+      const postsBefore = mock.posts.length;
+      const [sRes, pRes] = await Promise.all([
+        mock.handlers.get('atlas.setAiMode')({ target: 'suggest', mode: 'off' }, ctxA),
+        mock.handlers.get('atlas.setAiMode')({ target: 'polish', mode: 'off' }, ctxB),
+      ]);
+      assert.equal(sRes.ok, true);
+      assert.equal(pRes.ok, false);
+      await pause();
+      assert.equal(
+        mock.posts.slice(postsBefore).some((p) => p.event === 'atlas.settingsChanged' && p.payload?.settings?.aiSuggestCli === 'off'),
+        true
+      );
+    } finally {
+      await w.stop();
+    }
+  }
+
+  // P2-05: error-enveloped workspace.list/terminal.list and wrong-workspace agent rows fail closed on push.
+  {
+    let wsMode = 'failed';
+    let termMode = 'ok';
+    let agentsMode = 'ok';
+    const sends = [];
+    const mock = createMockOrca();
+    const orig = mock.orca.host.call.bind(mock.orca.host);
+    mock.orca.host.call = async (k, p) => {
+      if (k === 'workspace.readContext') return { workspaceId: wsMode === 'failed' ? '' : 'ws-1', displayName: 'demo', branch: 'main', terminals: [{ id: 't1', title: 'zsh' }] };
+      if (k === 'workspace.list') {
+        if (wsMode === 'failed') return { ok: false, error: 'ws_err', workspaces: [{ id: 'ws-1', name: 'demo', branch: 'main' }] };
+        return { workspaces: [{ id: 'ws-1', name: 'demo', branch: 'main' }], truncated: false };
+      }
+      if (k === 'terminal.list') {
+        if (termMode === 'failed') return { ok: false, error: 'term_err', terminals: [{ id: 't1', title: 'zsh' }] };
+        return { terminals: [{ id: 't1', title: 'zsh' }], truncated: false };
+      }
+      if (k === 'agents.list') {
+        if (agentsMode === 'wrong-ws') return { agents: [{ terminalId: 't2', workspaceId: 'ws-other', agent: 'claude', state: 'waiting' }] };
+        return { agents: [] };
+      }
+      if (k === 'terminal.focus') return { focused: true };
+      if (k === 'terminal.sendText') { sends.push(p); return { accepted: true }; }
+      return orig(k, p);
+    };
+    const w = await startWorker(mock.orca);
+    try {
+      const wsErr = await mock.handlers.get('atlas.push')({ text: 'test', enter: true, terminalId: 't1', workspaceId: 'ws-1', expectedIsAgent: false }, ctxA);
+      assert.equal(wsErr.ok, false);
+      wsMode = 'ok';
+      termMode = 'failed';
+      const termErr = await mock.handlers.get('atlas.push')({ text: 'test', enter: true, terminalId: 't1', workspaceId: 'ws-1', expectedIsAgent: false }, ctxA);
+      assert.equal(termErr.ok, false);
+      assert.equal(termErr.error, 'target_kind_unverified');
+      termMode = 'ok';
+      agentsMode = 'wrong-ws';
+      const wrongWs = await mock.handlers.get('atlas.push')({ text: 'test', enter: true, terminalId: 't2', workspaceId: 'ws-1', expectedIsAgent: true }, ctxA);
+      assert.equal(wrongWs.ok, false);
+      assert.equal(wrongWs.error, 'target_not_found');
+      assert.equal(sends.length, 0);
+    } finally {
+      await w.stop();
+    }
+  }
+});
+
 test('parseGhostSuggestionsJson preserves embedded fences, fixes English sentence spacing, and resolveCliBinary rejects directories & relative PATH', async () => {
   const raw = '```json\n{"suggestions":[{"label":"Add profiling","suffix":"make this faster by profiling CPU hotspots first."},{"label":"Add profiling","suffix":"make this faster by profiling CPU hotspots first."}]}\n```';
   const parsed = parseGhostSuggestionsJson(raw, 'make this faster', 'en');
@@ -3164,6 +3339,15 @@ test('parseGhostSuggestionsJson preserves embedded fences, fixes English sentenc
     await writeFile(fakeClaude, '#!/bin/sh\necho ok\n');
     await chmod(fakeClaude, 0o755);
     assert.equal(resolveCliBinary('claude', { env: { PATH: '/nonexistent' }, home: tmp }), fakeClaude);
+
+    // P3-1 (Cycle 12): NVM-only Claude installation resolves identically to Codex under minimal PATH.
+    const nvmOnlyHome = join(tmp, 'nvm-home');
+    const nvmBinDir = join(nvmOnlyHome, '.nvm', 'versions', 'node', 'v22.0.0', 'bin');
+    await mkdir(nvmBinDir, { recursive: true });
+    const nvmClaude = join(nvmBinDir, 'claude');
+    await writeFile(nvmClaude, '#!/bin/sh\necho claude\n');
+    await chmod(nvmClaude, 0o755);
+    assert.equal(resolveCliBinary('claude', { env: { PATH: '/usr/bin:/bin' }, home: nvmOnlyHome }), nvmClaude);
     const childEnv = buildMinimalEnv('claude', { PATH: '/usr/bin:/bin', OPENAI_API_KEY: 'oai', ANTHROPIC_BASE_URL: 'http://127.0.0.1:9999' }, { binDir });
     assert.ok(childEnv.PATH.startsWith(binDir));
     assert.equal(childEnv.ANTHROPIC_BASE_URL, 'http://127.0.0.1:9999');

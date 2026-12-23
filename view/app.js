@@ -73,8 +73,10 @@ const state = {
   lastConfirmedAiSuggestCli: 'off',
   aiModeWriting: false,
   inFlightAiMode: null,
+  inFlightOffBaseEpoch: null,
   pendingAiMode: null,
   pendingAiModeBaseOffEpoch: null,
+  pendingAiModeQueuedAfterOwnOff: false,
   aiModeOffEpoch: { aiSuggestCli: 0, aiPolishCli: 0 },
   activeOptOutHoldId: '',
   optOutHoldSeq: 0,
@@ -1029,8 +1031,19 @@ function recordOffEpoch(ep) {
     state.pendingAiModeBaseOffEpoch !== null &&
     state.aiModeOffEpoch.aiSuggestCli > state.pendingAiModeBaseOffEpoch
   ) {
+    // Allow exactly the +1 bump caused by this panel's own in-flight Off when the user re-opted in after it.
+    if (
+      state.pendingAiModeQueuedAfterOwnOff &&
+      state.inFlightOffBaseEpoch !== null &&
+      state.aiModeOffEpoch.aiSuggestCli === state.inFlightOffBaseEpoch + 1
+    ) {
+      state.pendingAiModeBaseOffEpoch = state.aiModeOffEpoch.aiSuggestCli;
+      state.pendingAiModeQueuedAfterOwnOff = false;
+      return;
+    }
     state.pendingAiMode = null;
     state.pendingAiModeBaseOffEpoch = null;
+    state.pendingAiModeQueuedAfterOwnOff = false;
   }
 }
 
@@ -1042,6 +1055,7 @@ async function applyAiModeSelection(requestedMode) {
     // Queue latest selection while notifying worker immediately on opt-out so other panels cannot dispatch.
     state.pendingAiMode = nextMode;
     state.pendingAiModeBaseOffEpoch = nextMode === 'off' ? null : baseOffEpoch;
+    state.pendingAiModeQueuedAfterOwnOff = nextMode !== 'off' && state.inFlightAiMode === 'off';
     syncAiModeControl();
     if (nextMode === 'off' && !state.activeOptOutHoldId && !isPreviewMode) {
       const holdId = `${PANEL_INSTANCE_ID}:${++state.optOutHoldSeq}`;
@@ -1067,6 +1081,7 @@ async function applyAiModeSelection(requestedMode) {
       shouldScheduleAfter = false;
       shouldShowToast = false;
       state.inFlightAiMode = targetMode;
+      state.inFlightOffBaseEpoch = targetMode === 'off' ? state.aiModeOffEpoch.aiSuggestCli : null;
       syncAiModeControl();
       const holdId = targetMode === 'off' && state.activeOptOutHoldId ? state.activeOptOutHoldId : '';
       if (holdId) state.activeOptOutHoldId = '';
@@ -1168,11 +1183,15 @@ async function applyAiModeSelection(requestedMode) {
       targetBaseOffEpoch = state.pendingAiModeBaseOffEpoch;
       state.pendingAiMode = null;
       state.pendingAiModeBaseOffEpoch = null;
+      state.pendingAiModeQueuedAfterOwnOff = false;
+      state.inFlightOffBaseEpoch = null;
     }
   } finally {
     state.inFlightAiMode = null;
+    state.inFlightOffBaseEpoch = null;
     state.aiModeWriting = false;
     state.pendingAiModeBaseOffEpoch = null;
+    state.pendingAiModeQueuedAfterOwnOff = false;
     if (!state.disposed && state.activeOptOutHoldId && !isPreviewMode) {
       const rel = state.activeOptOutHoldId;
       state.activeOptOutHoldId = '';
