@@ -298,6 +298,18 @@ test('writing scenario omits git-worktree boilerplate, buildLineDiff handles reo
     ZH_SAMPLES.zhWriteWorkflowSpecDoc,
     ZH_SAMPLES.zhWriteApiChangeNoticeEmail,
     ZH_SAMPLES.zhShareNextWeekApiCallGuide,
+    ZH_SAMPLES.zhWriteCodeOptGuideParenComma,
+    ZH_SAMPLES.zhWriteCodeOptGuideAsciiComma,
+    ZH_SAMPLES.zhWriteEmailNotifyCustomer,
+    ZH_SAMPLES.zhWriteEmailInviteLaunch,
+    ZH_SAMPLES.zhWritePyDataProcGuide,
+    ZH_SAMPLES.zhWritePyDataAnalysisGuide,
+    ZH_SAMPLES.zhWriteCodeOptGuidePyExample,
+    ZH_SAMPLES.zhWriteCodeOptGuidePyReqExample,
+    ZH_SAMPLES.zhPrepareWeeklyInclProgress,
+    ZH_SAMPLES.zhMakeWeeklyContainProgress,
+    ZH_SAMPLES.zhDraftEmailInclTracking,
+    ZH_SAMPLES.zhWriteSysOpsManualParenComma,
   ]) {
     assert.equal(detectScenario(writingZh), 'writing', `expected writing scenario for: ${writingZh}`);
     for (const style of OPTIMIZATION_STYLES) {
@@ -322,6 +334,11 @@ test('writing scenario omits git-worktree boilerplate, buildLineDiff handles reo
     ZH_SAMPLES.zhWriteDocGenNpmPkg,
     ZH_SAMPLES.zhWriteEmailQueue,
     ZH_SAMPLES.zhUsePyWriteAutoGenApiDoc,
+    ZH_SAMPLES.zhWriteEmailAnalysisTool,
+    ZH_SAMPLES.zhWriteArticleAnalysisPlugin,
+    ZH_SAMPLES.zhWriteServiceAutoSendEmail,
+    ZH_SAMPLES.zhWriteApiGenWeekly,
+    ZH_SAMPLES.zhWriteCronDailyEmail,
   ]) {
     assert.equal(detectScenario(engZh), 'general', `expected general engineering scenario for: ${engZh}`);
   }
