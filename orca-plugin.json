@@ -13,6 +13,32 @@
   "repository": "https://github.com/JRBaggins/orc-spellbook",
   "license": "MIT",
   "icon": "assets/icon.png",
+  "cover": {
+    "path": "assets/cover.webp",
+    "alt": "Spellbook Studio in light mode showing inline Tab ghost-text completion, 6-dimension Signals score, XML-highlighted Structured Rewrite, and Matching Patterns"
+  },
+  "screenshots": [
+    {
+      "path": "assets/screenshot-light.webp",
+      "alt": "Full-tab Spellbook Library in light mode displaying the 552-prompt catalog, colored source dots, and docked inspector with variable slots",
+      "caption": "552-prompt Library with source dots and docked variable inspector (Light)"
+    },
+    {
+      "path": "assets/screenshot-dark.webp",
+      "alt": "Full-tab Spellbook Studio in charcoal dark mode with Myers line Diff view and semantic Matching Patterns rail",
+      "caption": "Charcoal dark Studio with green/red Diff view and semantic Matching Patterns (Dark)"
+    },
+    {
+      "path": "assets/screenshot-drawer.webp",
+      "alt": "Side-by-side compact 480px Learning Drawer (Light, Lisp-DSL prompt) and Command Palette search (Dark)",
+      "caption": "480px Learning Drawer with Lisp syntax highlighting and Command Palette search"
+    },
+    {
+      "path": "assets/screenshot-zh.webp",
+      "alt": "Side-by-side 420px Simplified Chinese right sidebar showing the Library in light mode and Compose with inline Tab ghost text in dark mode",
+      "caption": "420px Simplified Chinese sidebar: Library and Compose (Light & Dark)"
+    }
+  ],
   "engines": {
     "orca": ">=1.4.260"
   },
