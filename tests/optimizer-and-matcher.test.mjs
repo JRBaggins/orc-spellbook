@@ -425,4 +425,8 @@ test('writing scenario omits git-worktree boilerplate, buildLineDiff handles reo
   assert.ok(matchRelatedPrompts(ZH_SAMPLES.queryPotetoDelusional, zhCatalog, { limit: 5 }).some((h) => h.prompt.id === 'poteto-x-delusional-100x-faster'));
   assert.ok(matchRelatedPrompts('karpathy llm wiki obsidian', catalog, { limit: 5 }).some((h) => h.prompt.id === 'leader-karpathy-x-llm-wiki'));
   assert.ok(matchRelatedPrompts(ZH_SAMPLES.queryKarpathyWiki, zhCatalog, { limit: 5 }).some((h) => h.prompt.id === 'leader-karpathy-x-llm-wiki'));
+  assert.ok(matchRelatedPrompts('antigravity swarm boost', catalog, { limit: 5 }).some((h) => h.prompt.sourceId === 'antigravity-docs'));
+  assert.ok(matchRelatedPrompts(ZH_SAMPLES.queryAntigravityRulesZh, zhCatalog, { limit: 5 }).some((h) => h.prompt.id === 'agy-layered-rules-agents-md'));
+  assert.ok(matchRelatedPrompts('boris coworker bitter lesson', catalog, { limit: 5 }).some((h) => h.prompt.authorHandle === '@bcherny'));
+  assert.ok(matchRelatedPrompts(ZH_SAMPLES.queryBorisCoworkerZh, zhCatalog, { limit: 5 }).some((h) => h.prompt.authorHandle === '@bcherny'));
 });

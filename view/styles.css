@@ -92,6 +92,7 @@ html.light:not([data-theme="dark"]),
   --src-leaders: #4f46e5;
   --src-lijigang: #7c3aed;
   --src-addy: #0284c7;
+  --src-antigravity: #0d9488;
   --src-liuxiaopai: #ea580c;
   --src-custom: #64748b;
 
@@ -182,6 +183,7 @@ html.light:not([data-theme="dark"]),
     --src-leaders: #a5b4fc;
     --src-lijigang: #c4b5fd;
     --src-addy: #38bdf8;
+    --src-antigravity: #2dd4bf;
     --src-liuxiaopai: #fb923c;
     --src-custom: #94a3b8;
     --scroll-thumb: rgba(237, 237, 241, 0.20);
@@ -253,6 +255,7 @@ html.dark:not([data-theme="light"]),
   --src-leaders: #a5b4fc;
   --src-lijigang: #c4b5fd;
   --src-addy: #38bdf8;
+  --src-antigravity: #2dd4bf;
   --src-liuxiaopai: #fb923c;
   --src-custom: #94a3b8;
   --scroll-thumb: rgba(237, 237, 241, 0.20);
@@ -1625,6 +1628,7 @@ body[data-mode="panel"] .source-row::-webkit-scrollbar {
 .src-badge.src-thought-leaders { --src-dot: var(--src-leaders); }
 .src-badge.src-li-jigang { --src-dot: var(--src-lijigang); }
 .src-badge.src-addy-osmani { --src-dot: var(--src-addy); }
+.src-badge.src-antigravity-docs { --src-dot: var(--src-antigravity); }
 .src-badge.src-liu-xiaopai { --src-dot: var(--src-liuxiaopai); }
 .src-badge.src-custom { --src-dot: var(--src-custom); }
 

@@ -1067,4 +1067,356 @@ Deliver:
     version: '1.0',
     origin: 'builtin',
   },
+  // Boris Cherny (Head of Claude Code) — 2026 Interviews & Playbooks (+10)
+  {
+    id: 'leader-boris-coworker-3-rules',
+    title: 'Boris Cherny 3-Rule "Coworker" Prompt',
+    sourceId: 'thought-leaders',
+    author: 'Boris Cherny',
+    authorHandle: '@bcherny',
+    category: 'build-code',
+    difficulty: 'starter',
+    bestModels: ['Claude Opus 4.6', 'Claude Sonnet 4.6', 'Gemini Neon'],
+    summary: 'Drops rigid scaffolding and briefs a frontier model like a sharp coworker: exact outcome, calibrated effort, and self-verification.',
+    whenToUse: 'Everyday feature work or fixes with frontier models where micromanaging steps hurts quality and wastes prompt effort.',
+    avoidWhen: 'Legacy smaller models that genuinely still need step-by-step templates or strict few-shot formatting.',
+    prompt: `Treat this like a concise handoff to a senior coworker — pick the cleanest implementation path yourself:
+
+1. **Goal (what, not how)**: {{outcome}}
+2. **Effort to spend**: {{effort_level}}
+3. **How to verify you got it right**: Run \`{{verify_cmd}}\` and fix anything it catches until it passes cleanly.
+
+Report back concisely with what changed and the fresh verification result.`,
+    variables: [
+      { name: 'outcome', label: 'Desired end result', placeholder: 'Make the CSV export stream rows without buffering the full file in RAM' },
+      { name: 'effort_level', label: 'Reasoning effort & thoroughness', placeholder: 'High effort — check edge cases, backpressure, and cancellation' },
+      { name: 'verify_cmd', label: 'Self-verification command', placeholder: 'npm test' },
+    ],
+    anatomy: [
+      { label: 'Outcome over micromanagement', explanation: 'Lets strong models apply their own architecture taste instead of fighting brittle steps.' },
+      { label: 'Explicit effort dial', explanation: 'Matches thinking depth and token spend cleanly to task stakes.' },
+      { label: 'Built-in proof loop', explanation: 'Verifies end results automatically instead of trusting first drafts.' },
+    ],
+    tags: ['boris', 'claude-code', 'coworker', 'minimal', 'verification'],
+    originNote: 'Distilled from Boris Cherny (Head of Claude Code) 2026 interviews on prompting frontier models like a coworker.',
+    sourceUrl: 'https://lexfridman.com/boris-cherny-katelyn-lesse',
+    version: '1.0',
+    origin: 'builtin',
+  },
+  {
+    id: 'leader-boris-bitter-lesson-prune',
+    title: 'Boris Cherny "Bitter Lesson" Prompt & CLAUDE.md Subtraction',
+    sourceId: 'thought-leaders',
+    author: 'Boris Cherny',
+    authorHandle: '@bcherny',
+    category: 'refactor-clean',
+    difficulty: 'advanced',
+    bestModels: ['Claude Opus 4.6', 'GPT-6.3-Astra', 'Gemini Neon'],
+    summary: 'Audits legacy system prompts or CLAUDE.md files after model upgrades and cuts obsolete scaffolding (inspired by deleting ~80% of Claude Code prompts).',
+    whenToUse: 'Upgrading to a stronger frontier model or whenever CLAUDE.md / AGENTS.md has ballooned past 100 lines.',
+    avoidWhen: 'Compliance, security, or regulatory policies that must remain explicitly enforced regardless of model strength.',
+    prompt: `Apply **The Bitter Lesson** to **{{prompt_file}}** — assume the newest frontier model already knows general software engineering cleanly.
+
+Target budget: **under {{line_budget}} lines** (no editing source code).
+
+Audit every line and bucket it into:
+1. **Delete (obsolete scaffolding)**: Generic reminders, hedging advice, step-by-step hand-holding, or rules newer models already follow natively.
+2. **Keep (earned guardrails)**: Repo-specific commands, non-obvious architecture invariants, or mistakes this codebase actually repeated.
+3. **Move out (wrong layer)**: Multi-step procedures that belong in on-demand skills or checks better enforced by lint/CI hooks.
+
+Output the pruned draft, a deletion count with one-line rationales, and a short test plan to catch any regression before replacing the old file.`,
+    variables: [
+      { name: 'prompt_file', label: 'Prompt or rule file to prune', placeholder: 'CLAUDE.md (or AGENTS.md)' },
+      { name: 'line_budget', label: 'Target line cap', placeholder: '80' },
+    ],
+    anatomy: [
+      { label: 'Subtraction over accretion', explanation: 'Mirrors Anthropic deleting ~80% of legacy Claude Code system prompts as models improved.' },
+      { label: 'Clean-slate test plan', explanation: 'Verifies deleted lines really were redundant instead of guessing.' },
+      { label: 'Deterministic offloading', explanation: 'Pushes hard invariants into CI/hooks where they never rely on attention.' },
+    ],
+    tags: ['boris', 'bitter-lesson', 'claude-md', 'pruning', 'subtraction'],
+    originNote: 'Inspired by Boris Cherny on Lex Fridman #507 & YC Lightcone describing deleting ~80% of legacy prompt scaffolding.',
+    sourceUrl: 'https://lexfridman.com/boris-cherny-katelyn-lesse',
+    version: '1.0',
+    origin: 'builtin',
+  },
+  {
+    id: 'leader-boris-verification-beats-prompting',
+    title: 'Boris Cherny "Verification Beats Prompting" Harness',
+    sourceId: 'thought-leaders',
+    author: 'Boris Cherny',
+    authorHandle: '@bcherny',
+    category: 'debug-verify',
+    difficulty: 'intermediate',
+    bestModels: ['Claude Opus 4.6', 'Claude Sonnet 4.6', 'Gemini Neon'],
+    summary: 'Invests effort into building a fast end-to-end self-verification command/skill so the agent can prove its own work reliably.',
+    whenToUse: 'A project lacks reliable automated checks, causing you to babysit AI diffs manually every turn.',
+    avoidWhen: 'The repository already has fast end-to-end checks that cover the exact behavior in question.',
+    prompt: `Before changing product logic in **{{app_or_feature}}**, build a crisp, repeatable **self-verification loop** that lets future agent sessions check their own work end to end.
+
+What this verification check must cover:
+{{checks_needed}}
+
+Requirements:
+1. Make it runnable with one deterministic command (fast enough to run after every edit).
+2. Check real observable behavior (HTTP response, CLI exit code, rendered UI/DOM state, or data invariants) — no tautological mocks.
+3. Fail loudly with actionable diagnostics showing exact expected vs actual output.
+4. Run it once right now to prove it works, then summarize how to invoke it inside \`CLAUDE.md\` or a \`verify\` skill.`,
+    variables: [
+      { name: 'app_or_feature', label: 'App or subsystem needing checks', placeholder: 'Local billing API and webhook processor' },
+      { name: 'checks_needed', label: 'Real behaviors to verify', placeholder: 'Signature rejection, idempotent replay handling, and clean 200 JSON responses' },
+    ],
+    anatomy: [
+      { label: 'Infrastructure over prose', explanation: 'One reliable verification command multiplies quality far more than pages of prompt rules.' },
+      { label: 'Real behavior assertions', explanation: 'Blocks hollow mock-only tests that pass while real flows fail.' },
+      { label: 'Reusable compounding asset', explanation: 'Every future turn and subagent benefits immediately.' },
+    ],
+    tags: ['boris', 'verification', 'harness', 'feedback-loop', 'claude-code'],
+    originNote: 'Distilled from Boris Cherny recurring guidance that giving Claude a way to verify its work is the highest-leverage tip.',
+    sourceUrl: 'https://howborisusesclaudecode.com/',
+    version: '1.0',
+    origin: 'builtin',
+  },
+  {
+    id: 'leader-boris-long-horizon-intent',
+    title: 'Boris Cherny High-Level Long-Horizon Delegation',
+    sourceId: 'thought-leaders',
+    author: 'Boris Cherny',
+    authorHandle: '@bcherny',
+    category: 'plan-spec',
+    difficulty: 'advanced',
+    bestModels: ['Claude Opus 4.6', 'Gemini Neon', 'GPT-6.3-Astra'],
+    summary: 'Shifts from micro-tasks ("fix this test") to ambitious ongoing intent ("keep the codebase healthy") backed by real telemetry and escalation bounds.',
+    whenToUse: 'Mature codebases with solid CI and test suites where you want an agent tackling whole classes of reliability or debt problems.',
+    avoidWhen: 'Greenfield prototypes with no test coverage or unclear quality bar.',
+    prompt: `Operate at high-level ownership instead of patching one symptom at a time.
+
+- **Mission**: {{health_goal}}
+- **Ground-truth data source**: {{data_source}}
+- **When to interrupt me**: {{escalation_rule}}
+
+Be exhaustive: find systemic root causes (not retries, skips, or widened timeouts), keep each fix small and verified against fresh test runs, and deliver a concise summary grouped by root cause fixed plus anything intentionally deferred.`,
+    variables: [
+      { name: 'health_goal', label: 'Ambitious end-state mission', placeholder: 'Root-cause and eliminate recurring flaky tests across the CI suite' },
+      { name: 'data_source', label: 'Authoritative signal or data', placeholder: 'Last 30 days of CI failure logs and local test output' },
+      { name: 'escalation_rule', label: 'Decisions requiring human input', placeholder: 'Interrupt only for architectural changes, breaking API shifts, or deleted tests' },
+    ],
+    anatomy: [
+      { label: 'Class-level ambition', explanation: 'Targets systemic health rather than single isolated symptoms.' },
+      { label: 'Evidence-anchored prioritization', explanation: 'Bases work on real CI/log failure frequency instead of guessing.' },
+      { label: 'Clean escalation contract', explanation: 'Interrupts humans strictly at high-leverage decision points.' },
+    ],
+    tags: ['boris', 'long-horizon', 'intent', 'delegation', 'claude-code'],
+    originNote: 'Adapted from Boris Cherny on Lex Fridman #507 ("Keep the codebase healthy" / CI flake root-cause prompts).',
+    sourceUrl: 'https://lexfridman.com/boris-cherny-katelyn-lesse',
+    version: '1.0',
+    origin: 'builtin',
+  },
+  {
+    id: 'leader-boris-plan-then-auto-accept',
+    title: 'Boris Cherny Plan-Mode-Then-One-Shot Execute',
+    sourceId: 'thought-leaders',
+    author: 'Boris Cherny',
+    authorHandle: '@bcherny',
+    category: 'plan-spec',
+    difficulty: 'starter',
+    bestModels: ['Claude Opus 4.6', 'Claude Sonnet 4.6', 'Gemini Neon'],
+    summary: 'Collaborates in Plan Mode until the plan is rock-solid, then switches to uninterrupted execution so the whole diff lands cleanly in one shot.',
+    whenToUse: 'Non-trivial 3+ step features or refactors where upfront alignment saves multiple frustrating redo loops.',
+    avoidWhen: 'Tiny single-line typo or color tweaks.',
+    prompt: `Start in **Plan Mode** (read-only — do NOT edit files yet) for **{{task}}**.
+
+Phase 1 (Align):
+- Trace relevant files and dependencies first.
+- Draft a crisp, step-by-step plan covering exact files touched, key risks/trade-offs, and how we will verify (\`{{verify_cmd}}\`).
+- Pause and ask for my approval or edits until the plan is locked.
+
+Phase 2 (One-Shot Execute — only after I approve):
+- Execute the locked plan straight through in clean localized edits without pausing for routine steps.
+- Run \`{{verify_cmd}}\`, fix any issue it uncovers, and report the concise diff summary and test output.`,
+    variables: [
+      { name: 'task', label: 'Multi-step feature or refactor', placeholder: 'Add cursor-based pagination to the audit log endpoint and UI table' },
+      { name: 'verify_cmd', label: 'Verification command', placeholder: 'npm test' },
+    ],
+    anatomy: [
+      { label: 'Clear two-phase boundary', explanation: 'Spends cheap human attention refining the plan instead of untangling bad diffs.' },
+      { label: 'One-shot momentum', explanation: 'Once aligned, avoids nagging confirmations on routine reversible steps.' },
+    ],
+    tags: ['boris', 'plan-mode', 'workflow', 'execution', 'claude-code'],
+    originNote: 'Adapted from Boris Cherny Claude Code workflow shared on Lenny\'s Podcast & Pragmatic Engineer (2026).',
+    sourceUrl: 'https://www.lennysnewsletter.com/p/head-of-claude-code-what-happens',
+    version: '1.0',
+    origin: 'builtin',
+  },
+  {
+    id: 'leader-boris-claude-md-compound',
+    title: 'Boris Cherny Post-Mistake CLAUDE.md Compounder',
+    sourceId: 'thought-leaders',
+    author: 'Boris Cherny',
+    authorHandle: '@bcherny',
+    category: 'system-harness',
+    difficulty: 'starter',
+    bestModels: ['Claude Opus 4.6', 'Claude Sonnet 4.6', 'Gemini Neon'],
+    summary: 'Turns every real agent mistake into one tight, permanent rule inside CLAUDE.md so team error rates compound downward over time.',
+    whenToUse: 'Immediately after fixing a mistake or reviewing a PR where the agent violated a subtle repository convention.',
+    avoidWhen: 'One-off typos or random external outages with no generalizable lesson.',
+    prompt: `We just caught this mistake: **{{mistake}}**.
+
+Update **{{rules_file}}** so you never repeat it:
+1. State the lesson in **1–2 concrete, verifiable lines** (positive preferred rule + exact command/path when relevant).
+2. Check existing rules first — tighten or replace an existing line instead of appending duplicate prose.
+3. Keep the whole file concise and strictly scoped to repository-wide truths (never narrate incident history).
+4. Show me the exact minimal diff for approval.`,
+    variables: [
+      { name: 'mistake', label: 'Mistake just corrected', placeholder: 'Used raw UTC date strings instead of the shared helper in src/lib/time.ts' },
+      { name: 'rules_file', label: 'Team rules file path', placeholder: 'CLAUDE.md' },
+    ],
+    anatomy: [
+      { label: 'Compounding engineering loop', explanation: 'Every correction permanently improves future sessions for the entire team.' },
+      { label: 'Anti-bloat constraint', explanation: 'Limits each addition to 1–2 crisp lines so CLAUDE.md stays lean and readable.' },
+    ],
+    tags: ['boris', 'claude-md', 'compounding', 'memory', 'rules'],
+    originNote: 'Adapted from Boris Cherny & Anthropic team habit of updating CLAUDE.md after every recurring mistake.',
+    sourceUrl: 'https://howborisusesclaudecode.com/',
+    version: '1.0',
+    origin: 'builtin',
+  },
+  {
+    id: 'leader-boris-demand-elegance',
+    title: 'Boris Cherny "Demand Elegance" Post-Fix Pass',
+    sourceId: 'thought-leaders',
+    author: 'Boris Cherny',
+    authorHandle: '@bcherny',
+    category: 'refactor-clean',
+    difficulty: 'intermediate',
+    bestModels: ['Claude Opus 4.6', 'GPT-6.3-Astra', 'Gemini Neon'],
+    summary: 'Pauses after a non-trivial fix feels hacky to ask whether a cleaner, simpler, root-cause design exists without over-engineering.',
+    whenToUse: 'A patch works and passes tests, yet relies on awkward flags, nested conditionals, or special cases that smell brittle.',
+    avoidWhen: 'Already tiny, obvious 3-line fixes where refactoring would invent unnecessary abstraction.',
+    prompt: `Pause and inspect the current change in **{{change_scope}}** with fresh eyes:
+
+Knowing everything we just learned, **is there a noticeably cleaner, simpler, more elegant solution**?
+- If the patch is already crisp and minimal, say so and stop — do NOT over-engineer.
+- If it carries hacky special cases, duplicated branches, or band-aid flags, replace it with the clean root-cause design.
+- Re-run \`{{verify_cmd}}\` afterward and confirm behavior is unchanged with zero weakened tests.
+
+Briefly show before vs after complexity (lines/branches removed) and verification output.`,
+    variables: [
+      { name: 'change_scope', label: 'Files or diff just written', placeholder: 'Current uncommitted diff in src/sync/' },
+      { name: 'verify_cmd', label: 'Verification command', placeholder: 'npm test' },
+    ],
+    anatomy: [
+      { label: 'Anti-hack pause', explanation: 'Catches brittle first-pass patches while full context is still fresh.' },
+      { label: 'Anti-over-engineering exit', explanation: 'Explicitly permits keeping an already-simple solution untouched.' },
+    ],
+    tags: ['boris', 'elegance', 'refactoring', 'simplicity', 'claude-code'],
+    originNote: 'Adapted from the "Demand Elegance" principle popularized in Boris Cherny CLAUDE.md workflow guides.',
+    sourceUrl: 'https://howborisusesclaudecode.com/',
+    version: '1.0',
+    origin: 'builtin',
+  },
+  {
+    id: 'leader-boris-codebase-qa-onboard',
+    title: 'Boris Cherny Read-Only Codebase Q&A Onboarding',
+    sourceId: 'thought-leaders',
+    author: 'Boris Cherny',
+    authorHandle: '@bcherny',
+    category: 'plan-spec',
+    difficulty: 'starter',
+    bestModels: ['Claude Sonnet 4.6', 'Gemini Helium', 'Claude Opus 4.6'],
+    summary: 'Uses Claude Code first as a fast, zero-edit analyst to map how a feature works, recent git activity, and real call chains before modifying anything.',
+    whenToUse: 'Joining an unfamiliar repo, revisiting old code, or checking how a subsystem is wired before designing a change.',
+    avoidWhen: 'You already know the exact lines and just need a small edit.',
+    prompt: `Answer **{{question_or_area}}** strictly in **read-only Q&A mode** (zero file edits).
+
+Ground every claim directly in the repository:
+1. Trace the exact entry point, call chain, and state/data flow with \`file:line\` citations.
+2. Flag recent relevant changes from git history (if available) and any surprising gotchas or implicit coupling.
+3. Explicitly note anything unverified or absent rather than guessing.
+
+Keep the answer tight and scannable so I can decide whether to plan a change next.`,
+    variables: [
+      { name: 'question_or_area', label: 'Question or subsystem to inspect', placeholder: 'How is PaymentClient instantiated, retried, and mocked in tests?' },
+    ],
+    anatomy: [
+      { label: 'Zero-edit safety', explanation: 'Prevents premature edits while you are still building mental models.' },
+      { label: 'Line-cited facts', explanation: 'Forces actual source reading instead of confident memory guesses.' },
+    ],
+    tags: ['boris', 'onboarding', 'qa', 'codebase', 'read-only'],
+    originNote: 'Adapted from Boris Cherny recommendation to start with read-only codebase Q&A before writing edits.',
+    sourceUrl: 'https://www.lennysnewsletter.com/p/head-of-claude-code-what-happens',
+    version: '1.0',
+    origin: 'builtin',
+  },
+  {
+    id: 'leader-boris-scheduled-maintenance',
+    title: 'Boris Cherny Recurring Maintenance Routine (/schedule)',
+    sourceId: 'thought-leaders',
+    author: 'Boris Cherny',
+    authorHandle: '@bcherny',
+    category: 'refactor-clean',
+    difficulty: 'intermediate',
+    bestModels: ['Claude Opus 4.6', 'Claude Sonnet 4.6', 'Gemini Neon'],
+    summary: 'Turns recurring repo hygiene — dead code, flake hunting, doc drift, or bundle bloat — into a small, safe scheduled routine.',
+    whenToUse: 'Automating periodic codebase upkeep via /schedule or cloud routines instead of letting small debt pile up.',
+    avoidWhen: 'Unverified experimental branches with no passing baseline test suite.',
+    prompt: `Design and run a safe recurring maintenance routine (**{{cadence}}**) focused on **{{maintenance_focus}}**.
+
+Guardrails for every automated run:
+1. Start from a clean baseline check (\`{{verify_cmd}}\`). If baseline is red, report only — do NOT mask failures.
+2. Pick at most 1–3 high-confidence, low-risk improvements with concrete evidence (unused exports, dead branches, stale doc links, or proven flake fixes).
+3. Keep each change strictly isolated and re-run \`{{verify_cmd}}\` fresh.
+4. Leave public behavior untouched; open/propose a crisp summary listing exact files changed, why each mattered, and anything skipped as risky.`,
+    variables: [
+      { name: 'maintenance_focus', label: 'Recurring hygiene target', placeholder: 'Dead code cleanup, stale docs, and bundle-size regressions' },
+      { name: 'cadence', label: 'Schedule cadence', placeholder: 'Weekly (Monday morning)' },
+      { name: 'verify_cmd', label: 'Baseline & post-check command', placeholder: 'npm test' },
+    ],
+    anatomy: [
+      { label: 'Clean-baseline gate', explanation: 'Stops scheduled bots from compounding on top of an already-broken build.' },
+      { label: 'Bounded small batches', explanation: 'Caps edits to 1–3 provably safe wins per cycle so review stays effortless.' },
+    ],
+    tags: ['boris', 'schedule', 'maintenance', 'hygiene', 'automation'],
+    originNote: 'Inspired by Boris Cherny 2026 X tips on putting dead-code cleanup, fuzzing, and doc upkeep on recurring routines.',
+    sourceUrl: 'https://x.com/bcherny',
+    version: '1.0',
+    origin: 'builtin',
+  },
+  {
+    id: 'leader-boris-parallel-worktree-delegation',
+    title: 'Boris Cherny Parallel Worktree / Project Delegation',
+    sourceId: 'thought-leaders',
+    author: 'Boris Cherny',
+    authorHandle: '@bcherny',
+    category: 'build-code',
+    difficulty: 'advanced',
+    bestModels: ['Claude Opus 4.6', 'Gemini Neon', 'GPT-6.3-Astra'],
+    summary: 'Splits 3–5 independent tasks cleanly across isolated git worktrees or cloud sessions so you review outcomes rather than waiting on one thread.',
+    whenToUse: 'You have multiple unrelated features, bugs, or reviews ready to progress simultaneously without file contention.',
+    avoidWhen: 'Tasks share heavy edits to the same core file or still need sequential spec discovery.',
+    prompt: `Partition **{{task_list}}** across **{{worktree_count}}** isolated parallel sessions/worktrees so every track moves independently without waiting on the others.
+
+For each session, emit a ready-to-paste self-contained brief containing:
+1. **Branch / worktree scope**: Exact files owned and files strictly off-limits.
+2. **Outcome & effort**: Plain coworker-style goal + expected depth.
+3. **Self-verification**: Must pass \`{{verify_cmd}}\` fresh before reporting back.
+4. **Escalation trigger**: Notify me only when blocked, ambiguous on architecture, or ready for diff review.
+
+End with a merge order table noting any shared interface or contract to double-check during integration.`,
+    variables: [
+      { name: 'task_list', label: 'Tasks to parallelize', placeholder: '1) Fix export timeout; 2) Add dark-mode token test; 3) Update API docs; 4) Profile search indexer' },
+      { name: 'worktree_count', label: 'Number of parallel tracks', placeholder: '4' },
+      { name: 'verify_cmd', label: 'Per-track verification command', placeholder: 'npm test' },
+    ],
+    anatomy: [
+      { label: 'Zero-contention isolation', explanation: 'Assigns distinct worktrees and file slices so parallel runs never collide.' },
+      { label: 'Self-contained briefs', explanation: 'Lets each parallel thread run autonomously and only ping when judgment is needed.' },
+      { label: 'Explicit merge order', explanation: 'Surfaces subtle cross-track contract checks before final integration.' },
+    ],
+    tags: ['boris', 'parallel', 'worktrees', 'cloud-projects', 'claude-code'],
+    originNote: 'Adapted from Boris Cherny workflow running 3–5 parallel git worktrees and cloud Claude Code project sessions.',
+    sourceUrl: 'https://x.com/bcherny',
+    version: '1.0',
+    origin: 'builtin',
+  },
 ];

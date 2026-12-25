@@ -5,7 +5,7 @@
   "id": "orc-spellbook",
   "name": "Spellbook",
   "version": "0.1.0",
-  "description": "552 curated prompts adapted from official docs and GitHub cookbooks/courses/skills (Anthropic, Claude Code official plugins, OpenAI, Codex), labeled reverse-engineered refs, Fabric, Superpowers, retrospectives, Addy Osmani, Matt Pocock & Shumer, Poteto, Li Jigang, Liu Xiaopai, and X syntheses (including Poteto delusional/100x prompts and Karpathy/Thariq/Tibo/Matt/Addy X shares), with live AI Tab ghost-text suggestions, semantic matching, pinned source links, and 1-click Copy or Push to Orca inputs.",
+  "description": "574 curated prompts adapted from official docs and GitHub cookbooks/courses/skills (Anthropic, Claude Code official plugins, OpenAI, Codex, Google Antigravity 2026), labeled reverse-engineered refs, Fabric, Superpowers, retrospectives, Addy Osmani, Matt Pocock & Shumer, Poteto, Boris Cherny, Li Jigang, Liu Xiaopai, and X syntheses, with live AI Tab ghost-text suggestions, semantic matching, pinned source links, and 1-click Copy or Push to Orca inputs.",
   "author": {
     "name": "JRBaggins",
     "url": "https://github.com/JRBaggins"
@@ -20,8 +20,8 @@
   "screenshots": [
     {
       "path": "assets/screenshot-light.webp",
-      "alt": "Full-tab Spellbook Library in light mode displaying the 552-prompt catalog, colored source dots, and docked inspector with variable slots",
-      "caption": "552-prompt Library with source dots and docked variable inspector (Light)"
+      "alt": "Full-tab Spellbook Library in light mode displaying the curated prompt catalog, colored source dots, and docked inspector with variable slots",
+      "caption": "Curated prompt Library with source dots and docked variable inspector (Light)"
     },
     {
       "path": "assets/screenshot-dark.webp",

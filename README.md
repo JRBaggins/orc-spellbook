@@ -16,7 +16,7 @@ When you work with AI coding agents like **Claude Code** or **Codex**, the quali
 
 **Spellbook** puts both a reference shelf and a writing desk right inside Orca:
 
-- **552 curated prompts you can actually learn from** — gathered from 14 trusted sources (Anthropic, OpenAI, Codex, Claude Code internals, Fabric, Superpowers, Addy Osmani, Matt Pocock & Shumer, Poteto, Karpathy, Thariq, Tibo, Li Jigang, Liu Xiaopai, and X syntheses) with full English and Simplified Chinese parity, **When to Use / Avoid When / Why It Works** notes, and direct links back to every original source.
+- **574 curated prompts you can actually learn from** — gathered from 15 trusted sources (Anthropic, OpenAI, Codex, Google Antigravity 2026, Claude Code internals, Fabric, Superpowers, Addy Osmani, Matt Pocock & Shumer, Poteto, Karpathy, Thariq, Tibo, Boris Cherny, Li Jigang, Liu Xiaopai, and X syntheses) with full English and Simplified Chinese parity, **When to Use / Avoid When / Why It Works** notes, and direct links back to every original source.
 - **Inline `Tab` ghost-text while you type** — start with one plain sentence, see a live 6-dimension quality meter (`Goal`, `Context`, `Constraints`, `Verify`, `Structure`, `Align`), press `Tab` to accept calm inline completions, and cycle between 3 variants (`Alt+]`).
 - **Instant 6-style rewrite & semantic matching** — preview your draft rewritten as `Claude XML`, `OpenAI Structured`, `Karpathy Surgical`, `Poteto Evidence`, `Matt Grill-Me`, or `Li Jigang Lisp` (with Clean and Diff views), while matching library patterns appear automatically on the side.
 - **1-click Copy, Push to Input, or Launch Agent** — send rendered prompts straight into your waiting Claude Code, Codex CLI, or shell terminal (with safe sanitization so multi-line text never triggers accidental commands), or auto-copy cleanly when working in native chat.
@@ -121,7 +121,7 @@ When you work with AI coding agents like **Claude Code** or **Codex**, the quali
 
 Spellbook runs **locally inside Orca** in 4 straightforward steps:
 
-1. **Everything ships offline**: All 552 English + Simplified Chinese prompts live right inside the plugin as clean, structured modules — searching, learning, and copying work instantly with zero internet connection.
+1. **Everything ships offline**: All 574 English + Simplified Chinese prompts live right inside the plugin as clean, structured modules — searching, learning, and copying work instantly with zero internet connection.
 2. **Instant local coaching**: As you type, a lightweight script checks your draft against 6 practical prompt essentials (`Goal`, `Context`, `Constraints`, `Verify`, `Structure`, `Align`), ranks matching library patterns using keyword + concept scoring, and builds a clean rewrite plus line-by-line Diff.
 3. **Optional local AI boost (strictly opt-in)**: Only if you explicitly switch `aiSuggestCli` or `aiPolishCli` from `off` to `claude` or `codex` in Orca Settings, Spellbook runs that local CLI in reduced-surface read-only mode (tools/hooks/MCP disabled, isolated input, no cross-provider fallback).
 4. **Safe delivery into your terminal**: Before inserting text, Spellbook strips dangerous control/escape sequences, flattens multi-line prompts on unconfirmed shells, verifies workspace/focus identity so nothing goes to the wrong tab, and only presses `Enter` when you explicitly click **Push & Submit**.
@@ -141,13 +141,13 @@ Spellbook runs **locally inside Orca** in 4 straightforward steps:
 
 ---
 
-## Curated Library Overview (552 Prompts · 14 Sources × 7 Scenarios)
+## Curated Library Overview (574 Prompts · 15 Sources × 7 Scenarios)
 
-**Sources (14 built-in + Custom):**
-`anthropic-docs` (22) · `anthropic-cookbook` (96) · `openai-docs` (28) · `openai-cookbook` (96) · `claude-code-internals` (32) · `addy-osmani` (27) · `matt` (32) · `poteto` (36) · `thought-leaders` (27) · `x-viral` (40) · `retro-reflection` (40) · `community-patterns` (44) · `li-jigang` (18) · `liu-xiaopai` (14) · `custom` (user-authored & imported packs)
+**Sources (15 built-in + Custom):**
+`anthropic-docs` (22) · `anthropic-cookbook` (96) · `openai-docs` (28) · `openai-cookbook` (96) · `antigravity-docs` (12) · `claude-code-internals` (32) · `addy-osmani` (27) · `matt` (32) · `poteto` (36) · `thought-leaders` (37) · `x-viral` (40) · `retro-reflection` (40) · `community-patterns` (44) · `li-jigang` (18) · `liu-xiaopai` (14) · `custom` (user-authored & imported packs)
 
 **Scenarios (7):**
-`plan-spec` (92) · `build-code` (65) · `debug-verify` (121) · `refactor-clean` (44) · `frontend-ui` (36) · `system-harness` (124) · `humanities-thinking` (70)
+`plan-spec` (99) · `build-code` (69) · `debug-verify` (124) · `refactor-clean` (48) · `frontend-ui` (37) · `system-harness` (127) · `humanities-thinking` (70)
 
 ## Privacy & Security Highlights
 

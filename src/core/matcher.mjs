@@ -30,6 +30,8 @@ const SYNONYM_GROUPS = [
   { concept: 'retro', terms: ['retro', 'retrospective', 'postmortem', 'debrief', 'reflection', 'mistakes', 'blindspots', 'grai', '复盘', '反思', '事后复盘', '周复盘', '月复盘', '项目复盘', '故障复盘', '总结', '盲区'] },
   { concept: 'cookbook', terms: ['cookbook', 'tutorial', 'course', 'eval', 'evals', 'grader', 'rubric', 'rag', 'embeddings', 'mcp', '教程', '评测', '评估', '打分'] },
   { concept: 'community-patterns', terms: ['fabric', 'superpowers', 'miessler', 'obra', 'brainstorming', 'wisdom', '模式库', '智慧提取'] },
+  { concept: 'antigravity', terms: ['antigravity', 'agy', 'gemini-neon', 'gemini-helium', 'orchestrator', 'boost', 'swarm', 'run-workflow', 'agents.md', 'gemini.md', 'learn', 'rules', '分层规则', '五模式', '动态工作流'] },
+  { concept: 'boris', terms: ['boris', 'cherny', 'bcherny', 'coworker', 'bitter-lesson', 'elegance', 'schedule', '同事流', '苦涩的教训', '删脚手架', '减法', '追求优雅', '验证大于提示词'] },
 ];
 
 const ASCII_TERM_TO_CONCEPTS = new Map();

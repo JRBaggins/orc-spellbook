@@ -2,7 +2,7 @@
 
 [English](ARCHITECTURE.md) · **简体中文** | [← 返回 README](../README.zh-CN.md)
 
-本文档详细介绍 `orc-spellbook` 如何组织 552 条双语提示词词库、在本地离线完成评分与结构化改写、通过双语 BM25 实现秒级语义匹配、安全清洗并推送文本到 Orca 终端，以及在严格的设置与进程边界内隔离可选的只读 AI CLI 调用。
+本文档详细介绍 `orc-spellbook` 如何组织 574 条双语提示词词库、在本地离线完成评分与结构化改写、通过双语 BM25 实现秒级语义匹配、安全清洗并推送文本到 Orca 终端，以及在严格的设置与进程边界内隔离可选的只读 AI CLI 调用。
 
 ---
 
@@ -57,7 +57,7 @@ flowchart TD
 | 核心（纯 ESM） | `src/core/templates.mjs` | 安全的 `{{variable}}` 占位符提取、默认值填充与模板渲染。 |
 | 核心（纯 ESM） | `src/core/terminal-paste.mjs` | 剥离 ANSI/OSC/CSI/C1 控制序列、阻止 bracketed paste 逃逸、未确认 Shell 拍平单行与 `4,096` 字符推送上限。 |
 | 数据层 | `src/data/schema.mjs` | 严格 Schema 校验、ID 归一化（`<= 96` 字符、保留 `pack--` 与内置 ID 命名空间）及各类体积/数量上限。 |
-| 数据层 | `src/data/catalog.mjs` / `catalog-i18n-zh.mjs` | 聚合 14 个英文与 14 个中文子模块，输出冻结且记忆化的 552 条双语记录（`CATALOG_VERSION = '2026.12.4'`）。 |
+| 数据层 | `src/data/catalog.mjs` / `catalog-i18n-zh.mjs` | 聚合 15 组英文与 15 组中文来源，输出冻结且记忆化的 574 条双语记录（`CATALOG_VERSION = '2026.12.5'`）。 |
 | 数据层 | `src/data/catalog/*.mjs` 与 `zh/*.mjs` | 各来源独立词库模块，附带固定 GitHub commit SHA 原文链接与出处标注。 |
 | 宿主机 I/O | `src/node/custom-pack-loader.mjs` | 加载本地 JSON 词包（`customPackPath`，最大 `2 MiB`），严格校验 Schema 并透传 `readFailed` 错误状态。 |
 | 宿主机 I/O | `src/node/ai-polish.mjs` | 严格按需执行的只读本地 `claude` / `codex` CLI 运行器，带最小环境变量白名单、隔离 `TMPDIR`、有界输出读取（`256 KiB`）与硬超时/中止清理。 |
@@ -68,10 +68,10 @@ flowchart TD
 
 ---
 
-## 2. 552 条双语词库、Schema 上限与崩溃安全迁移
+## 2. 574 条双语词库、Schema 上限与崩溃安全迁移
 
 ### 词库结构与边界限制
-- 内置词库共 **552 条**（含 `3` 条零变量开箱模板），覆盖 `14` 个来源分组与 `custom` 用户组，以及 `7` 大场景。
+- 内置词库共 **574 条**（含 `3` 条零变量开箱模板），覆盖 `15` 个来源分组与 `custom` 用户组，以及 `7` 大场景。
 - `getLocalizedCatalog()` 将 `src/data/catalog/zh/*.mjs` 叠加到英文基座上，冻结记录并做记忆化缓存。
 - `src/data/schema.mjs` 强制执行以下上限：
   - 单条提示词正文：`MAX_PROMPT_LENGTH = 24,000` 字符
@@ -164,10 +164,10 @@ flowchart TD
 - 零外部 CDN；铂金浅色（`#f4f4f6`）与炭灰深色（`#1a1a1e`）双主题色板在 `prefers-color-scheme: dark` 与显式 `data-theme="dark"` 下完全一致，对比度均达 WCAG AA `>= 4.5:1`。
 - 5 层 `#overlay-root` 叠加栈（`drawer`、`pack`、`editor`、`palette`、`confirm`），支持背景 `inert`、`body.overlay-open` 锁滚动、焦点圈定、仅关顶层 `Esc` 与关闭后恢复焦点。
 - `.ghost-backdrop` 与 `.ghost-input` 共享完全一致的字体、内边距、行高和 `scrollbar-gutter: stable`，确保灰字补全像素级对齐并完整保护中文输入法选词过程。
-- 词库默认按每批 `60` 条渐进渲染，552+ 条数据滑动流畅无卡顿。
+- 词库默认按每批 `60` 条渐进渲染，574+ 条数据滑动流畅无卡顿。
 
 ### 自动化验证（`npm test` — 81 个隔离单测）
-- `tests/catalog-schema.test.mjs` — 552 条 Schema、ID 去重、推送长度上限、固定来源链接、变量对齐、英文模块规则与中文覆盖率。
+- `tests/catalog-schema.test.mjs` — 574 条 Schema、ID 去重、推送长度上限、固定来源链接、变量对齐、英文模块规则与中文覆盖率。
 - `tests/optimizer-and-matcher.test.mjs` — 24k 字符性能、人文 Lisp 分类、中文写作/工程边界回归、连续 `Tab` 收敛、Myers Diff 往返与 BM25 相关性。
 - `tests/view-helpers.test.mjs` — XSS 转义、灰字状态机、中英 i18n 键对齐、WCAG AA 对比度检查、ARIA 属性与 `view/app.js` 纯英文校验。
 - `tests/controller-regressions.test.mjs` — 基于 `tests/helpers/mini-dom.mjs` 的零依赖控制器测试：弹窗焦点、分页恢复、词包漂移、原生聊天兜底、设置同步与 AI pending 切换。

@@ -2,7 +2,7 @@
 
 **English** · [简体中文](ARCHITECTURE.zh-CN.md) | [← Back to README](../README.md)
 
-This document explains how `orc-spellbook` organizes its 552-prompt bilingual catalog, scores and rewrites drafts offline, searches semantically with bilingual BM25, pushes sanitized prompts safely into Orca terminals, and isolates optional read-only AI CLI invocations under strict settings and IPC boundaries.
+This document explains how `orc-spellbook` organizes its 574-prompt bilingual catalog, scores and rewrites drafts offline, searches semantically with bilingual BM25, pushes sanitized prompts safely into Orca terminals, and isolates optional read-only AI CLI invocations under strict settings and IPC boundaries.
 
 ---
 
@@ -57,7 +57,7 @@ flowchart TD
 | Core (pure ESM) | `src/core/templates.mjs` | Safe `{{variable}}` placeholder extraction, default filling, and rendered-prompt assembly. |
 | Core (pure ESM) | `src/core/terminal-paste.mjs` | Control/ANSI/OSC/CSI/C1 sanitization, bracketed-paste breakout prevention, unconfirmed-shell flattening, and `4,096`-char terminal payload cap. |
 | Data | `src/data/schema.mjs` | Strict schema validation, ID normalization (`<= 96` chars, `pack--` & built-in collision guards), and storage/import caps. |
-| Data | `src/data/catalog.mjs` / `catalog-i18n-zh.mjs` | Aggregates 14 EN + 14 ZH modular catalogs into 552 frozen, memoized bilingual records (`CATALOG_VERSION = '2026.12.4'`). |
+| Data | `src/data/catalog.mjs` / `catalog-i18n-zh.mjs` | Aggregates 15 EN + 15 ZH source groups into 574 frozen, memoized bilingual records (`CATALOG_VERSION = '2026.12.5'`). |
 | Data | `src/data/catalog/*.mjs` & `zh/*.mjs` | Individual curated prompt modules with pinned upstream GitHub commit SHAs and attribution links. |
 | Host I/O | `src/node/custom-pack-loader.mjs` | Reads optional local JSON prompt packs (`customPackPath`, up to `2 MiB`) with schema validation and explicit `readFailed` propagation. |
 | Host I/O | `src/node/ai-polish.mjs` | Runs strictly opt-in, read-only local `claude` or `codex` CLI subprocesses with minimal env allowlists, isolated `TMPDIR`, bounded stdout/file reads (`256 KiB`), and hard abort/timeout cleanup. |
@@ -68,10 +68,10 @@ flowchart TD
 
 ---
 
-## 2. 552-Prompt Bilingual Catalog, Schema & Crash-Safe Migration
+## 2. 574-Prompt Bilingual Catalog, Schema & Crash-Safe Migration
 
 ### Catalog Structure & Limits
-- Built-in prompts (`552` total; `3` zero-variable templates) live across `14` source groups (`anthropic-docs`, `anthropic-cookbook`, `openai-docs`, `openai-cookbook`, `claude-code-internals`, `addy-osmani`, `matt`, `poteto`, `thought-leaders`, `x-viral`, `retro-reflection`, `community-patterns`, `li-jigang`, `liu-xiaopai`) plus `custom`, mapped across `7` scenarios (`plan-spec`, `build-code`, `debug-verify`, `refactor-clean`, `frontend-ui`, `system-harness`, `humanities-thinking`).
+- Built-in prompts (`574` total; `3` zero-variable templates) live across `15` source groups (`anthropic-docs`, `anthropic-cookbook`, `openai-docs`, `openai-cookbook`, `antigravity-docs`, `claude-code-internals`, `addy-osmani`, `matt`, `poteto`, `thought-leaders`, `x-viral`, `retro-reflection`, `community-patterns`, `li-jigang`, `liu-xiaopai`) plus `custom`, mapped across `7` scenarios (`plan-spec`, `build-code`, `debug-verify`, `refactor-clean`, `frontend-ui`, `system-harness`, `humanities-thinking`).
 - `getLocalizedCatalog()` overlays Simplified Chinese metadata from `src/data/catalog/zh/*.mjs` onto the English base, freezes records, and memoizes results.
 - Schema invariants enforced by `src/data/schema.mjs`:
   - `MAX_PROMPT_LENGTH = 24_000` characters per prompt body
@@ -164,10 +164,10 @@ Every draft is scored `0–100` across 6 weighted dimensions:
 - Zero external CDN dependencies; platinum light (`#f4f4f6`) and charcoal dark (`#1a1a1e`) Magpie-inspired tokens verified at WCAG AA `>= 4.5:1` across media-dark and explicit `data-theme="dark"` modes.
 - 5-layer `#overlay-root` stack (`drawer`, `pack`, `editor`, `palette`, `confirm`) with `inert` background isolation, `body.overlay-open` scroll lock, focus traps, topmost-only `Escape`, and focus restoration.
 - Identical font, padding, line-height, and `scrollbar-gutter: stable` metrics shared between `.ghost-backdrop` and `.ghost-input` guarantee pixel-accurate inline Tab completions, with full IME composition guards.
-- Progressive 60-item library rendering keeps scrolling instant across all 552 prompts + custom/pack entries.
+- Progressive 60-item library rendering keeps scrolling instant across all 574 prompts + custom/pack entries.
 
 ### Automated Verification (`npm test` — 81 Hermetic Tests)
-- `tests/catalog-schema.test.mjs` — 552-prompt schema, ID dedupe, push cap, pinned URLs, variable parity, EN-only module rule, and zh-CN localization coverage.
+- `tests/catalog-schema.test.mjs` — 574-prompt schema, ID dedupe, push cap, pinned URLs, variable parity, EN-only module rule, and zh-CN localization coverage.
 - `tests/optimizer-and-matcher.test.mjs` — 6-dimension scoring speed on 24k inputs, Lisp humanities classification, Chinese writing vs engineering boundary fixtures, Tab convergence, Myers diff round-trips, and BM25 search relevance.
 - `tests/view-helpers.test.mjs` — XSS escaping, ghost-editor state machine, EN/zh-CN i18n parity, WCAG AA contrast audit, ARIA coverage, and English-only `view/app.js` check.
 - `tests/controller-regressions.test.mjs` — Zero-dependency DOM controller tests (`tests/helpers/mini-dom.mjs`) covering overlays, pagination, pack drift, palette focus, native-chat fallback, settings sync, and AI pending transitions.

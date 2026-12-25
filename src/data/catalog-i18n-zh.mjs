@@ -8,6 +8,7 @@ import { OPENAI_DOCS_ZH } from './catalog/zh/openai-docs.mjs';
 import { OPENAI_COOKBOOK_GUIDES_ZH } from './catalog/zh/openai-cookbook-guides.mjs';
 import { OPENAI_COOKBOOK_AGENTS_EVALS_ZH } from './catalog/zh/openai-cookbook-agents-evals.mjs';
 import { OPENAI_SKILLS_ZH } from './catalog/zh/openai-skills.mjs';
+import { ANTIGRAVITY_DOCS_ZH } from './catalog/zh/antigravity-docs.mjs';
 import { CLAUDE_CODE_INTERNALS_ZH } from './catalog/zh/claude-code-internals.mjs';
 import { ADDY_OSMANI_ZH } from './catalog/zh/addy-osmani.mjs';
 import { MATT_ZH } from './catalog/zh/matt.mjs';
@@ -80,6 +81,11 @@ export const ZH_CATALOG = {
       shortLabel: 'OpenAI 指南',
       description: '改编自 openai/openai-cookbook（GPT-5/4.1/o 系列、Evals、Agents SDK、Codex）与 openai/skills。',
     },
+    'antigravity-docs': {
+      label: 'Antigravity 2026 官方指南',
+      shortLabel: 'Antigravity',
+      description: 'Google Antigravity 2026 官方提示词结构、分层规则、验证防线与五模式协作指南。',
+    },
     'claude-code-internals': {
       label: 'CC 源码与 Claude Design',
       shortLabel: 'CC 源码',
@@ -101,9 +107,9 @@ export const ZH_CATALOG = {
       description: 'Lauren Tan 在 pstack 与 poteto/noodle 中的极简证据流与核心原则。',
     },
     'thought-leaders': {
-      label: 'Tibo · Karpathy · Thariq',
+      label: 'Tibo · Karpathy · Thariq · Boris',
       shortLabel: '大神合集',
-      description: 'Tibo Sottiaux、Andrej Karpathy 与 Thariq Shihipar 的代表性工作流。',
+      description: 'Tibo Sottiaux、Andrej Karpathy、Thariq Shihipar 与 Boris Cherny（Claude Code 负责人）的代表性工作流。',
     },
     'x-viral': {
       label: 'X 社区高赞实践',
@@ -145,6 +151,7 @@ export const ZH_CATALOG = {
     ...OPENAI_COOKBOOK_GUIDES_ZH,
     ...OPENAI_COOKBOOK_AGENTS_EVALS_ZH,
     ...OPENAI_SKILLS_ZH,
+    ...ANTIGRAVITY_DOCS_ZH,
     ...CLAUDE_CODE_INTERNALS_ZH,
     ...ADDY_OSMANI_ZH,
     ...MATT_ZH,

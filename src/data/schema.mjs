@@ -22,6 +22,7 @@ export const SOURCE_IDS = [
   'anthropic-cookbook',
   'openai-docs',
   'openai-cookbook',
+  'antigravity-docs',
   'claude-code-internals',
   'addy-osmani',
   'matt',

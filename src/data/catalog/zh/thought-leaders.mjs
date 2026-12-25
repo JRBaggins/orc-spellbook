@@ -783,4 +783,256 @@ export const THOUGHT_LEADERS_ZH = {
     originNote: '提炼自 Tibo Sottiaux (@thsottiaux) 在 X 关于 Codex 速度与提示词缓存优化的分享。',
     tags: ['Tibo', 'Codex', '提示词缓存', '延迟优化', 'X爆款'],
   },
+  // Boris Cherny (Head of Claude Code) — 2026 Interviews & Playbooks (+10)
+  'leader-boris-coworker-3-rules': {
+    title: 'Boris Cherny「像和同事说话」3 要素极简委托',
+    summary: '抛弃繁琐脚手架，像给资深同事交任务一样只说清 3 件事：要什么结果、花多少思考深度、怎么自证做对。',
+    whenToUse: '用强模型做日常开发或修复时，避免保姆式分步微操反而束缚模型发挥。',
+    avoidWhen: '确实还需要严格 few-shot 模板的早期小参数模型。',
+    prompt: `把这当成给资深同事的一份简洁委托，自己选择最干净优雅的实现路径：
+
+1. **目标（只说要什么，不说怎么做）**：{{outcome}}
+2. **思考深度（Effort）**：{{effort_level}}
+3. **自证方式**：完成后实际运行 \`{{verify_cmd}}\`，遇到报错自行修通直到全绿。
+
+收尾用简短要点汇报改了什么以及新鲜的验证输出。`,
+    variables: [
+      { name: 'outcome', label: '期望达成的最终结果', placeholder: '让 CSV 导出改为流式输出，不再把整个文件缓冲在内存里' },
+      { name: 'effort_level', label: '思考深度与仔细程度', placeholder: '高投入——重点检查边界条件、背压与取消逻辑' },
+      { name: 'verify_cmd', label: '自证验证命令', placeholder: 'npm test' },
+    ],
+    anatomy: [
+      { label: '重结果不重步骤', explanation: '信任强模型的架构品味，不强塞死板执行步骤。' },
+      { label: '显式 Effort 拨盘', explanation: '按任务重要性主动校准思考深度与 Token 投入。' },
+      { label: '自带闭环校验', explanation: '用可运行命令核验结果，而不是盲信第一版输出。' },
+    ],
+    originNote: '提炼自 Claude Code 负责人 Boris Cherny 2026 访谈中的“像同事一样对话”三要素原则。',
+    tags: ['Boris', '同事流', '极简提示词', 'ClaudeCode', '自证'],
+  },
+  'leader-boris-bitter-lesson-prune': {
+    title: 'Boris Cherny「苦涩的教训」Prompt 与 CLAUDE.md 瘦身',
+    summary: '模型升级后主动做减法，审计并砍掉过时的保姆式提示词脚手架（灵感源自删掉约 80% 旧系统提示词）。',
+    whenToUse: '刚切换到更强一代模型，或发现 CLAUDE.md / AGENTS.md 已经膨胀超过 100 行时。',
+    avoidWhen: '合规、安全或监管硬性条款（不论模型多强都必须明文保留）。',
+    prompt: `对 **{{prompt_file}}** 应用 **“苦涩的教训（The Bitter Lesson）”** 做减法——假设新一代强模型已经具备扎实的通用工程常识。
+
+目标体量：**压到 {{line_budget}} 行以内**（先不要改业务源码）。
+
+逐行分类审计：
+1. **删除（过时脚手架）**：泛泛的提醒、防御性废话、保姆式分步教学，或新模型本身已做得很好的规则。
+2. **保留（血泪护栏）**：仓库专属命令、反直觉的架构不变量，以及确实反复踩过的真坑。
+3. **移出（放错层级）**：适合挪到按需 Skill 的长流程，或更该交由 Lint/CI 钩子硬拦截的红线。
+
+输出精简版草稿、删除条数与单行理由，以及一套验证删完不回归的测试清单。`,
+    variables: [
+      { name: 'prompt_file', label: '待瘦身的提示词或规则文件', placeholder: 'CLAUDE.md（或 AGENTS.md）' },
+      { name: 'line_budget', label: '目标行数上限', placeholder: '80' },
+    ],
+    anatomy: [
+      { label: '做减法而非堆叠', explanation: '呼应 Anthropic 随模型变强砍掉约 80% 旧系统提示词的做法。' },
+      { label: '用回归测试验证删除', explanation: '科学确认被删规则确实多余，而不是盲目乱删。' },
+      { label: '硬边界下沉 CI', explanation: '把关键约束从靠注意力记变成确定性工具拦截。' },
+    ],
+    originNote: '受 Boris Cherny 在 Lex Fridman #507 与 YC Lightcone 访谈中分享“删除 80% 提示词脚手架”启发。',
+    tags: ['Boris', '苦涩的教训', '减法瘦身', 'CLAUDE.md', '脚手架'],
+  },
+  'leader-boris-verification-beats-prompting': {
+    title: 'Boris Cherny「验证大于提示词」自检基建',
+    summary: '把精力从雕琢话术转向搭好一条可一键重跑的端到端自检命令，让 Agent 自己循环验到真正做对。',
+    whenToUse: '项目缺少可靠自动检查，导致每轮都得靠人肉盯 Diff 当测试员时。',
+    avoidWhen: '仓库已经拥有覆盖该行为的快速端到端检查。',
+    prompt: `在修改 **{{app_or_feature}}** 的业务逻辑前，先搭好一套**可一键复跑的端到端自检闭环**，让后续所有 Agent 会话都能自己验证结果。
+
+必须覆盖的真实行为：
+{{checks_needed}}
+
+要求：
+1. 封装为单条确定性命令（足够快，改完就能跑）。
+2. 验证真实可观测结果（HTTP 响应、CLI 退出码、渲染后 UI/DOM 状态或数据不变量），拒绝毫无意义的纯 Mock 自嗨。
+3. 失败时明确打印预期值与实际值，便于 Agent 快速定位修根因。
+4. 现在实际跑一遍证明可用，并总结该如何在 \`CLAUDE.md\` 或 \`verify\` 技能里复用它。`,
+    variables: [
+      { name: 'app_or_feature', label: '需要自检的应用或模块', placeholder: '本地计费 API 与 Webhook 处理器' },
+      { name: 'checks_needed', label: '必须验证的真实行为', placeholder: '签名校验失败拦截、重复投递幂等处理与正常 200 JSON 响应' },
+    ],
+    anatomy: [
+      { label: '基建收益碾压话术', explanation: '一条靠谱的验证命令，杠杆远大于写三页长提示词。' },
+      { label: '拒绝假测试', explanation: '确保验的是真实链路行为而非空转 Mock。' },
+      { label: '持续复用资产', explanation: '搭一次，后续每个会话与子代理都能持续受益。' },
+    ],
+    originNote: '提炼自 Boris Cherny 多次强调的最高杠杆心法——给 Claude 验证自身工作的手段。',
+    tags: ['Boris', '验证大于提示词', '自检闭环', 'Harness', 'ClaudeCode'],
+  },
+  'leader-boris-long-horizon-intent': {
+    title: 'Boris Cherny 长视野高层次意图委托',
+    summary: '从“修这一个测试”升级为“让整个代码库保持健康”，基于真实日志与明确升级红线做系统性委托。',
+    whenToUse: 'CI 与测试基建成熟，想让 Agent 成批根治偶发故障、技术债或稳定性短板时。',
+    avoidWhen: '尚无测试护栏、质量标准模糊的早期探索原型。',
+    prompt: `站在**系统级所有权**视角推进，而不是头痛医头修单个表象。
+
+- **长视野目标**：{{health_goal}}
+- **一手数据来源**：{{data_source}}
+- **何时打断我**：{{escalation_rule}}
+
+务必彻底：追查系统性根因（严禁靠 skip 测试、放宽超时或盲目重试遮羞），每次修复保持小步并跑新鲜测试验证；最终按“已根治的根因类别 + 主动延后事项”输出简洁汇总。`,
+    variables: [
+      { name: 'health_goal', label: '高层次系统目标', placeholder: '根治并清零 CI 测试套件里反复出现的偶发失败' },
+      { name: 'data_source', label: '权威信号与数据源', placeholder: '最近 30 天 CI 失败日志与本地单测输出' },
+      { name: 'escalation_rule', label: '必须找人拍板的红线', placeholder: '仅在涉及架构调整、破坏性 API 变更或需删除测试时中断我' },
+    ],
+    anatomy: [
+      { label: '类问题视角', explanation: '一次消除一类系统隐患，而不是重复修补单个报错。' },
+      { label: '数据驱动排序', explanation: '锚定真实 CI 故障频率，不靠主观猜测挑活干。' },
+      { label: '清晰打断边界', explanation: '仅在真正需要人类判断的节点发起升级。' },
+    ],
+    originNote: '改编自 Boris Cherny 在 Lex Fridman #507 中提到的高层次长期目标委托示例。',
+    tags: ['Boris', '长视野', '意图委托', '系统健康', 'ClaudeCode'],
+  },
+  'leader-boris-plan-then-auto-accept': {
+    title: 'Boris Cherny 先 Plan 模式对齐、再一镜到底执行',
+    summary: '先在只读 Plan 模式里彻底打磨方案，锁死后再切换到自动执行一口气干净落地。',
+    whenToUse: '3 步以上的非微小功能或重构，提前对齐一次能省下好几轮返工时。',
+    avoidWhen: '改一个错别字或配色值的微小操作。',
+    prompt: `围绕 **{{task}}** 先进入只读 **Plan 模式**（**在批准前不要修改任何文件**）。
+
+阶段一（对齐）：
+- 先追踪相关文件与依赖链。
+- 给出清晰的分步计划：精确改动文件、关键风险与取舍，以及验收命令（\`{{verify_cmd}}\`）。
+- 停下来等我审核修订，直到方案彻底锁死。
+
+阶段二（一镜到底执行——仅在我批准后）：
+- 沿已锁计划做干净局部修改，常规可逆步骤不要频繁停下来请示。
+- 运行 \`{{verify_cmd}}\` 并在发现问题时顺手修通，最后给出简明 Diff 摘要与验证输出。`,
+    variables: [
+      { name: 'task', label: '多步骤功能或重构任务', placeholder: '为审计日志接口与前端表格补齐游标分页' },
+      { name: 'verify_cmd', label: '验证命令', placeholder: 'npm test' },
+    ],
+    anatomy: [
+      { label: '两阶段硬隔离', explanation: '把廉价的思考投入放在计划阶段，避免事后拆解烂 Diff。' },
+      { label: '批完流畅执行', explanation: '一旦对齐即取消琐碎打扰，一口气高质量交付。' },
+    ],
+    originNote: '改编自 Boris Cherny 在 Lenny\'s Podcast 与 Pragmatic Engineer（2026）分享的双阶段工作流。',
+    tags: ['Boris', 'Plan模式', '一镜到底', '工作流', 'ClaudeCode'],
+  },
+  'leader-boris-claude-md-compound': {
+    title: 'Boris Cherny 纠错复利：把踩坑写回 CLAUDE.md',
+    summary: '每次纠正 Agent 犯的错，顺手提炼 1–2 行精准规则写回团队 CLAUDE.md，让整个团队的错误率持续下降。',
+    whenToUse: '刚修完一个 Agent 踩过的仓库暗坑，或在 PR 评审里发现它违反了隐性约定后。',
+    avoidWhen: '一次性手误或外部偶发网络波动，没有可泛化教训。',
+    prompt: `我们刚才抓到了一个真实错误：**{{mistake}}**。
+
+请更新 **{{rules_file}}**，确保以后不再重犯：
+1. 把教训浓缩为 **1–2 行可执行、可验证的规则**（优先写清正确做法以及精确命令/路径）。
+2. 先检查现有规则——能收紧或替换旧条目就不要追加重复段落。
+3. 严控篇幅，只记录仓库级常驻事实（不要写成事故流水账）。
+4. 先给出最小 Diff 让我确认。`,
+    variables: [
+      { name: 'mistake', label: '刚刚纠正的错误', placeholder: '直接拼了原生 UTC 日期字符串，没有复用 src/lib/time.ts 里的统一助手' },
+      { name: 'rules_file', label: '团队规则文件路径', placeholder: 'CLAUDE.md' },
+    ],
+    anatomy: [
+      { label: '复利降错循环', explanation: '一次纠错永久惠及后续所有会话和团队成员。' },
+      { label: '防规则膨胀', explanation: '卡死 1–2 行精炼表达，避免规则文件滚成小作文。' },
+    ],
+    originNote: '改编自 Boris Cherny 与 Claude Code 团队“每次犯错就更新 CLAUDE.md”的实战习惯。',
+    tags: ['Boris', 'CLAUDE.md', '复利迭代', '纠错', '团队记忆'],
+  },
+  'leader-boris-demand-elegance': {
+    title: 'Boris Cherny「追求优雅」修后自检 Pass',
+    summary: '非平凡改动跑通后停下来反思一遍：有没有更干净简单的根因解法？兼顾避免过度抽象。',
+    whenToUse: '补丁虽然跑通了测试，但感觉多了别扭开关、嵌套条件或临时创可贴时。',
+    avoidWhen: '本身已经极其精炼 obvious 的 3 行小修补。',
+    prompt: `停下来用全新视角审视刚刚在 **{{change_scope}}** 中的改动：
+
+结合我们刚刚摸清的全部真相，**是否存在明显更干净、更简单、更优雅的实现方案？**
+- 如果当前补丁已经足够简洁克制，直接说明并结束——**严禁过度工程化**。
+- 如果里面藏着补丁式特判、重复分支或别扭标志位，请直接替换为干净的根因设计。
+- 重跑 \`{{verify_cmd}}\` 确认行为完全一致且零断言被削弱。
+
+简短对比改前/改后复杂度（删掉了多少行/分支）并附上验证输出。`,
+    variables: [
+      { name: 'change_scope', label: '刚写完的文件或 Diff 范围', placeholder: 'src/sync/ 下当前未提交改动' },
+      { name: 'verify_cmd', label: '验证命令', placeholder: 'npm test' },
+    ],
+    anatomy: [
+      { label: '反创可贴停顿', explanation: '趁上下文最清晰时主动把凑合补丁升级成好设计。' },
+      { label: '防过度抽象出口', explanation: '允许“已经够简单就不动”，拒绝为了炫技硬重构。' },
+    ],
+    originNote: '改编自 Boris Cherny CLAUDE.md 实战清单中广为流传的“Demand Elegance”原则。',
+    tags: ['Boris', '追求优雅', '重构自检', '简洁', 'ClaudeCode'],
+  },
+  'leader-boris-codebase-qa-onboard': {
+    title: 'Boris Cherny 只读代码库 Q&A 快速上手',
+    summary: '改代码前先让 Agent 以零编辑只读分析师身份理清调用链、近期 git 变更与暗坑，彻底看懂再动手。',
+    whenToUse: '接手陌生仓库、回看老模块，或在设计改动前想先摸清真实接线方式时。',
+    avoidWhen: '早已精确知道改动行号的小修补。',
+    prompt: `严格以**只读问答模式**回答 **{{question_or_area}}**（**零文件编辑**）。
+
+所有结论必须基于仓库真实代码：
+1. 追踪准确入口、调用链与数据/状态流，附精确 \`file:line\` 引用。
+2. 如有 git 历史可查，点出近期相关变更以及容易踩坑的隐性耦合。
+3. 没查到或无法确认的内容直说未知，绝不脑补。
+
+回答保持紧凑易扫读，方便我决定下一步要不要进入计划阶段。`,
+    variables: [
+      { name: 'question_or_area', label: '想搞懂的问题或模块', placeholder: 'PaymentClient 在哪里实例化、如何重试，以及单测里怎么 Mock 的？' },
+    ],
+    anatomy: [
+      { label: '零改动安全感', explanation: '建立心智模型期间绝不会手欠误改代码。' },
+      { label: '行号级证据链', explanation: '迫使模型真的去读源码，杜绝听起来像真的猜想。' },
+    ],
+    originNote: '改编自 Boris Cherny 推荐的“先用代码库 Q&A 建立理解，再进入修改”习惯。',
+    tags: ['Boris', '代码导读', '只读问答', '上手', 'ClaudeCode'],
+  },
+  'leader-boris-scheduled-maintenance': {
+    title: 'Boris Cherny 周期性维护例程（/schedule）',
+    summary: '把清死代码、抓偶发测试、减包体和修过期文档固化为低风险、可定时自动执行的维护例程。',
+    whenToUse: '希望用 /schedule 或云端例程定期清理小债，而不是攒到重构噩梦时。',
+    avoidWhen: '连基线测试都长期飘红的实验分支。',
+    prompt: `设计并执行一套安全的周期维护例程（频率：**{{cadence}}**），聚焦 **{{maintenance_focus}}**。
+
+每次自动运行必须遵守的护栏：
+1. 先跑基线验证（\`{{verify_cmd}}\`）；如果基线本身就是红的，只汇报问题，**不要顺手掩盖故障**。
+2. 每轮最多挑选 1–3 个高确定性、低风险的小改进，并附上具体证据（未用导出、死分支、失效文档链接或已复现的偶发修复）。
+3. 每项改动保持独立最小，并新鲜重跑 \`{{verify_cmd}}\`。
+4. 保持对外行为不变，最后给出简洁摘要：改了哪些文件、为何值得改以及跳过了哪些高风险项。`,
+    variables: [
+      { name: 'maintenance_focus', label: '周期维护主题', placeholder: '死代码清理、过期文档修复与包体膨胀巡检' },
+      { name: 'cadence', label: '执行频率', placeholder: '每周一次（周一上午）' },
+      { name: 'verify_cmd', label: '基线与复验命令', placeholder: 'npm test' },
+    ],
+    anatomy: [
+      { label: '基线健康前提', explanation: '防止定时任务在破构建上继续叠修改扩大灾难。' },
+      { label: '限额小步推进', explanation: '每轮控制在 1–3 个稳妥收益，人类评审零压力。' },
+    ],
+    originNote: '受 Boris Cherny 2026 X 分享“用定时例程自动化清死代码/Fuzz/维护文档”启发。',
+    tags: ['Boris', '/schedule', '周期维护', '自动化', '卫生巡检'],
+  },
+  'leader-boris-parallel-worktree-delegation': {
+    title: 'Boris Cherny 并行 Worktree / 项目多线程委托',
+    summary: '把 3–5 个彼此独立的任务拆到隔离 git worktree 或云端会话并行推进，让你专注审成果而非傻等单线程。',
+    whenToUse: '手头同时有多个互不冲突的功能、修 Bug 或调研任务可以并发推进时。',
+    avoidWhen: '高度耦合、都要大改同一个核心文件或需求还没聊清楚的任务。',
+    prompt: `将 **{{task_list}}** 拆分为 **{{worktree_count}}** 条彼此隔离的并行工作流/Worktree，让每条线独立推进互不等待。
+
+为每条线生成一份可直接复制发送的独立简报，必须包含：
+1. **分支/Worktree 边界**：明确负责的文件与严禁触碰的文件。
+2. **结果与投入**：同事风格的目标描述与预期思考深度。
+3. **自证验收**：汇报前必须新鲜跑通 \`{{verify_cmd}}\`。
+4. **升级时机**：仅在受阻、架构分歧或可评审时再通知我。
+
+最后附上一张合并顺序表，标出合流时需重点核对的共享接口或契约。`,
+    variables: [
+      { name: 'task_list', label: '待并行拆分的任务清单', placeholder: '1) 修导出超时；2) 补深色主题单测；3) 更新 API 文档；4) 排查搜索索引性能' },
+      { name: 'worktree_count', label: '并行线程/工作树数量', placeholder: '4' },
+      { name: 'verify_cmd', label: '单线验收命令', placeholder: 'npm test' },
+    ],
+    anatomy: [
+      { label: '无冲突物理隔离', explanation: '每条并行线独占 Worktree 与文件切片，绝不互相踩踏。' },
+      { label: '自给自足任务书', explanation: '让线程独立跑到底，只在真正需要拍板时叫人。' },
+      { label: '前置合并顺序', explanation: '合流前提前暴露跨线共享契约的核对点。' },
+    ],
+    originNote: '改编自 Boris Cherny 同时推进 3–5 个 git worktree 与云端 Claude Code 项目的并行工作流。',
+    tags: ['Boris', '并行工作树', 'Worktree', '多线程', 'ClaudeCode'],
+  },
 };

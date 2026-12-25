@@ -138,6 +138,8 @@ export const ZH_SAMPLES = {
   zhWriteServiceAutoSendEmail: '写一个服务自动发送邮件',
   zhWriteApiGenWeekly: '写一个接口生成周报',
   zhWriteCronDailyEmail: '写一个定时任务每天发送邮件',
+  queryAntigravityRulesZh: 'Antigravity 规则分层',
+  queryBorisCoworkerZh: 'Boris 删脚手架 同事',
   aiThinkingZh: 'AI 联想中',
   aiSuggestDraftZh: '帮我排查Go服务内存泄漏',
   aiSuggestLabelZh: '补充监控',

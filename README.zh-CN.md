@@ -16,7 +16,7 @@
 
 **Spellbook** 直接把「灵感书架」和「写作台」装进了 Orca：
 
-- **552 条双语精选提示词，即查即学**：收录 14 大来源（Anthropic 官方文档与 Cookbook、OpenAI 与 Codex 源码、Claude Code 内部机制、Fabric、Superpowers、Addy Osmani、Matt Pocock & Shumer、Poteto 土豆姐、Karpathy、Thariq、Tibo、李继刚、刘小排以及 X 社区精选），中英文完整对齐，每条都标清**适用场景 / 不适用场景 / 为什么有效**，并附带直达原文的链接。
+- **574 条双语精选提示词，即查即学**：收录 15 大来源（Anthropic 官方文档与 Cookbook、OpenAI 与 Codex 源码、Google Antigravity 2026 官方指南、Claude Code 内部机制、Fabric、Superpowers、Addy Osmani、Matt Pocock & Shumer、Poteto 土豆姐、Karpathy、Thariq、Tibo、Boris Cherny、李继刚、刘小排以及 X 社区精选），中英文完整对齐，每条都标清**适用场景 / 不适用场景 / 为什么有效**，并附带直达原文的链接。
 - **边写边给 `Tab` 灰字补全**：随手写一句大白话，顶部实时打出 6 维要素分（`目标`、`上下文`、`边界约束`、`验证证据`、`结构分隔`、`前置对齐`），按 `Tab` 即可采纳补全，按 `Alt+]` 还能在 3 种风格间切换。
 - **6 种大师风格一键改写 + 相关范式推荐**：自动生成 `Claude XML`、`OpenAI 结构化`、`Karpathy 外科手术`、`Poteto 证据流`、`Matt 访谈拷问`、`李继刚 Lisp` 六种改写版本（支持 **净版 / Diff** 对比），右侧同步匹配最相关的词库范式。
 - **一键复制、安全推送或启动新 Agent**：把填好变量的提示词直接推送到正在等待输入的 Claude Code / Codex / 终端输入框（自动清理危险控制字符，防止多行粘贴误触执行）；在原生聊天界面下也会自动复制，直接 `⌘V` 粘贴即可。
@@ -89,7 +89,7 @@
 
 整个插件就在 **你的电脑本地** 运行，核心只有 4 步：
 
-1. **内置离线词库**：全部 552 条中英文提示词都以结构化模块直接随插件打包，浏览、搜索、填变量、复制完全离线秒开，不需要连任何后端服务器。
+1. **内置离线词库**：全部 574 条中英文提示词都以结构化模块直接随插件打包，浏览、搜索、填变量、复制完全离线秒开，不需要连任何后端服务器。
 2. **本地即时评分与改写**：输入草稿时，纯前端/本地引擎立刻检查 6 项好提示词的常见要素（目标、上下文、约束、验证、结构、对齐），用中英文关键词 + 概念加权算法实时找出相关范式，并生成结构化改写与行级 Diff。
 3. **可选的本地只读 AI 增强**：只有当你在 Orca 设置里显式把 `aiSuggestCli` 或 `aiPolishCli` 改为 `claude` 或 `codex` 时，才会调用本机已安装的 CLI，并且会关闭工具、Hooks 与 MCP，把用户输入隔离成纯数据，不做跨厂商悄悄降级。
 4. **安全推送防误操作**：推送到终端前会清洗掉危险转义/控制字符、在未确认的普通 Shell 上把多行内容拍平成单行、核对工作区和窗口焦点避免发错标签页，并且只有你明确点击「推送并发送」才会附带回车。
@@ -109,13 +109,13 @@
 
 ---
 
-## 精选词库总览（552 条 · 14 大来源 × 7 大场景）
+## 精选词库总览（574 条 · 15 大来源 × 7 大场景）
 
-**来源（14 个内置 + 自定义）：**
-`anthropic-docs`（22）· `anthropic-cookbook`（96）· `openai-docs`（28）· `openai-cookbook`（96）· `claude-code-internals`（32）· `addy-osmani`（27）· `matt`（32）· `poteto`（36）· `thought-leaders`（27）· `x-viral`（40）· `retro-reflection`（40）· `community-patterns`（44）· `li-jigang`（18）· `liu-xiaopai`（14）· `custom`（用户新建与导入词包）
+**来源（15 个内置 + 自定义）：**
+`anthropic-docs`（22）· `anthropic-cookbook`（96）· `openai-docs`（28）· `openai-cookbook`（96）· `antigravity-docs`（12）· `claude-code-internals`（32）· `addy-osmani`（27）· `matt`（32）· `poteto`（36）· `thought-leaders`（37）· `x-viral`（40）· `retro-reflection`（40）· `community-patterns`（44）· `li-jigang`（18）· `liu-xiaopai`（14）· `custom`（用户新建与导入词包）
 
 **场景（7 类）：**
-`plan-spec`（92）· `build-code`（65）· `debug-verify`（121）· `refactor-clean`（44）· `frontend-ui`（36）· `system-harness`（124）· `humanities-thinking`（70）
+`plan-spec`（99）· `build-code`（69）· `debug-verify`（124）· `refactor-clean`（48）· `frontend-ui`（37）· `system-harness`（127）· `humanities-thinking`（70）
 
 ## 隐私与安全亮点
 

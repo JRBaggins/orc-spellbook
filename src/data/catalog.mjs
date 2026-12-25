@@ -1,4 +1,4 @@
-// Curated Spellbook built-in catalog (552 curated prompts: official docs, pinned repositories, labeled reverse-engineered refs, and community syntheses across 14 source groups & 7 scenarios).
+// Curated Spellbook built-in catalog (574 curated prompts: official docs, pinned repositories, labeled reverse-engineered refs, and community syntheses across 15 source groups & 7 scenarios).
 // All identifiers, comments, and default copy remain English-only.
 // Simplified Chinese overlays live exclusively in ./catalog-i18n-zh.mjs and ./catalog/zh/*.mjs.
 import { ANTHROPIC_DOCS_PROMPTS } from './catalog/anthropic-docs.mjs';
@@ -9,6 +9,7 @@ import { OPENAI_DOCS_PROMPTS } from './catalog/openai-docs.mjs';
 import { OPENAI_COOKBOOK_GUIDES_PROMPTS } from './catalog/openai-cookbook-guides.mjs';
 import { OPENAI_COOKBOOK_AGENTS_EVALS_PROMPTS } from './catalog/openai-cookbook-agents-evals.mjs';
 import { OPENAI_SKILLS_PROMPTS } from './catalog/openai-skills.mjs';
+import { ANTIGRAVITY_DOCS_PROMPTS } from './catalog/antigravity-docs.mjs';
 import { CLAUDE_CODE_INTERNALS_PROMPTS } from './catalog/claude-code-internals.mjs';
 import { ADDY_OSMANI_PROMPTS } from './catalog/addy-osmani.mjs';
 import { MATT_PROMPTS } from './catalog/matt.mjs';
@@ -23,8 +24,8 @@ import { LI_JIGANG_PROMPTS } from './catalog/li-jigang.mjs';
 import { LIU_XIAOPAI_PROMPTS } from './catalog/liu-xiaopai.mjs';
 import { ZH_CATALOG } from './catalog-i18n-zh.mjs';
 
-export const CATALOG_VERSION = '2026.12.4';
-export const CATALOG_UPDATED_AT = '2026-12-23';
+export const CATALOG_VERSION = '2026.12.5';
+export const CATALOG_UPDATED_AT = '2026-12-25';
 
 export const CATEGORIES = [
   {
@@ -97,6 +98,12 @@ export const SOURCES = [
     description: 'Adaptations from openai/openai-cookbook (GPT-5/4.1/o-series, evals, Agents SDK, Codex workflows) and openai/skills.',
   },
   {
+    id: 'antigravity-docs',
+    label: 'Google Antigravity Docs',
+    shortLabel: 'Antigravity',
+    description: 'Official Google Antigravity 2026 prompting, rules, verification, and multi-agent pattern guides.',
+  },
+  {
     id: 'claude-code-internals',
     label: 'CC Internals & Claude Design',
     shortLabel: 'CC Internals',
@@ -122,9 +129,9 @@ export const SOURCES = [
   },
   {
     id: 'thought-leaders',
-    label: 'Tibo · Karpathy · Thariq',
+    label: 'Tibo · Karpathy · Thariq · Boris',
     shortLabel: 'Leaders',
-    description: 'Playbooks from Tibo Sottiaux, Andrej Karpathy, and Thariq Shihipar.',
+    description: 'Playbooks from Tibo Sottiaux, Andrej Karpathy, Thariq Shihipar, and Boris Cherny (Head of Claude Code).',
   },
   {
     id: 'x-viral',
@@ -173,6 +180,7 @@ export const BUILTIN_PROMPTS = [
   ...OPENAI_COOKBOOK_GUIDES_PROMPTS,
   ...OPENAI_COOKBOOK_AGENTS_EVALS_PROMPTS,
   ...OPENAI_SKILLS_PROMPTS,
+  ...ANTIGRAVITY_DOCS_PROMPTS,
   ...CLAUDE_CODE_INTERNALS_PROMPTS,
   ...ADDY_OSMANI_PROMPTS,
   ...MATT_PROMPTS,

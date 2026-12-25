@@ -16,6 +16,7 @@ test('built-in catalog delivers 500+ curated prompts across 14 curated sources a
     'anthropic-cookbook',
     'openai-docs',
     'openai-cookbook',
+    'antigravity-docs',
     'claude-code-internals',
     'addy-osmani',
     'matt',
@@ -28,8 +29,8 @@ test('built-in catalog delivers 500+ curated prompts across 14 curated sources a
     'liu-xiaopai',
   ];
   assert.ok(BUILTIN_PROMPTS.length >= 500, `Expected >=500 built-in prompts, got ${BUILTIN_PROMPTS.length}`);
-  assert.equal(BUILTIN_PROMPTS.length, 552);
-  assert.equal(SOURCES.length, 15);
+  assert.equal(BUILTIN_PROMPTS.length, 574);
+  assert.equal(SOURCES.length, 16);
   assert.equal(CATEGORIES.length, 7);
   assert.deepEqual(CATEGORIES.map((c) => c.id), SCENARIO_IDS);
 
@@ -61,12 +62,18 @@ test('built-in catalog delivers 500+ curated prompts across 14 curated sources a
     'leader-tibo-x-parallel-subagents-swarm',
     'matt-pocock-x-ralph-afk-loop',
     'addy-x-anti-comprehension-debt',
+    'agy-four-part-spec',
+    'agy-five-pattern-router',
+    'agy-learn-session-capture',
+    'leader-boris-coworker-3-rules',
+    'leader-boris-bitter-lesson-prune',
+    'leader-boris-verification-beats-prompting',
   ]) {
     assert.ok(BUILTIN_PROMPTS.some((p) => p.id === xId), `Missing Iteration 6 X prompt: ${xId}`);
   }
 
   const leaderHandles = BUILTIN_PROMPTS.filter((p) => p.sourceId === 'thought-leaders').map((p) => p.authorHandle);
-  for (const handle of ['@thsottiaux', '@karpathy', '@trq212']) {
+  for (const handle of ['@thsottiaux', '@karpathy', '@trq212', '@bcherny']) {
     assert.ok(leaderHandles.includes(handle), `Missing verified handle: ${handle}`);
   }
 
